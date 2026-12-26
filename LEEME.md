@@ -1,6 +1,6 @@
-# HNTR 0.9.2 · AMD · r2
+# HNTR 0.9.2 · AMD · r3
 
-Variante local experimental de VODKA. Conserva la licencia y los créditos del proyecto en Run y source. Usa el mismo directorio del juego. No distribuyas esta carpeta, contiene datos personales y cachés.
+Variante experimental de VODKA para Ryzen y Radeon RDNA 4. Conserva la licencia y los créditos del proyecto en source. Usa el mismo directorio del juego.
 
 ## HNTR Vulkan para Windows
 
@@ -13,18 +13,17 @@ El juego ya funciona en Vulkan como opción experimental, sobre vkd3d-proton. Se
 - [Decisiones y carencias de VK-02](source/docs/development/hntr-vulkan-vk02.md)
 - [Raíz del código de HNTR](source/README.md)
 
-## Abrir
+## Instalación y carpetas
 
-- HNTR.lnk y HNTR.cmd abren el lanzador con la última selección guardada. El valor inicial es AMD. En Ajustes → Avanzado → HNTR · AMD, elige uno de los ocho perfiles o cambia los siete interruptores por separado. Se aplican al próximo inicio del juego. Los accesos específicos precargan su perfil en pantalla.
-- HNTR Control.cmd abre el mismo binario sin las opciones experimentales.
-- Cierra por completo el juego y el lanzador antes de cambiar de perfil. Evita abrir VODKA a la vez.
-- Los ejecutables de Run mantienen sus nombres internos por compatibilidad. El actualizador integrado de la distribución original queda deshabilitado en HNTR.
+HNTR es una aplicación propia. No comparte carpetas con VODKA. Aquí solo está el código.
 
-## Datos y caché
+- Programa en `%LOCALAPPDATA%\HNTR`. Se abre con el acceso HNTR del escritorio o de Inicio.
+- Ajustes, partidas, caché y registros en `%APPDATA%\app.messhm.hntr`.
+- Copias y evidencias antiguas en `%APPDATA%\app.messhm.hntr\archivo`.
 
-Private contiene copias de datos, controles y caché tomadas antes de las pruebas. Las partidas y ajustes de HNTR evolucionan por separado. El lanzador guarda su configuración y sus registros en Run. Las rutas de configuración son absolutas. Mantén esta carpeta en su ubicación actual.
+`source\scripts\install-hntr.ps1` instala un paquete compilado. En Ajustes → Avanzado → HNTR · AMD, elige uno de los ocho perfiles o cambia los siete interruptores por separado. Se aplican al próximo inicio del juego. No abras VODKA a la vez.
 
-El ejecutable nuevo puede renovar el manifiesto de arranque. La caché del controlador depende también del hardware y la versión del driver. No borres la caché para comparar. La traducción y los reemplazos de shaders se mantienen. No se desactivan las protecciones de ray tracing de AMD.
+No borres la caché para comparar. La caché del controlador depende también del hardware y de la versión del driver.
 
 ## Perfiles
 
@@ -38,12 +37,12 @@ El ejecutable nuevo puede renovar el manifiesto de arranque. La caché del contr
 | QUEUE | Delega envíos ordenados a un hilo dedicado cuando la ruta lo admite |
 | ALL | AMD + 6T + QUEUE, experimental. No se presupone que sea más rápido |
 
-Los accesos adicionales están en Profiles. Si aparecen errores gráficos o cierres, vuelve a Control. Prueba CPU si quieres aislar el efecto de la escritura directa. Async Compute conserva la configuración del lanzador.
+Si aparecen errores gráficos o cierres, vuelve a Control. Prueba CPU si quieres aislar el efecto de la escritura directa. Async Compute conserva la configuración del lanzador.
 
 ## Comparar
 
 1. Calienta cada perfil una vez. Para medir, repite la misma escena y recorrido con idénticos ajustes al menos tres veces por perfil, alternando el orden.
-2. Abre Resumen.cmd tras cada sesión. Lee el registro actual sin modificarlo. Muestra medianas de intervalos de unos cinco segundos con al menos 4.000 llamadas de dibujo por cuadro. P95 y P99 son medianas de percentiles por intervalo. Pico es el máximo observado. No son percentiles globales. El filtro no identifica escenas ni descarta todas las cargas. Una rotación del registro puede cortar una sesión.
+2. Ejecuta `source\scripts\resumen-hntr.ps1` tras cada sesión. Lee el registro actual sin modificarlo. Muestra medianas de intervalos de unos cinco segundos con al menos 4.000 llamadas de dibujo por cuadro. P95 y P99 son medianas de percentiles por intervalo. Pico es el máximo observado. No son percentiles globales. El filtro no identifica escenas ni descarta todas las cargas. Una rotación del registro puede cortar una sesión.
 3. Compara FPS base, P95, P99 y picos. XeSS puede mostrar más imágenes que los cuadros base. Comprueba también el tiempo de arranque por separado.
 4. Revisa en una pasada aparte imágenes y movimiento en la misma escena, especialmente reflejos, sombras, geometría, texturas y transiciones.
 
@@ -51,4 +50,4 @@ Los accesos adicionales están en Profiles. Si aparecen errores gráficos o cier
 
 El planificador de source/crates/larp-gpu/src/pipeline/make.rs adapta la idea de priorizar trabajo histórico de Darner a las estructuras de VODKA. No importa cachés ajenas. El acceso a VRAM usa el soporte D3D12 de VODKA como alternativa local a la estrategia Vulkan de PengVIn. Los perfiles están en source/launcher/src-tauri/src/platform/windows/hntr.rs. No se han portado los rangos fijos de Linux ni el sistema multiproceso de Darner.
 
-Los registros y pruebas locales están en Checks. El rendimiento y la equivalencia visual en partida están pendientes de tus pruebas.
+[Mediciones y límite de rendimiento](source/docs/development/hntr-rendimiento.md). La mejora y la equivalencia visual en partida están pendientes de tus pruebas.

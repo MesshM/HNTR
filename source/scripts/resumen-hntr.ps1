@@ -1,4 +1,4 @@
-param([string]$Log = (Join-Path $PSScriptRoot 'Run\logs\launcher.log'), [int]$MinDraws = 4000)
+﻿param([string]$Log = (Join-Path $env:APPDATA 'app.messhm.hntr\logs\launcher.log'), [int]$MinDraws = 4000)
 $ErrorActionPreference = 'Stop'
 if (!(Test-Path -LiteralPath $Log)) { Write-Host 'Aun no hay registros de HNTR.'; return }
 function Read-Metric([string]$value) { [double]::Parse($value,[Globalization.CultureInfo]::InvariantCulture) }

@@ -46,6 +46,16 @@ fn main() {
     build_id();
 }
 
+/// Cargo's output folder: `CARGO_TARGET_DIR` where the build names one (HNTR
+/// keeps nothing derived in its sources), else `target` in the repository.
+fn target_dir(repo: &Path) -> PathBuf {
+    println!("cargo:rerun-if-env-changed=CARGO_TARGET_DIR");
+    match std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from) {
+        Some(dir) if dir.is_absolute() => dir,
+        _ => repo.join("target"),
+    }
+}
+
 /// Embeds `VODKA_BUILD_ID` (set by `scripts/build-release.ps1` to the commit
 /// and a per-build nonce; `dev` otherwise) as `BUILD_ID` in `main.rs`. The
 /// release script looks for that exact text in the executable it packages,
@@ -189,7 +199,7 @@ fn replacements() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     let shaders = repo.join("shaders");
     let sources = shaders.join("replace");
-    let out = repo.join("target").join("shader-replace");
+    let out = target_dir(&repo).join("shader-replace");
     println!("cargo:rerun-if-changed={}", shaders.display());
     println!("cargo:rerun-if-changed={}", out.display());
     println!("cargo:rerun-if-env-changed=DXC");
@@ -203,7 +213,7 @@ fn replacements() {
     // separate Cargo target directories. Serialize the freshness check and
     // publication so another build cannot rename the same DXC staging file.
     let guard = std::fs::File::options().create(true).truncate(false).read(true).write(true)
-        .open(repo.join("target").join("shader-replace.lock"))
+        .open(target_dir(&repo).join("shader-replace.lock"))
         .expect("open shader replacement build lock");
     guard.lock().expect("lock shader replacement outputs");
     let mut include = None;

@@ -1,4 +1,4 @@
-<#
+﻿<#
 Instala las bibliotecas del modo Vulkan en la carpeta `vulkan` junto a vodka.exe.
 vkd3d-proton 3.2 (LGPL-2.1) y DXVK 3.2.1 (zlib), de sus publicaciones oficiales en
 GitHub, con su SHA-256 fijado. No toca nada de DirectX 12.
