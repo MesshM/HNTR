@@ -1,4 +1,4 @@
-# HNTR 0.9.2 · AMD · r3
+# HNTR 0.9.2 · AMD · r4
 
 Variante experimental de VODKA para Ryzen y Radeon RDNA 4. Conserva la licencia y los créditos del proyecto en source. Usa el mismo directorio del juego.
 
