@@ -1,0 +1,391 @@
+diff --git a/crates/pengvin-shader/src/ir/builder.rs b/crates/pengvin-shader/src/ir/builder.rs
+index 85facbd..35d0c30 100644
+--- a/crates/pengvin-shader/src/ir/builder.rs
++++ b/crates/pengvin-shader/src/ir/builder.rs
+@@ -558,7 +558,7 @@ impl Builder {
+         let u64_ty = self.ty_u64();
+         let u32_ty = self.ty_u32();
+         let st = self.ty_struct(
+-            vec![u64_ty, u64_ty, u32_ty, u32_ty, u64_ty, u32_ty, u32_ty],
++            vec![u64_ty, u64_ty, u32_ty, u32_ty, u64_ty, u32_ty, u32_ty, u64_ty],
+             StructKind::IndexedGlobals,
+         );
+         self.decorate(st, DEC_BLOCK, &[]);
+@@ -569,6 +569,8 @@ impl Builder {
+         self.member_decorate(st, 4, DEC_OFFSET, &[24]);
+         self.member_decorate(st, 5, DEC_OFFSET, &[32]);
+         self.member_decorate(st, 6, DEC_OFFSET, &[36]);
++        // HNTR: the page directory (`LoweringCtx::through_directory`).
++        self.member_decorate(st, 7, DEC_OFFSET, &[40]);
+         let ptr_ty = self.ty_ptr(SC_UNIFORM, st);
+         let var_id = self.global_var(ptr_ty, SC_UNIFORM);
+         self.decorate(var_id, DEC_DESCRIPTOR_SET, &[0]);
+diff --git a/crates/pengvin-shader/src/spirv/addresses.rs b/crates/pengvin-shader/src/spirv/addresses.rs
+index 236d2af..d2afc59 100644
+--- a/crates/pengvin-shader/src/spirv/addresses.rs
++++ b/crates/pengvin-shader/src/spirv/addresses.rs
+@@ -4,6 +4,9 @@ use super::ops::*;
+ 
+ pub(crate) const TITLE_HIGH_WORD: u32 = 0x1f;
+ 
++/// HNTR: on the card address of a store: its title page has no copy. No card address is this high.
++const NO_COPY: u64 = 1 << 63;
++
+ impl LoweringCtx<'_> {
+     fn reads_can_leave_the_title(&self) -> bool {
+         self.opts.target.addresses == Addresses::Identity && self.harness.is_none() && self.title_space()
+@@ -109,7 +112,132 @@ impl LoweringCtx<'_> {
+         self.card_ptr(at, ty, tag)
+     }
+ 
++    /// HNTR: title memory is scattered copies, not one block. The block is declared at address 0,
++    /// so `at` is a title address here. The directory holds a card address for each 64 KiB page
++    /// (0: no copy; its last entry stays 0), then the addresses of a page of zeros, of a page
++    /// for stores that go nowhere, and of the faults: dword 0 a sink, then page numbers.
++    /// Gives the card address; for `stores`, with [`NO_COPY`] set where the page has none. One
++    /// function a program for each kind: in line, the search was most of a program's words.
++    fn through_directory(&mut self, at: u32, stores: bool) -> u32 {
++        const PAGES: u64 = 1 << 21;
++        const FAULTS: u64 = 4096;
++        let u64_ty = self.b.ty_u64();
++        if let Some(f) = self.directory_fns[usize::from(stores)] {
++            return self.b.func_call(u64_ty, f, &[at]);
++        }
++        let (u32_ty, bool_ty) = (self.b.ty_u32(), self.b.ty_bool());
++        let name = if stores { "title store address" } else { "title load address" };
++        let (helper, p) = self.begin_helper(name, u64_ty, &[u64_ty]);
++        let title = p[0];
++        let globals = self.b.indexed_globals_var();
++        let member = self.b.ty_ptr(SC_UNIFORM, u64_ty);
++        let seven = self.b.const_u32(7);
++        let member = self.b.access_chain(member, globals, &[seven]);
++        let directory = self.b.load(u64_ty, member);
++        let entry = |ctx: &mut Self, page: u32| {
++            let three = ctx.b.const_u64(3);
++            let offset = ctx.b.emit_res(OP_SHIFT_LEFT_LOGICAL, u64_ty, &[page, three]);
++            let at = ctx.b.emit_res(OP_I_ADD, u64_ty, &[directory, offset]);
++            let ptr = ctx.raw_ptr(at, u64_ty, 8);
++            ctx.b.load_aligned(u64_ty, ptr, 8)
++        };
++        let (shift, last) = (self.b.const_u64(16), self.b.const_u64(PAGES - 1));
++        let page = self.b.emit_res(OP_SHIFT_RIGHT_LOGICAL, u64_ty, &[title, shift]);
++        let page = self.b.glsl(u64_ty, GLSL_U_MIN, &[page, last]);
++        let copy = entry(self, page);
++        let zero = self.b.const_u64(0);
++        let missing = self.b.emit_res(OP_I_EQUAL, bool_ty, &[copy, zero]);
++        // An initial value must be a constant.
++        let found = self.b.temp_var(u64_ty, zero);
++        self.b.store(found, copy);
++        let none = self.open_if(missing);
++        let instead = self.b.const_u64(PAGES + u64::from(stores));
++        let mut instead = entry(self, instead);
++        if stores {
++            let flag = self.b.const_u64(NO_COPY);
++            instead = self.b.emit_res(OP_BITWISE_OR, u64_ty, &[instead, flag]);
++        }
++        self.b.store(found, instead);
++        if !stores {
++            // Page 0 is where accesses that are off point: no fault.
++            let named = self.b.emit_res(OP_I_NOT_EQUAL, bool_ty, &[page, zero]);
++            let at = self.b.const_u64(PAGES + 2);
++            let faults = entry(self, at);
++            let page32 = self.b.emit_res(OP_U_CONVERT, u32_ty, &[page]);
++            let (places, one, two) = (self.b.const_u64(FAULTS - 1), self.b.const_u64(1), self.b.const_u64(2));
++            let place = self.b.emit_res(OP_U_MOD, u64_ty, &[page, places]);
++            let place = self.b.emit_res(OP_I_ADD, u64_ty, &[place, one]);
++            let place = self.b.select(u64_ty, named, place, zero);
++            let place = self.b.emit_res(OP_SHIFT_LEFT_LOGICAL, u64_ty, &[place, two]);
++            let place = self.b.emit_res(OP_I_ADD, u64_ty, &[faults, place]);
++            let place = self.raw_ptr(place, u32_ty, 4);
++            self.b.store_aligned(place, page32, 4);
++        }
++        self.close_if(none);
++        let copy = self.b.load(u64_ty, found);
++        let low = self.b.const_u64(0xffff);
++        let rest = self.b.emit_res(OP_BITWISE_AND, u64_ty, &[title, low]);
++        let card = self.b.emit_res(OP_I_ADD, u64_ty, &[copy, rest]);
++        let f = self.end_helper(helper, card);
++        self.directory_fns[usize::from(stores)] = Some(f);
++        self.b.func_call(u64_ty, f, &[at])
++    }
++
++    /// The pointer a store or an atomic uses in place of `ptr`, so that a page without a copy
++    /// never dirties the page of zeros; and whether the page has none.
++    pub(super) fn stored_through(&mut self, ptr: u32) -> (u32, Option<u32>) {
++        let Some(&(at, ty, tag)) = self.title_pointers.get(&ptr) else { return (ptr, None) };
++        let (u64_ty, bool_ty) = (self.b.ty_u64(), self.b.ty_bool());
++        let found = self.through_directory(at, true);
++        let (flag, zero, rest) = (self.b.const_u64(NO_COPY), self.b.const_u64(0), self.b.const_u64(!NO_COPY));
++        let missing = self.b.emit_res(OP_BITWISE_AND, u64_ty, &[found, flag]);
++        let missing = self.b.emit_res(OP_I_NOT_EQUAL, bool_ty, &[missing, zero]);
++        let at = self.b.emit_res(OP_BITWISE_AND, u64_ty, &[found, rest]);
++        (self.raw_ptr(at, ty, tag), Some(missing))
++    }
++
++    /// Whether title memory goes through the page directory here.
++    pub(super) fn paged(&self) -> bool {
++        self.opts.target.addresses == Addresses::Rebased && self.harness.is_none()
++    }
++
++    /// Pointers to 32-bit words at title addresses `words`, each on the page of the first or of
++    /// the last: two searches of the directory for all, where one a word was most of a large
++    /// program. For loads.
++    pub(super) fn word_pointers(&mut self, words: &[u32], tag: u32) -> Vec<u32> {
++        let (u32_ty, u64_ty, bool_ty) = (self.b.ty_u32(), self.b.ty_u64(), self.b.ty_bool());
++        if !self.paged() || words.len() < 3 {
++            return words.iter().map(|&at| self.card_ptr(at, u32_ty, tag)).collect();
++        }
++        let (first, last) = (words[0], words[words.len() - 1]);
++        let [to_first, to_last] = [first, last].map(|at| {
++            let card = self.through_directory(at, false);
++            self.b.emit_res(OP_I_SUB, u64_ty, &[card, at])
++        });
++        let page = self.b.const_u64(1 << 16);
++        words
++            .iter()
++            .map(|&at| {
++                let apart = self.b.emit_res(OP_BITWISE_XOR, u64_ty, &[at, first]);
++                let same = self.b.emit_res(OP_U_LESS_THAN, bool_ty, &[apart, page]);
++                let by = self.b.select(u64_ty, same, to_first, to_last);
++                let card = self.b.emit_res(OP_I_ADD, u64_ty, &[at, by]);
++                self.raw_ptr(card, u32_ty, tag)
++            })
++            .collect()
++    }
++
+     pub(crate) fn card_ptr(&mut self, at: u32, ty: u32, tag: u32) -> u32 {
++        if self.opts.target.addresses != Addresses::Rebased {
++            return self.raw_ptr(at, ty, tag);
++        }
++        let card = self.through_directory(at, false);
++        let ptr = self.raw_ptr(card, ty, tag);
++        self.title_pointers.insert(ptr, (at, ty, tag));
++        ptr
++    }
++
++    fn raw_ptr(&mut self, at: u32, ty: u32, tag: u32) -> u32 {
+         let blk_ty = self.b.ty_phys_buf_block(ty, tag);
+         let blk_ptr_ty = self.b.ty_ptr(SC_PHYSICAL_STORAGE_BUFFER, blk_ty);
+         let blk_ptr = self.b.emit_res(OP_CONVERT_U_TO_PTR, blk_ptr_ty, &[at]);
+diff --git a/crates/pengvin-shader/src/spirv/lower.rs b/crates/pengvin-shader/src/spirv/lower.rs
+index a4e3cb2..c6918e4 100644
+--- a/crates/pengvin-shader/src/spirv/lower.rs
++++ b/crates/pengvin-shader/src/spirv/lower.rs
+@@ -358,6 +358,10 @@ pub(crate) struct LoweringCtx<'a> {
+     pub(super) scalar_cache_only: bool,
+     pub(super) nvk_loads: super::nvk::Loads,
+     pub(super) coherent: bool,
++    /// HNTR: title address, type and tag of each pointer made through the page directory.
++    pub(super) title_pointers: std::collections::HashMap<u32, (u32, u32, u32)>,
++    /// HNTR: the functions that search it, for loads and for stores.
++    pub(super) directory_fns: [Option<u32>; 2],
+     pub(super) software_only: bool,
+     pub(crate) at: u32,
+     pub(crate) valu_name: &'static str,
+@@ -1106,6 +1110,8 @@ pub(crate) fn lower_program<'a>(
+             })
+         }),
+         coherent: false,
++        title_pointers: Default::default(),
++        directory_fns: [None; 2],
+         software_only: false,
+         at: 0,
+         valu_name: "",
+@@ -3576,18 +3582,29 @@ impl<'a> LoweringCtx<'a> {
+ 
+                 if no_fault {
+                     let (arena, _) = self.arena_and_size();
+-                    let mut out = Vec::with_capacity(usize::from(dwords));
++                    // HNTR: a word past the end reads where the one before did, so that all
++                    // are on the pages of the first and last (`word_pointers`).
++                    let (mut words, mut kept, mut spare) = (Vec::new(), Vec::new(), arena);
+                     for k in 0..u32::from(dwords) {
+                         let addr = self.word_address(first, k as usize);
+                         let end = self.b.const_u32(imm_aligned + 4 * (k + 1));
+                         let valid =
+                             self.b.emit_res(OP_U_LESS_THAN_EQUAL, bool_ty, &[end, valid_bytes]);
+-                        let at = self.b.select(u64_ty, valid, addr, arena);
+-                        let ptr = self.card_ptr(at, u32_ty, tag);
+-                        let raw = self.load_word_ptr(u32_ty, ptr, read_only);
+-                        out.push(self.b.select(u32_ty, valid, raw, zero));
++                        spare = self.b.select(u64_ty, valid, addr, spare);
++                        words.push(spare);
++                        kept.push(valid);
+                     }
+-                    return Some(out);
++                    let pointers = self.word_pointers(&words, tag);
++                    return Some(
++                        pointers
++                            .into_iter()
++                            .zip(kept)
++                            .map(|(ptr, valid)| {
++                                let raw = self.load_word_ptr(u32_ty, ptr, read_only);
++                                self.b.select(u32_ty, valid, raw, zero)
++                            })
++                            .collect(),
++                    );
+                 }
+ 
+                 let load_word = |ctx: &mut Self, at| {
+@@ -3659,6 +3676,13 @@ impl<'a> LoweringCtx<'a> {
+         let read_only = scalar && self.scalar_cache_only && !self.coherent;
+         let tag = word_tag(read_only);
+         let base = self.span_base(addr_u64, count);
++        if self.paged() {
++            // Wide loads would run past a page whose neighbour is another copy.
++            let u32_ty = self.b.ty_u32();
++            let words: Vec<_> = (0..count).map(|k| self.word_address(base, k)).collect();
++            let pointers = self.word_pointers(&words, tag);
++            return pointers.into_iter().map(|ptr| self.load_word_ptr(u32_ty, ptr, read_only)).collect();
++        }
+         self.load_word_chunks(base, count, tag, read_only)
+     }
+ 
+@@ -3671,6 +3695,15 @@ impl<'a> LoweringCtx<'a> {
+             return;
+         }
+         let base = self.span_base(addr_u64, vals.len());
++        if self.paged() {
++            let u32_ty = self.b.ty_u32();
++            for (k, &val) in vals.iter().enumerate() {
++                let at = self.word_address(base, k);
++                let ptr = self.card_ptr(at, u32_ty, 4);
++                self.memory_store(ptr, val, 4);
++            }
++            return;
++        }
+         for (k, n) in Self::word_chunks(vals.len()) {
+             let (ptr, ty) = self.words_ptr(base, k, n, 4);
+             let value = if n == 1 { vals[k] } else { self.b.composite_construct(ty, &vals[k..k + n]) };
+@@ -3721,6 +3754,7 @@ impl<'a> LoweringCtx<'a> {
+     }
+ 
+     fn memory_store(&mut self, ptr: u32, val: u32, align: u32) {
++        let ptr = self.stored_through(ptr).0;
+         if self.coherent {
+             self.b.store_coherent(ptr, val, align);
+         } else {
+diff --git a/crates/pengvin-shader/src/spirv/mem.rs b/crates/pengvin-shader/src/spirv/mem.rs
+index 940e546..94ba094 100644
+--- a/crates/pengvin-shader/src/spirv/mem.rs
++++ b/crates/pengvin-shader/src/spirv/mem.rs
+@@ -4345,6 +4345,25 @@ impl<'a> LoweringCtx<'a> {
+             let crosses = self.b.emit_res(OP_U_GREATER_THAN, bool_ty, &[elem_va, last]);
+             let redirect = self.b.emit_res(OP_LOGICAL_AND, bool_ty, &[whole, crosses]);
+             let elem_va = self.b.select(u64_ty, redirect, nowhere, elem_va);
++            if self.paged() && self.space == super::task::Space::Memory && !self.code_space {
++                let mut spare = nowhere;
++                let words: Vec<_> = (0..count)
++                    .map(|k| {
++                        let at = self.word_address(elem_va, k);
++                        spare = self.b.select(u64_ty, kept[k], at, spare);
++                        spare
++                    })
++                    .collect();
++                let pointers = self.word_pointers(&words, 4);
++                return pointers
++                    .into_iter()
++                    .zip(kept)
++                    .map(|(ptr, kept)| {
++                        let word = self.memory_load(u32_ty, ptr, 4);
++                        self.b.select(u32_ty, kept, word, zero)
++                    })
++                    .collect();
++            }
+             return (0..count)
+                 .map(|k| {
+                     let at = if k == 0 {
+@@ -4581,6 +4600,7 @@ impl<'a> LoweringCtx<'a> {
+         let merge_lbl = self.open_if(cond);
+ 
+         let ptr = self.phys_ptr(elem_va, ty, bytes);
++        let (ptr, missing) = self.stored_through(ptr);
+         let old = if is_cmpswap {
+             self.b.emit_res(OP_ATOMIC_COMPARE_EXCHANGE, ty, &[ptr, scope, sem, sem, val0, cmp0])
+         } else if !is_64 && is_f32 {
+@@ -4591,6 +4611,10 @@ impl<'a> LoweringCtx<'a> {
+             let op = atomic_op_from_name(name);
+             self.b.emit_res(op, ty, &[ptr, scope, sem, val0])
+         };
++        let old = match missing {
++            Some(missing) => self.b.select(ty, missing, zero, old),
++            None => old,
++        };
+         if let Some(var) = res_var {
+             self.b.store(var, old);
+         }
+diff --git a/crates/pengvin-shader/src/spirv/salu.rs b/crates/pengvin-shader/src/spirv/salu.rs
+index 33eab98..8de303b 100644
+--- a/crates/pengvin-shader/src/spirv/salu.rs
++++ b/crates/pengvin-shader/src/spirv/salu.rs
+@@ -861,7 +861,8 @@ impl<'a> LoweringCtx<'a> {
+             return self.nvk_bounded_words(base_off, total, valid_limit, usize::from(dwords));
+         }
+         let tag = if read_only { 4 | READ_ONLY_BLOCK } else { 4 };
+-        let mut vals = Vec::with_capacity(usize::from(dwords));
++        // HNTR: as in `load_table_cbv_words`, for `word_pointers`.
++        let (mut words, mut kept, mut spare) = (Vec::new(), Vec::new(), base_off);
+         for k in 0..u64::from(dwords) {
+             let off = if k == 0 {
+                 total
+@@ -872,17 +873,19 @@ impl<'a> LoweringCtx<'a> {
+             let end = self.b.emit_res(OP_I_ADD, u64_ty, &[off, dword]);
+             let valid = self.b.emit_res(OP_U_LESS_THAN_EQUAL, bool_ty, &[end, valid_limit]);
+             let off_from_arena = self.b.emit_res(OP_I_ADD, u64_ty, &[base_off, off]);
+-            let clamped_off = self.b.select(u64_ty, valid, off_from_arena, base_off);
+-            let at = self.b.emit_res(OP_I_ADD, u64_ty, &[arena, clamped_off]);
+-            let ptr = self.card_ptr(at, u32_ty, tag);
+-            let raw = if read_only {
+-                self.b.load_aligned(u32_ty, ptr, 4)
+-            } else {
+-                self.memory_load(u32_ty, ptr, 4)
+-            };
+-            vals.push(self.b.select(u32_ty, valid, raw, zero));
++            spare = self.b.select(u64_ty, valid, off_from_arena, spare);
++            words.push(self.b.emit_res(OP_I_ADD, u64_ty, &[arena, spare]));
++            kept.push(valid);
+         }
+-        vals
++        let pointers = self.word_pointers(&words, tag);
++        pointers
++            .into_iter()
++            .zip(kept)
++            .map(|(ptr, valid)| {
++                let raw = if read_only { self.b.load_aligned(u32_ty, ptr, 4) } else { self.memory_load(u32_ty, ptr, 4) };
++                self.b.select(u32_ty, valid, raw, zero)
++            })
++            .collect()
+     }
+ 
+     fn draw_word(&mut self, index: u32) -> u32 {
+diff --git a/crates/pengvin-shader/src/spirv/valu.rs b/crates/pengvin-shader/src/spirv/valu.rs
+index 213699d..f48cf9b 100644
+--- a/crates/pengvin-shader/src/spirv/valu.rs
++++ b/crates/pengvin-shader/src/spirv/valu.rs
+@@ -49,7 +49,7 @@ pub(crate) enum Wide {
+     Fused { product: u32, addend: u32 },
+ }
+ 
+-struct HelperFn {
++pub(super) struct HelperFn {
+     name: &'static str,
+     state: super::builder::HelperFuncState,
+     cache: std::collections::HashMap<super::lower::RegKey, u32>,
+@@ -1832,7 +1832,7 @@ impl<'a> LoweringCtx<'a> {
+         self.b.func_call(f32_ty, f, &[x])
+     }
+ 
+-    fn begin_helper(
++    pub(super) fn begin_helper(
+         &mut self,
+         name: &'static str,
+         ret: u32,
+@@ -1843,7 +1843,7 @@ impl<'a> LoweringCtx<'a> {
+         (HelperFn { name, state, cache }, p)
+     }
+ 
+-    fn end_helper(&mut self, helper: HelperFn, result: u32) -> u32 {
++    pub(super) fn end_helper(&mut self, helper: HelperFn, result: u32) -> u32 {
+         self.b.ret_val(result);
+         let f = self.b.end_helper_function(helper.state);
+         self.b.name(f, &helper.name.replace(' ', "_"));

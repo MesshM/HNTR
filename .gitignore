@@ -1,0 +1,26 @@
+# Solo se versiona el código. Todo lo demás es local o personal.
+/Private/
+/Run/
+/Checks/
+/experiments/tools/
+*.lnk
+
+# Compilaciones, cachés y dependencias descargadas
+target/
+node_modules/
+.pnpm-store/
+/source/launcher/dist/
+/source/dist/
+
+# Binarios, registros, volcados y datos del juego
+*.exe
+*.dll
+*.pdb
+*.dmp
+*.log
+*.zip
+*.tar.gz
+*.tar.zst
+*.rpf
+*.vkr
+*.vkt

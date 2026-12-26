@@ -1,0 +1,4 @@
+/target/
+/*.spv
+/*.dxil
+*.log
