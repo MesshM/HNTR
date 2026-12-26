@@ -2,6 +2,51 @@
 
 Único equipo que se optimiza y se prueba. Objetivo: 35 FPS base estables, para que la generación de FSR se vea fluida, sin perder calidad. Vulkan es el énfasis del proyecto. DX12 sirve de referencia.
 
+## Resultado de la r6: subidas por la cola gráfica en Vulkan
+
+En Vulkan con AMD, los búferes que sube cada cuadro van ahora por la cola gráfica, dentro del mismo envío (`LARP_PRELUDE_UPLOADS=all`). Antes iban por la cola de copias. DX12 no cambia. `LARP_PRELUDE_UPLOADS=0` vuelve a lo anterior.
+
+Vulkan, sin medición de tiempos de gráfica, orden alterno:
+
+| | r5 | r6 |
+| --- | --- | --- |
+| `fast-drive` 150 km/h, 1 % más lento | 23,5 · 24,5 | 25,3 · 25,6 |
+| `fast-drive` 150 km/h, P99 | 39,5 · 38,1 ms | 37,3 · 37,0 ms |
+| `fast-drive` 150 km/h, media | 35,2 · 35,0 | 34,8 · 34,9 |
+| `fast-drive` 220 km/h, 1 % más lento | 22,1 · 21,8 | 23,0 · 23,6 |
+| `fast-drive` 220 km/h, media | 33,8 · 33,6 | 33,6 · 33,6 |
+| Centro, media | 37,8 · 38,0 | 37,4 · 37,5 |
+| Centro, 1 % más lento | 32,0 · 32,5 | 31,5 · 32,1 |
+
+**Es un intercambio.** Los peores momentos suben cerca de 1,5 FPS y las escenas tranquilas pierden alrededor de un 1 %. Se acepta porque el objetivo es no bajar. **Los 35 FPS siguen sin cumplirse en los peores momentos.**
+
+Sin diferencias visibles frente a DX12 en Emerald Spring y Abismo Key.
+
+## Qué limita en las calles densas
+
+Tramo de 40 s, segundos 150 a 190 de `fast-drive` a 150 km/h, de noche. Vulkan y DX12 dan casi lo mismo, 33 a 34 FPS.
+
+- **El procesador.** Están ocupados unos 13 de sus 16 hilos: 11,7 en trabajo del programa y 1,3 dentro de Windows. Ningún hilo pasa del 55 %. Los ocho hilos traductores de HNTR suman unos 2,8. El resto es sobre todo código del juego.
+- **En Vulkan, además, la separación entre envíos.** Quitar las esperas a la cola de copias no quita la parada: pasa a aparecer entre envíos sin espera, 3,5 ms por cuadro. En ese controlador vkd3d-proton encadena los envíos con un semáforo.
+
+## Probado y descartado en la r6
+
+- **vkd3d-proton modificado** para usar una barrera en lugar de ese semáforo. Daba unos 0,7 FPS más junto con las subidas nuevas, pero **colgó la gráfica en las dos pasadas largas**. En el tramo de 40 s no fallaba. No repetir sin otro enfoque.
+- **vkd3d-proton compilado para Zen 3.** Sin diferencia.
+- **Interruptores**, en el tramo denso, una pasada de cada. Los controles dieron entre 33,6 y 34,1 FPS.
+
+| Interruptor | FPS |
+| --- | --- |
+| `LARP_THIN_THREADS=6` | 33,8 |
+| `LARP_SUBRENDER_WORKERS=6` | 34,4 |
+| `LARP_THIN_BACKGROUND_MAX=3` | 32,6 |
+| `LARP_SEND_AS_PREPARED=0` | 33,9 |
+| `VKD3D_CONFIG=no_staggered_submit` | 33,8 |
+| `VKD3D_CONFIG=single_queue` | 19,5 |
+
+- **`LARP_OBJECT_DIRECT=1`.** Quita 16 MB de copias por cuadro y la parada no cambia (3,1 frente a 3,3 ms).
+- **[FSR Ray Regeneration](hntr-ray-regeneration.md).** No existe en Vulkan y no cabe en el tiempo de gráfica.
+
 ## Resultado de la r5: FSR en Vulkan con memoria en caché
 
 `fast-drive`, Vulkan, 2560×1440, FSR Calidad, generación ×2, HDR y ray tracing. Orden antes, ahora, ahora, antes. Mismo ejecutable. «Antes» lleva `LARP_FSR_VK_UNCACHED=1`.
@@ -44,12 +89,6 @@ La r4 decía que la gráfica paraba unos 3 ms por esperar a la cola de copias, y
 - **Generación de cuadros en una cola de cómputo propia.** Funciona y da la misma imagen, pero la gráfica se queda esperando para mostrarla: 36,0 FPS con y sin ella en Vulkan. Retrasando la imagen 11 ms sube a 37,0 y pierde un 3 % de las generadas. Vulkan solo tiene una cola gráfica en esta tarjeta y no se puede mostrar por otra. Retirada.
 - **`VKD3D_CONFIG=no_descriptor_heap`.** 31,6 frente a 31,0 FPS, una pasada de cada. Sin conclusión.
 - **Quitar a FSR la protección de accesos fuera de rango** (`VK_EXT_pipeline_robustness`). Sin efecto.
-
-## Siguiente: los peores momentos
-
-En el tramo a 150 km/h, los cuadros más lentos se repiten en los mismos sitios. El peor es del segundo 160 al 180, en calles densas, en las dos API. En DX12 destacan también los segundos 90 y 120. En Vulkan ese tramo no mejora aunque la gráfica tenga menos trabajo. Se supone que ahí limita la CPU. Falta medirlo.
-
-En ciudad, Vulkan tiene ya el mismo trabajo de gráfica que DX12 (23,6 y 23,5 ms por cuadro). Le quedan 4,0 ms de huecos entre listas frente a 1,6. De ellos, 1,9 y 0,7 son esperas reales a la cola de copias.
 
 ## Resultado de la r4
 

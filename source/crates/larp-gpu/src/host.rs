@@ -606,8 +606,9 @@ impl PreludeUploads {
 fn prelude_uploads_mode() -> PreludeUploads {
     static MODE: OnceLock<PreludeUploads> = OnceLock::new();
     let resolve = || {
-        let asked = prelude_uploads_setting(std::env::var("LARP_PRELUDE_UPLOADS").ok().as_deref());
-        let mode = asked.on(crate::vendor::policy().copy_queue_parallel);
+        let policy = crate::vendor::policy();
+        let asked = prelude_uploads_asked(std::env::var("LARP_PRELUDE_UPLOADS").ok().as_deref(), policy.uploads_on_graphics);
+        let mode = asked.on(policy.copy_queue_parallel);
         if asked == PreludeUploads::All {
             tracing::info!(
                 all = mode == PreludeUploads::All,
@@ -624,6 +625,24 @@ fn prelude_uploads_mode() -> PreludeUploads {
 
 fn prelude_uploads_on() -> bool {
     prelude_uploads_mode() != PreludeUploads::Off
+}
+
+/// [`prelude_uploads_setting`]; unset, [`PreludeUploads::All`] on a host whose
+/// policy asks for it (`crate::vendor::HostPolicy::uploads_on_graphics`).
+fn prelude_uploads_asked(value: Option<&str>, on_graphics: bool) -> PreludeUploads {
+    match value {
+        None if on_graphics => PreludeUploads::All,
+        value => prelude_uploads_setting(value),
+    }
+}
+
+/// Whether uploads into tiled buffers must keep the copy queue. The order of
+/// mappings behind copies (`tiles_after_copies`) is between two queues: with
+/// [`PreludeUploads::All`] both are on the graphics queue, which runs them in
+/// the order they are sent. A mapping still goes behind what a bulk drain
+/// left on the copy queue ([`Host::tiles_send`]).
+fn tiles_keep_copy_queue(mode: PreludeUploads, tiles_after_copies: bool) -> bool {
+    tiles_after_copies && mode != PreludeUploads::All
 }
 
 fn prelude_uploads_setting(value: Option<&str>) -> PreludeUploads {
@@ -1939,6 +1958,24 @@ mod prelude_upload_tests {
                     assert!(!takes(Some(heap)), "{heap:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn unset_every_upload_rides_with_graphics_only_where_the_policy_asks() {
+        use super::{prelude_uploads_asked, tiles_keep_copy_queue};
+        assert_eq!(prelude_uploads_asked(None, true), ALL);
+        assert_eq!(prelude_uploads_asked(None, false), PreludeUploads::Off);
+        for asked in [false, true] {
+            assert_eq!(prelude_uploads_asked(Some("0"), asked), PreludeUploads::Off);
+            assert_eq!(prelude_uploads_asked(Some("1"), asked), PLAIN);
+            assert_eq!(prelude_uploads_asked(Some("all"), asked), ALL);
+        }
+        // One queue orders mappings and copies by itself; two do not.
+        for ordered in [false, true] {
+            assert!(!tiles_keep_copy_queue(ALL, ordered));
+            assert_eq!(tiles_keep_copy_queue(PLAIN, ordered), ordered);
+            assert_eq!(tiles_keep_copy_queue(PreludeUploads::Off, ordered), ordered);
         }
     }
 
@@ -13971,7 +14008,8 @@ impl Host {
             let mode = prelude_uploads_mode();
             let on = coalesce.is_some() && mode != PreludeUploads::Off;
             let plain: Vec<bool> = if on || PRELUDE_UPLOADS.unwaited() {
-                let (all, tiles_after_copies) = (mode == PreludeUploads::All, self.tiles_after_copies());
+                let (all, tiles_after_copies) =
+                    (mode == PreludeUploads::All, tiles_keep_copy_queue(mode, self.tiles_after_copies()));
                 up.iter().map(|send| prelude_destination(send, all, tiles_after_copies)).collect()
             } else {
                 Vec::new()
@@ -14493,7 +14531,8 @@ impl Host {
         if let Some(prelude) = prelude
             && mode != PreludeUploads::Off
             && upload_route(mode, Some(true), CopyClass::Object, 0, {
-                let (all, tiles_after_copies) = (mode == PreludeUploads::All, self.tiles_after_copies());
+                let (all, tiles_after_copies) =
+                    (mode == PreludeUploads::All, tiles_keep_copy_queue(mode, self.tiles_after_copies()));
                 zeros.iter().all(|z| prelude_takes(heap_type(&z.0), false, all, tiles_after_copies))
             }) == UploadRoute::Prelude
         {
@@ -14628,7 +14667,7 @@ impl Host {
             let unsent = prelude.as_deref().map(PreludeSends::holds_uploads);
             // (Reserved or whole, a piece's buffer is one a list can take
             // where its mappings need not follow the copies.)
-            let route = upload_route(mode, unsent, CopyClass::Pieces, bytes, !self.tiles_after_copies());
+            let route = upload_route(mode, unsent, CopyClass::Pieces, bytes, !tiles_keep_copy_queue(mode, self.tiles_after_copies()));
             match prelude.filter(|_| route == UploadRoute::Prelude) {
                 Some(prelude) => self.prelude_uploads(number, PreludeList::Pieces, &copies, prelude, false),
                 None => {

@@ -187,6 +187,9 @@ pub(crate) struct HostPolicy {
     /// and the submission behind it waits for it. Elsewhere it is taken to,
     /// until measured (`LARP_COPY_QUEUE_PARALLEL=0` or `1` overrides).
     pub copy_queue_parallel: bool,
+    /// A frame's uploads go on the graphics queue unless
+    /// `LARP_PRELUDE_UPLOADS` says otherwise ([`uploads_on_graphics`]).
+    pub uploads_on_graphics: bool,
     pub tiled_alias_allowed: bool,
     pub whole_buffers: bool,
     pub limit_pager_budget: bool,
@@ -279,6 +282,7 @@ impl HostPolicy {
             cbv_stride_word: amd,
             tiles_after_copies: new_tiles_after_copies(amd, setting("LARP_TILES_AFTER_COPIES").as_deref()),
             copy_queue_parallel: copy_queue_parallel(native_nvidia, setting("LARP_COPY_QUEUE_PARALLEL").as_deref()),
+            uploads_on_graphics: false,
             tiled_alias_allowed,
             whole_buffers: setting("LARP_WINE_NO_SPARSE").map_or(nvidia_wine, |v| v.trim() != "0"),
             limit_pager_budget: nvidia_wine,
@@ -367,6 +371,7 @@ impl HostPolicy {
             (self.cbv_stride_word, "cbv-stride"),
             (self.tiles_after_copies, "tiles-after-copies"),
             (!self.copy_queue_parallel, "one-hardware-queue"),
+            (self.uploads_on_graphics, "uploads-on-graphics"),
             (self.tiled_alias_allowed, "tiled-alias-allowed"),
             (self.whole_buffers, "whole-buffers"),
             (self.limit_pager_budget, "pager-cap"),
@@ -540,6 +545,10 @@ pub(crate) fn init(
         let mut policy = HostPolicy::detect(vendor, device_id, name, crate::vulkan_host::on_vkd3d(), umd, |key| {
             std::env::var(key)
         });
+        if uploads_on_graphics(vendor == Vendor::Amd, crate::vulkan_host::active(), std::env::var("LARP_COPY_QUEUE_PARALLEL").ok().as_deref()) {
+            policy.copy_queue_parallel = false;
+            policy.uploads_on_graphics = true;
+        }
         publish_translator_facts(&policy, wave, None);
         policy.bvh_fences = emit::bvh_fences_enabled();
         policy.log();
@@ -559,6 +568,16 @@ fn new_tiles_after_copies(amd: bool, setting: Option<&str>) -> bool {
         Some("1") => true,
         _ => amd,
     }
+}
+
+/// HNTR: AMD's Vulkan driver on Windows (vkd3d-proton) has a transfer queue
+/// of its own, but each wait of the graphics queue for it leaves the card
+/// idle for a fraction of a millisecond, some eight times a frame, whatever
+/// the copies' size. A frame's uploads go on the graphics queue there
+/// ([`HostPolicy::copy_queue_parallel`] false, and
+/// `LARP_PRELUDE_UPLOADS=all` unless set). Measured on an RX 9060 XT.
+fn uploads_on_graphics(amd: bool, vulkan: bool, setting: Option<&str>) -> bool {
+    amd && vulkan && !matches!(setting.map(str::trim), Some("0" | "1"))
 }
 
 /// [`HostPolicy::copy_queue_parallel`]: measured false on native NVIDIA
@@ -699,6 +718,19 @@ mod tests {
         for native_nvidia in [false, true] {
             assert!(!copy_queue_parallel(native_nvidia, Some(" 0 ")));
             assert!(copy_queue_parallel(native_nvidia, Some(" 1 ")));
+        }
+    }
+
+    #[test]
+    fn a_frames_uploads_go_on_graphics_only_on_amd_over_vulkan_unless_set() {
+        for amd in [false, true] {
+            for vulkan in [false, true] {
+                assert_eq!(uploads_on_graphics(amd, vulkan, None), amd && vulkan);
+                assert_eq!(uploads_on_graphics(amd, vulkan, Some("unknown")), amd && vulkan);
+                // `LARP_COPY_QUEUE_PARALLEL` keeps the last word.
+                assert!(!uploads_on_graphics(amd, vulkan, Some(" 0 ")));
+                assert!(!uploads_on_graphics(amd, vulkan, Some("1")));
+            }
         }
     }
 
@@ -1000,6 +1032,7 @@ mod tests {
                 assert_eq!(p.adaptive_driver_cache, nv && !wine);
                 // AMD, Wine and unknown adapters keep the copy queue.
                 assert_eq!(p.copy_queue_parallel, !(nv && !wine));
+                assert!(!p.uploads_on_graphics);
                 assert!(!p.shadow_od);
                 for flag in [
                     p.bvh_fences,

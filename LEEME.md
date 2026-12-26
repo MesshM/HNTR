@@ -1,10 +1,10 @@
-# HNTR 0.9.2 · AMD · r5
+# HNTR 0.9.2 · AMD · r6
 
 Variante experimental de VODKA para Ryzen y Radeon RDNA 4. Conserva la licencia y los créditos del proyecto en source. Usa el mismo directorio del juego.
 
 ## HNTR Vulkan para Windows
 
-El juego ya funciona en Vulkan como opción experimental, sobre vkd3d-proton. Se elige en Ajustes → Avanzado → API gráfica y se aplica al iniciar el juego. Es el foco del proyecto. Desde la r5 rinde un 11,7 % más en un recorrido fijo a gran velocidad (34,6 FPS base) y queda cerca de DirectX 12 (37,4 con la r4), que sigue siendo el valor inicial. Solo usa FSR, para escalar y para generar cuadros. Tiene su propia caché de shaders, así que la primera preparación tarda más y puede haber tirones al ver materiales nuevos. Para volver, elige DirectX 12. Las partidas son las mismas en ambas.
+El juego ya funciona en Vulkan como opción experimental, sobre vkd3d-proton. Se elige en Ajustes → Avanzado → API gráfica y se aplica al iniciar el juego. Es el foco del proyecto. Desde la r5 rinde un 11,7 % más en un recorrido fijo a gran velocidad (34,6 FPS base) y queda cerca de DirectX 12 (37,4 con la r4), que sigue siendo el valor inicial. La r6 sube los peores momentos de ese recorrido alrededor de 1,5 FPS. Solo usa FSR, para escalar y para generar cuadros. Tiene su propia caché de shaders, así que la primera preparación tarda más y puede haber tirones al ver materiales nuevos. Para volver, elige DirectX 12. Las partidas son las mismas en ambas.
 
 - [Cómo funciona, pruebas y medidas](source/docs/development/hntr-vulkan-vkd3d.md)
 - [Estudio de viabilidad y requisitos](source/docs/development/hntr-vulkan.md)
