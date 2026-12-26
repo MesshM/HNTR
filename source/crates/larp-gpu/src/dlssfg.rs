@@ -1302,6 +1302,7 @@ struct OwnList {
     allocator: ID3D12CommandAllocator,
     list: ID3D12GraphicsCommandList,
     sent: u64,
+    time: crate::cardzones::OwnTime,
 }
 
 /// The pictures of ours a frame goes through: the title's own, kept until
@@ -1590,13 +1591,14 @@ impl Presenting {
     /// finished (a new one if none has), runs it on the graphics queue and
     /// signals our fence behind it. False if there was no list or it did
     /// not run.
-    fn run(&mut self, host: &Host, record: impl FnOnce(&ID3D12GraphicsCommandList)) -> bool {
-        self.run_if(host, record, |_| true)
+    fn run(&mut self, host: &Host, name: &'static str, record: impl FnOnce(&ID3D12GraphicsCommandList)) -> bool {
+        self.run_if(host, name, record, |_| true)
     }
 
     fn run_if(
         &mut self,
         host: &Host,
+        name: &'static str,
         record: impl FnOnce(&ID3D12GraphicsCommandList),
         submit: impl FnOnce(&Cadence) -> bool,
     ) -> bool {
@@ -1611,7 +1613,7 @@ impl Presenting {
                         let list: ID3D12GraphicsCommandList =
                             host.device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
                         list.Close()?;
-                        Ok(OwnList { allocator, list, sent: 0 })
+                        Ok(OwnList { allocator, list, sent: 0, time: Default::default() })
                     })()
                 };
                 match made {
@@ -1632,7 +1634,9 @@ impl Presenting {
             (|| -> windows::core::Result<()> {
                 own.allocator.Reset()?;
                 own.list.Reset(&own.allocator, None)?;
+                own.time.begin(&own.list);
                 record(&own.list);
+                own.time.end(&own.list, name);
                 own.list.Close()
             })()
         };
@@ -1642,6 +1646,7 @@ impl Presenting {
         }
         // Recording the back-buffer copy may itself have missed the spacing window.
         if !submit(&self.cadence) {
+            own.time.unsent();
             return false;
         }
         // The queue may have accepted the list before signaling failed.
@@ -1649,6 +1654,7 @@ impl Presenting {
         let Some(next) = next_signal(self.sent) else {
             crate::host::fail(format_args!("{:?} signal exhausted at {}", self.owner, self.sent));
         };
+        own.time.sending(host);
         let submitted = time_hitch(HITCH_FG_SUBMIT, || {
             host.run_own(&own.list, &self.fence, next)
         });
@@ -1684,7 +1690,7 @@ impl Presenting {
         let whole = [pictures.made_for.0, pictures.made_for.1] == size;
         // The layer's panel over the picture, if one shows: its buffer.
         let mut panel = None;
-        let ran = self.run_if(host, |list| {
+        let ran = self.run_if(host, "layer: frame generation's picture shown", |list| {
             let mut state = D3D12_RESOURCE_STATE_PRESENT;
             let to = |state: &mut D3D12_RESOURCE_STATES, next: D3D12_RESOURCE_STATES| {
                 if *state != next {
@@ -2219,7 +2225,7 @@ pub(crate) fn present(
     let mut failure: Option<String> = None;
     let swap_chain = p.swap_chain.as_raw();
     let frame_ms = step.as_secs_f32() * 1000.0;
-    let ran = p.run(host, |list| {
+    let ran = p.run(host, "layer: frame generation (FSR)", |list| {
         if feature.is_none() {
             made = Some(make_feature(wanted).map(Arc::new));
             feature = made.clone().flatten();
@@ -2684,7 +2690,7 @@ fn streamline_frame(
     let mut field = p.warp_field.take();
     let mut field_recorded = false;
     let mut field_failed = false;
-    let ran = p.run(host, |list| {
+    let ran = p.run(host, "layer: frame generation (Streamline's pictures)", |list| {
         // SAFETY: an open list of ours; the title's picture read where its
         // layout holds a copy's read or bracketed to where one does; our
         // picture and input copies in their states of rest, left in them.

@@ -16,6 +16,7 @@ El motor Vulkan propio (`larp-vulkan`, `larp-spirv`, VK-01 a VK-04) queda como e
 - **Bibliotecas.** `dxgi.dll`, `d3d12core.dll` y `d3d12.dll` en la carpeta `vulkan` junto a `vodka.exe`, o en `LARP_VULKAN_PATH`. `vodka.exe` carga D3D12 y DXGI en diferido y `larp-gpu/src/vulkan_host.rs` ocupa antes esos nombres. `scripts/get-vulkan.ps1` las instala con su SHA-256 fijado.
 - **Wine y vkd3d son preguntas distintas.** `vulkan_host::on_vkd3d()` responde por la biblioteca y `host::on_wine()` por el sistema. En Vulkan se aplican las políticas que VODKA ya tenía para vkd3d-proton.
 - **FSR.** La DLL de AMD para D3D12 solo ofrece FSR 3.1 sobre vkd3d-proton. `larp-gpu/src/ffxvk.rs` usa las DLL Vulkan de AMD con las imágenes y la lista de vkd3d-proton: escalado 4.1.2 y generación 4.0.2. Sin ellas se usa la de D3D12. DLSS y XeSS no se ofrecen. Una elección de XeSS o DLSS guardada para DX12 pasa a FSR en Vulkan sin cambiar el ajuste.
+- **Memoria de FSR.** La biblioteca Vulkan de AMD pide memoria sin caché para sus modelos y va hasta tres veces más lenta. `larp-gpu/src/ffxvk/procedures.rs` le da la misma memoria con caché. `LARP_FSR_VK_UNCACHED=1` lo desactiva. [Medidas](hntr-rendimiento.md).
 - **Caché.** Shaders y pipelines en `<caché>/vkd3d`. Las texturas y datos del juego se comparten. La primera vez se copia el historial de pipelines de DX12, que describe lo que pide el juego y no depende de la API.
 - **Pipelines bajo demanda.** El compilador Vulkan de AMD gasta unos 3 s de CPU por pipeline gráfico. El juego crea unos 90 000 y dibuja con unos pocos miles. En Vulkan solo se preparan los ya dibujados y el resto cuando aparecen. `LARP_VULKAN_ALL_PIPELINES=1` los crea todos y puede tardar horas. La preparación completa se convierte en equilibrada.
 
@@ -31,6 +32,8 @@ El motor Vulkan propio (`larp-vulkan`, `larp-spirv`, VK-01 a VK-04) queda como e
 | Juego | Inicio, carga, interior y exterior, y cierre de ventana. Unas 7 000 llamadas de dibujo por cuadro |
 
 ## Rendimiento
+
+**Con la r5, Vulkan da 34,6 FPS base en `fast-drive`, y la r4 en DX12 daba 37,4.** Son medidas de ejecutables distintos. [Detalle](hntr-rendimiento.md). Lo que sigue es la primera medida, con la r2.
 
 La misma partida desde la carga, 2560×1440, FSR Calidad, generación ×2, HDR apagado, pipelines bajo demanda y caché caliente. Tres pasadas por API, alternas desde la segunda, sin mover al personaje. Medianas de intervalos de cinco segundos con al menos 4 000 dibujos.
 

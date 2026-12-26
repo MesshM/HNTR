@@ -463,6 +463,7 @@ const RUNTIME_ONLY: &[&str] = &[
     // and cache folder switches are in #2051 and #304.)
     "LARP_SL_BUFFERS",
     "LARP_FG_SPIN_US",
+    "LARP_FSR_VK_UNCACHED",
     "LARP_COALESCE_SENDS",
     "LARP_DROP_UNBUILT_RT",
     "LARP_TURN_LIMIT",

@@ -327,6 +327,8 @@ unsafe extern "C" fn dispatch(context: *mut ffx::Context, desc: *const Header) -
     }
 }
 
+mod procedures;
+
 /// The five calls, over the runtime in `real`, for `device`; or why its
 /// Vulkan objects cannot be had.
 pub(crate) fn bridge(device: &ID3D12Device, real: Api) -> Result<Api, String> {
@@ -350,10 +352,16 @@ pub(crate) fn bridge(device: &ID3D12Device, real: Api) -> Result<Api, String> {
         let procedures = GetProcAddress(loader, c"vkGetDeviceProcAddr".as_ptr().cast()).ok_or("no vkGetDeviceProcAddr")?;
         let of_device: unsafe extern "system" fn(Handle, *const std::ffi::c_char) -> Option<unsafe extern "system" fn()> =
             std::mem::transmute(procedures);
+        let mut memory = procedures::Memory::empty();
+        if let Some(ask) = GetProcAddress(loader, c"vkGetPhysicalDeviceMemoryProperties".as_ptr().cast()) {
+            std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "system" fn(Handle, *mut procedures::Memory)>(ask)(
+                handles[1], &mut memory,
+            );
+        }
         let barrier = of_device(handles[2], c"vkCmdPipelineBarrier".as_ptr()).ok_or("no vkCmdPipelineBarrier")?;
         Bridge {
             interop,
-            device: DeviceContext { device: handles[2], physical: handles[1], procedures: procedures as usize },
+            device: DeviceContext { device: handles[2], physical: handles[1], procedures: procedures::given(of_device, &memory) },
             barrier: std::mem::transmute::<unsafe extern "system" fn(), PipelineBarrier>(barrier),
             real,
         }

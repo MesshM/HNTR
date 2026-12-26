@@ -388,6 +388,7 @@ mod tests {
         }
         let made = read(&output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, size);
         let yellow = |p: &[u8; 4]| p[0] > 128 && p[2] < 90;
+        println!("picture {:016x}", made.iter().flatten().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3)));
         let row = &made[320 * size[0] as usize..][..size[0] as usize];
         let first = row.iter().position(yellow).expect("no square in the generated picture") as i32;
         let wide = row.iter().filter(|p| yellow(p)).count();

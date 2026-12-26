@@ -231,6 +231,8 @@ fn native_aa_recovers_from_a_missed_dispatch() {
                     "frame {n}, reset {reset}, center {:?}",
                     pixels[96 * 320 + 160]
                 );
+                let sum = pixels.iter().flatten().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
+                println!("picture {sum:016x}");
                 frames.push(pixels);
             }
             device.GetDeviceRemovedReason().unwrap();
@@ -254,4 +256,141 @@ fn native_aa_recovers_from_a_missed_dispatch() {
         assert!(rgb[if n < 2 { 2 } else { 0 }] > rgb[if n < 2 { 0 } else { 2 }]);
     }
     assert!(discriminated, "control run did not exercise temporal history");
+}
+
+/// What the upscaler and the frame generation take of the card at 1440p
+/// from FSR Quality's size, by timestamps around their calls alone.
+#[test]
+#[ignore = "requires a D3D12 device and signed FidelityFX binaries under LARP_FSR_PATH"]
+fn what_fsr_takes_of_the_card() {
+    use windows::Win32::Graphics::{Direct3D12::*, Dxgi::Common::*};
+    let host = crate::host::host().unwrap();
+    let device = &host.device;
+    println!("{}", prepare().unwrap());
+    let (size, render) = ([2560u32, 1440u32], [1712u32, 960u32]);
+    let desc = CreateUpscale {
+        header: Header::new(ffx::CREATE_UPSCALE),
+        // As the title makes it: high dynamic range, inverted depth, automatic exposure.
+        flags: 0x29,
+        max_render: render,
+        max_upscale: size,
+        message: None,
+    };
+    let (ctx, code) = create(std::ptr::from_ref(&desc).cast());
+    assert_eq!(code, ffx::OK);
+    let runtime = ctx.runtime.unwrap();
+    let generation = crate::fsrfg::Context::make(
+        size,
+        DXGI_FORMAT_R10G10B10A2_UNORM,
+        render,
+        crate::fsrfg::flags(true, false, false, DXGI_FORMAT_R10G10B10A2_UNORM),
+    )
+    .unwrap();
+    println!("upscaler {:?}, generation {} ({} MiB)", version(), generation.provider, generation.memory >> 20);
+    let api = ffx::api().unwrap();
+    // SAFETY: everything lives through the fence of the list that names it.
+    unsafe {
+        let make = |size: [u32; 2], format, state| {
+            let desc = D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                Width: size[0].into(),
+                Height: size[1],
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                Format: format,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                ..Default::default()
+            };
+            let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+            let mut made: Option<ID3D12Resource> = None;
+            device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, None, &mut made).unwrap();
+            made.unwrap()
+        };
+        let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+        let write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        let color = make(render, DXGI_FORMAT_R16G16B16A16_FLOAT, read);
+        let depth = make(render, DXGI_FORMAT_R32_FLOAT, read);
+        let motion = make(render, DXGI_FORMAT_R16G16_FLOAT, read);
+        let out = make(size, DXGI_FORMAT_R16G16B16A16_FLOAT, write);
+        let picture = make(size, DXGI_FORMAT_R10G10B10A2_UNORM, read);
+        let between = make(size, DXGI_FORMAT_R10G10B10A2_UNORM, write);
+        let mut stamps: Option<ID3D12QueryHeap> = None;
+        let heap = D3D12_QUERY_HEAP_DESC { Type: D3D12_QUERY_HEAP_TYPE_TIMESTAMP, Count: 3, NodeMask: 0 };
+        device.CreateQueryHeap(&heap, &mut stamps).unwrap();
+        let stamps = stamps.unwrap();
+        let (back, at) = host.shared_buffer(crate::hostmem::Pool::ReadBack, 64).unwrap();
+        let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
+        let hz = host.queue_clock(crate::queues::GRAPHICS).unwrap().1 as f64;
+        let mut took = [Vec::new(), Vec::new()];
+        for n in 0..60u64 {
+            let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).unwrap();
+            let list: ID3D12GraphicsCommandList =
+                device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None).unwrap();
+            let mut resources = [ffx::Resource::NONE; 7];
+            for (i, texture) in [&color, &depth, &motion].into_iter().enumerate() {
+                resources[i] = ffx::resource(texture, ffx::STATE_COMPUTE_READ);
+            }
+            resources[OUTPUT] = ffx::resource(&out, ffx::STATE_UNORDERED_ACCESS);
+            let d = DispatchUpscale {
+                header: Header::new(ffx::DISPATCH_UPSCALE),
+                command_list: list.as_raw(),
+                resources,
+                jitter: [if n % 2 == 0 { 0.25 } else { -0.25 }, 0.0],
+                vectors_scale: [render[0] as f32, render[1] as f32],
+                render,
+                upscale: size,
+                sharpen: 1,
+                sharpness: 0.5,
+                frame_ms: 16.67,
+                pre_exposure: 1.0,
+                reset: u8::from(n == 0),
+                planes: [0.1, 1000.0],
+                fov: 1.0,
+                meters: 1.0,
+                flags: 0,
+            };
+            list.EndQuery(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 0);
+            let (code, _) = runtime.context.lock().unwrap().record(n == 0, |handle, _| (api.dispatch)(handle, &d.header));
+            assert_eq!(code, ffx::OK);
+            list.EndQuery(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 1);
+            generation
+                .generate(&list, &crate::fsrfg::Frame {
+                    swap_chain: std::ptr::null_mut(),
+                    depth: &depth,
+                    vectors: &motion,
+                    picture: &picture,
+                    output: &between,
+                    size,
+                    format: DXGI_FORMAT_R10G10B10A2_UNORM,
+                    render,
+                    jitter: d.jitter,
+                    vectors_scale: d.vectors_scale,
+                    planes: d.planes,
+                    fov: 1.0,
+                    frame_ms: 16.67,
+                    reset: n == 0,
+                    position: [0.0; 3],
+                    up: [0.0, 1.0, 0.0],
+                    right: [1.0, 0.0, 0.0],
+                    forward: [0.0, 0.0, 1.0],
+                })
+                .unwrap();
+            list.EndQuery(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 2);
+            list.ResolveQueryData(&stamps, D3D12_QUERY_TYPE_TIMESTAMP, 0, 3, &back, 0);
+            list.Close().unwrap();
+            host.run_own(&list, &fence, n + 1).unwrap();
+            fence.SetEventOnCompletion(n + 1, windows::Win32::Foundation::HANDLE::default()).unwrap();
+            assert_eq!(fence.GetCompletedValue(), n + 1, "device removed: {:?}", device.GetDeviceRemovedReason());
+            let t = std::slice::from_raw_parts(at.cast::<u64>(), 3);
+            if n >= 20 {
+                took[0].push((t[1] - t[0]) as f64 * 1e3 / hz);
+                took[1].push((t[2] - t[1]) as f64 * 1e3 / hz);
+            }
+        }
+        for (name, took) in ["upscaling", "generation"].iter().zip(&mut took) {
+            took.sort_by(f64::total_cmp);
+            println!("{name}: {:.2} ms (median of {}, from {:.2} to {:.2})", took[took.len() / 2], took.len(), took[0], took[took.len() - 1]);
+        }
+    }
 }

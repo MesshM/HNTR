@@ -1,6 +1,55 @@
 # Rendimiento en RX 9060 XT y Ryzen 7 5700X
 
-Único equipo que se optimiza y se prueba. Objetivo: 35 FPS base estables, para que la generación de FSR se vea fluida, sin perder calidad.
+Único equipo que se optimiza y se prueba. Objetivo: 35 FPS base estables, para que la generación de FSR se vea fluida, sin perder calidad. Vulkan es el énfasis del proyecto. DX12 sirve de referencia.
+
+## Resultado de la r5: FSR en Vulkan con memoria en caché
+
+`fast-drive`, Vulkan, 2560×1440, FSR Calidad, generación ×2, HDR y ray tracing. Orden antes, ahora, ahora, antes. Mismo ejecutable. «Antes» lleva `LARP_FSR_VK_UNCACHED=1`.
+
+| | Antes | Ahora |
+| --- | --- | --- |
+| FPS base, media | 31,01 · 30,94 | 34,56 · 34,67 |
+| 150 km/h, P95 | 36,8 · 36,7 ms | 33,8 · 33,6 ms |
+| 150 km/h, 1 % más lento | 23,4 · 23,3 | 23,5 · 24,4 |
+| 220 km/h, 1 % más lento | 22,1 · 21,9 | 22,1 · 21,7 |
+
+**La media sube un 11,7 %. Los peores momentos no cambian y siguen por debajo de 35.**
+
+**Causa.** La biblioteca Vulkan de AMD pone los datos de FSR 4 en memoria `DEVICE_UNCACHED_AMD`, que se salta las cachés de la gráfica: 26 reservas y 285 MiB en la prueba. `larp-gpu/src/ffxvk/procedures.rs` cambia esas reservas al mismo tipo de memoria con caché. La biblioteca de DX12 ya trabaja así.
+
+Medido sin el juego con `what_fsr_takes_of_the_card`, mediana de 40 cuadros:
+
+| | Vulkan antes | Vulkan ahora | DX12 |
+| --- | --- | --- | --- |
+| Escalado 4.1.2 | 3,82 ms | 1,35 ms | 1,26 ms |
+| Generación 4.0.2 | 3,76 ms | 1,89 ms | 1,85 ms |
+
+**Imagen.** Idéntica píxel a píxel con y sin caché en las dos pruebas con imágenes sintéticas. En el juego, sin diferencias visibles frente a DX12 en Emerald Spring, Abismo Key y Port Gellhorn.
+
+## Corrección: la parada «detrás de las copias»
+
+La r4 decía que la gráfica paraba unos 3 ms por esperar a la cola de copias, y que la causa eran los mapas de memoria (`copies_behind_tiles`). **Era falso.** Las listas de generación de cuadros no llevaban marca de tiempo, y el informe daba su duración como espera.
+
+| `vice-city-downtown-1`, DX12, ms por cuadro | Informe viejo | Con marca |
+| --- | --- | --- |
+| Parada detrás de la cola de copias | 3,04 | 0,72 |
+| Generación de FSR | no aparecía | 2,31 |
+| Mostrar las dos imágenes | no aparecía | 0,52 |
+
+- La cola de copias solo espera a los mapas 0,05 veces por cuadro en `fast-drive`.
+- Se probó a hacer los mapas en la propia cola de copias. La parada quedó igual (3,03 y 2,98 ms) y se retiró.
+
+## Probado y descartado en la r5
+
+- **Generación de cuadros en una cola de cómputo propia.** Funciona y da la misma imagen, pero la gráfica se queda esperando para mostrarla: 36,0 FPS con y sin ella en Vulkan. Retrasando la imagen 11 ms sube a 37,0 y pierde un 3 % de las generadas. Vulkan solo tiene una cola gráfica en esta tarjeta y no se puede mostrar por otra. Retirada.
+- **`VKD3D_CONFIG=no_descriptor_heap`.** 31,6 frente a 31,0 FPS, una pasada de cada. Sin conclusión.
+- **Quitar a FSR la protección de accesos fuera de rango** (`VK_EXT_pipeline_robustness`). Sin efecto.
+
+## Siguiente: los peores momentos
+
+En el tramo a 150 km/h, los cuadros más lentos se repiten en los mismos sitios. El peor es del segundo 160 al 180, en calles densas, en las dos API. En DX12 destacan también los segundos 90 y 120. En Vulkan ese tramo no mejora aunque la gráfica tenga menos trabajo. Se supone que ahí limita la CPU. Falta medirlo.
+
+En ciudad, Vulkan tiene ya el mismo trabajo de gráfica que DX12 (23,6 y 23,5 ms por cuadro). Le quedan 4,0 ms de huecos entre listas frente a 1,6. De ellos, 1,9 y 0,7 son esperas reales a la cola de copias.
 
 ## Resultado de la r4
 
@@ -23,13 +72,9 @@ La media sube un 2,7 % y el 1 % más lento cerca de un 10 %. En el centro, parad
 
 La grabación depende de la versión de Rust y del código. Tras cambios grandes hay que repetirla.
 
-## Siguiente: la espera cruzada entre colas
+### Otros interruptores probados con la r4
 
-Con `LARP_CARD_TIMES=1` y `vice-city-downtown-1`, la gráfica pasa parada 7,7 de los 25 ms del cuadro.
-
-- **3,2 ms detrás de la cola de copias**, en una sola parada. `Host::copies_behind_tiles` hace que las copias esperen a `tiles_fence`, que se señala en la cola gráfica, con unos 18 ms de trabajo por delante. Después `Host::behind_copies` hace que la gráfica espere a esas copias. Idea: aplicar los mapas nuevos sin pasar por la cola gráfica. Riesgo: memoria física reutilizada por un cuadro en vuelo. Exige revisión visual.
-- **3,3 ms sin trabajo enviado por la CPU.** `LARP_OBJECT_DIRECT=1` lo baja a 0,3, pero solo da 40,0 frente a 39,6 FPS. No se activa.
-- `LARP_PRELUDE_UPLOADS=1` empeora: 37,9.
+En `vice-city-downtown-1`: `LARP_OBJECT_DIRECT=1` da 40,0 frente a 39,6 FPS, y no se activa. `LARP_PRELUDE_UPLOADS=1` empeora a 37,9.
 
 Probado y descartado: no vaciar `TableSnapshot::entries` en cada captura ahorra unos 137 MB de escrituras por cuadro según los contadores, sin cambio en FPS.
 
@@ -50,21 +95,8 @@ Medido el 2026-12-26 con la r3 instalada, 2560×1440, FSR Calidad, generación �
 - Con un cuarto de los píxeles solo se ganan 3 FPS. Se interpretó como límite de CPU. Después se vio que limitan las dos: las listas esperan unos 18 ms en la cola gráfica y a ratos la gráfica se queda sin trabajo.
 - Ningún interruptor mejora fuera del ruido. No se cambia ningún valor inicial.
 - El hilo del juego pasa 14 ms por cuadro en `ExecuteCommandLists`, esperando a los hilos que traducen las listas.
-- La gráfica queda parada 3,3 ms por cuadro detrás de la cola de copias, que sube unos 24 MB de búferes. Quitar esas copias no dio más FPS, porque no es lo que limita.
+- La gráfica parecía parada 3,3 ms por cuadro detrás de la cola de copias. Era la generación de cuadros sin marcar (ver la corrección de la r5).
 - Conduciendo, DX12 (r1) dio 33 FPS entre 7 000 y 9 000 dibujos y 29 por encima. Vulkan (r2), 27 y 27. Los recorridos no eran el mismo.
-
-## Por qué Vulkan va más lento
-
-Tiempo de gráfica por cuadro con `LARP_CARD_TIMES=1`. Las escenas no eran la misma, así que solo orienta.
-
-| | DX12 | Vulkan |
-| --- | --- | --- |
-| Parada detrás de la cola de copias | 3,3 ms | 6,1 ms |
-| Escalado FSR | 1,5 ms | 3,8 ms |
-| Construcción de estructuras de rayos | 1,9 ms | 3,5 ms |
-| Programas del juego, los más pesados | parecidos | parecidos |
-
-Los shaders no son la causa. Escribirlos para Vulkan no recuperaría la diferencia.
 
 ## Otras ideas
 
@@ -72,4 +104,4 @@ PengVIn tiene versiones propias para RDNA 4 de los programas de iluminación, ra
 
 ## Parpadeos en Vulkan
 
-En agua y tierra, vistos por el usuario. Sin reproducir ni corregir.
+El usuario los vio en agua y tierra antes de la r5. **No reproducidos con la r5.** Dos clips continuos de unos 600 cuadros por API (mar en Abismo Key, tierra en Port Gellhorn, de día y con HDR) dan la misma cantidad de saltos bruscos en Vulkan y en DX12. No se ha corregido nada a propósito. Si vuelven, hacen falta el lugar y la hora del juego.

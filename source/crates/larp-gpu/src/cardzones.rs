@@ -631,6 +631,79 @@ pub(crate) fn layers_landed(layers: &mut Vec<Layer>, run: usize, sent: Sending) 
     SPARE.lock().unwrap_or_else(|e| e.into_inner()).extend(done);
 }
 
+/// The time of a list no flight lands: frame generation's own
+/// (`crate::dlssfg`), on the graphics queue. Without it, that work reads as
+/// time a submission stood sent and not begun, behind whatever wait it had.
+/// With the sums on only.
+#[derive(Default)]
+pub(crate) struct OwnTime {
+    stamps: Option<Stamps>,
+    ran: Option<&'static str>,
+    sent: Sending,
+}
+
+impl OwnTime {
+    /// At the start of `list`, open, whose last run has finished: that run's
+    /// time to the sums, and this one's first timestamp.
+    pub(crate) fn begin(&mut self, list: &ID3D12GraphicsCommandList) {
+        if !times() {
+            return;
+        }
+        self.land();
+        if self.stamps.is_none() {
+            self.stamps = stamps(2);
+        }
+        if let Some(s) = &self.stamps {
+            // SAFETY: an open list and a heap of two timestamps.
+            unsafe { list.EndQuery(&s.heap, D3D12_QUERY_TYPE_TIMESTAMP, 0) };
+        }
+    }
+
+    /// At the end of `list`, before its close: it is `name`'s.
+    pub(crate) fn end(&mut self, list: &ID3D12GraphicsCommandList, name: &'static str) {
+        if let Some(s) = self.stamps.as_ref().filter(|_| times()) {
+            // SAFETY: as in `begin`; the buffer holds both.
+            unsafe {
+                list.EndQuery(&s.heap, D3D12_QUERY_TYPE_TIMESTAMP, 1);
+                list.ResolveQueryData(&s.heap, D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, &s.back, 0);
+            }
+            self.ran = Some(name);
+        }
+    }
+
+    /// The list is about to go to the graphics queue.
+    pub(crate) fn sending(&mut self, host: &crate::host::Host) {
+        if times() {
+            self.sent = Sending::now(host, crate::queues::GRAPHICS);
+        }
+    }
+
+    /// The list was not sent after all.
+    pub(crate) fn unsent(&mut self) {
+        self.ran = None;
+    }
+
+    fn land(&mut self) {
+        let (Some(name), Some(s)) = (self.ran.take(), &self.stamps) else { return };
+        // SAFETY: the mapped buffer the finished run read two timestamps into.
+        let (start, end) = unsafe { (*s.at, *s.at.add(1)) };
+        let ticks = end.saturating_sub(start);
+        {
+            let mut sums = SUMS[crate::queues::GRAPHICS].lock().unwrap_or_else(|e| e.into_inner());
+            let s = sums.get_or_insert_with(Default::default).entry(name.to_owned()).or_default();
+            s.stretches += 1;
+            s.ticks += ticks;
+            s.longest = s.longest.max(ticks);
+        }
+        SPANS[crate::queues::GRAPHICS].lock().unwrap_or_else(|e| e.into_inner()).spans.push(Span {
+            start,
+            end,
+            sent: self.sent,
+            last: Cow::Borrowed(name),
+        });
+    }
+}
+
 /// A host queue's row in the profiler, and when the profiler was last told
 /// what the queue's clock reads.
 struct Row {
