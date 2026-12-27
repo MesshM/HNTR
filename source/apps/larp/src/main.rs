@@ -733,62 +733,7 @@ mod tests {
     }
 
     #[cfg(windows)]
-    #[test]
-    fn nv_profile_parses_mb_exes_and_hidden_elevated_flag() {
-        let parsed = Cli::try_parse_from(["larp-znver5.exe", "nv-profile", "--mb", "2048"]).unwrap();
-        assert!(matches!(
-            parsed.command,
-            Command::NvProfile {
-                mb: Some(2048),
-                remove: false,
-                heap_only: false,
-                elevated: false,
-                ..
-            }
-        ));
-        let elev = Cli::try_parse_from([
-            "larp-znver5.exe", "nv-profile", "--mb", "2048", "--elevated", "--exe", "larp-znver5.exe",
-        ]).unwrap();
-        assert!(matches!(
-            elev.command,
-            Command::NvProfile { mb: Some(2048), remove: false, elevated: true, .. }
-        ));
-    }
-
     #[cfg(windows)]
-    #[test]
-    fn nv_profile_heap_only_requires_mb_and_excludes_other_writes() {
-        let parsed = Cli::try_parse_from([
-            "larp.exe",
-            "nv-profile",
-            "--mb",
-            "2048",
-            "--heap-only",
-            "--elevated",
-        ])
-        .unwrap();
-        assert!(matches!(
-            parsed.command,
-            Command::NvProfile {
-                mb: Some(2048),
-                heap_only: true,
-                elevated: true,
-                ..
-            }
-        ));
-
-        for args in [
-            &["--heap-only"][..],
-            &["--heap-only", "--mb", "2048", "--remove"],
-            &["--heap-only", "--mb", "2048", "--set", "0x00AC8497=16384"],
-        ] {
-            let command = ["larp.exe", "nv-profile"]
-                .into_iter()
-                .chain(args.iter().copied());
-            assert!(Cli::try_parse_from(command).is_err(), "{args:?}");
-        }
-    }
-
     #[test]
     fn catalog_merge_takes_an_output_and_at_least_one_input() {
         let parsed = Cli::try_parse_from(["larp", "catalog", "merge", "--out", "o", "a", "b"]);

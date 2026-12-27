@@ -62,8 +62,8 @@ fn link(id: SettingId) -> Link {
             values: &["projection", "real"],
             takes: Takes::Now,
         },
-        SettingId::StreamlineFg if lmb_config::active_path().is_some() => Link::Canon,
-        SettingId::StreamlineFg => Link::Kept {
+        SettingId::FgBackend if lmb_config::active_path().is_some() => Link::Canon,
+        SettingId::FgBackend => Link::Kept {
             key: "fg_backend",
             var: Some("LARP_FG_BACKEND"),
             values: &["", "off", "fsr", "xess", "mvfg"],

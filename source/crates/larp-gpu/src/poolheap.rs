@@ -3114,15 +3114,6 @@ mod tiled_tests {
                 let [copies, bytes] = snapshot.exempt[Exempt::PtStep1 as usize];
                 assert!(copies == 1 && bytes >= 256 * 256 * 8, "{copies} {bytes}");
                 assert_eq!((snapshot.rr_pt_shared, snapshot.rr_pt_resets), (1, 1));
-
-                drop((target, sibling, other));
-                title_places_the_pool();
-                crate::upscaling::ask_upscaler(Some(crate::upscaling::DLSS_RR));
-                let history = reflection_allocation(|| made(base));
-                let sibling = made(base + HALF);
-                let other = made(base + HALF / 2);
-                assert!(!pooled(&history) && pooled(&sibling) && pooled(&other));
-                assert_eq!(vram_snapshot().exempt[Exempt::Reflection as usize][0], 1);
             },
         );
     }
@@ -3465,49 +3456,4 @@ mod tiled_hardware_tests {
         assert_eq!(host.log_messages(), None, "the D3D12 debug layer reported an error");
     }
 
-    #[test]
-    fn rr_guide_targets_are_exempt_from_shared_pool_only_when_rr_enabled() {
-        use windows::Win32::Graphics::Dxgi::Common::{
-            DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R16G16_FLOAT, DXGI_SAMPLE_DESC,
-        };
-        let rt_desc = |format, width, height, flags| D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-            Width: width,
-            Height: height,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            Format: format,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-            Flags: flags,
-            ..Default::default()
-        };
-        let guide_unorm = rt_desc(DXGI_FORMAT_R8G8B8A8_UNORM, 2224, 1248, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-        let guide_srgb = rt_desc(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, 1712, 960, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-        let guide_typeless = rt_desc(DXGI_FORMAT_R8G8B8A8_TYPELESS, 1712, 960, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-        let motion_rg16f = rt_desc(DXGI_FORMAT_R16G16_FLOAT, 2224, 1248, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-        let depth = rt_desc(DXGI_FORMAT_D32_FLOAT, 2224, 1248, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
-        let tiny_rt = rt_desc(DXGI_FORMAT_R8G8B8A8_UNORM, 256, 256, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-        let uav_only = rt_desc(DXGI_FORMAT_R8G8B8A8_UNORM, 2224, 1248, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-
-        // When RR is enabled: full-res RGBA8 RT guide targets are exempted so pooled == false.
-        assert_eq!(exempt_from_pool(0x1000, &guide_unorm, true), Some(Exempt::GuideShaped));
-        assert_eq!(exempt_from_pool(0x1000, &guide_srgb, true), Some(Exempt::GuideShaped));
-        assert_eq!(exempt_from_pool(0x1000, &guide_typeless, true), Some(Exempt::GuideShaped));
-        // Non-guide members stay eligible for shared alias-pool packing.
-        assert_eq!(exempt_from_pool(0x1000, &motion_rg16f, true), None);
-        assert_eq!(exempt_from_pool(0x1000, &depth, true), None);
-        assert_eq!(exempt_from_pool(0x1000, &tiny_rt, true), None);
-        assert_eq!(exempt_from_pool(0x1000, &uav_only, true), None);
-        // When RR is disabled (DLSS-SR / FSR / XeSS / Own): zero exemptions.
-        assert_eq!(exempt_from_pool(0x1000, &guide_unorm, false), None);
-        assert_eq!(exempt_from_pool(0x1000, &guide_srgb, false), None);
-        assert_eq!(exempt_from_pool(0x1000, &guide_typeless, false), None);
-
-        // Live SR->RR toggle safety: when rr_capable() is true (even if booted in SR), full-res RGBA8 RT targets
-        // remain unpooled before gbuffer::guide_slot has even registered them.
-        crate::upscaling::ask_upscaler(Some(crate::upscaling::DLSS_RR));
-        assert!(false);
-        assert_eq!(exempt_from_pool(0x9999, &guide_unorm, false), Some(Exempt::GuideShaped));
-        crate::upscaling::ask_upscaler(None);
-    }
 }

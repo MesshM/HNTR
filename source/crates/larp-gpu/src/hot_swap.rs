@@ -181,7 +181,7 @@ struct PendingAck {
     ready_present_seq: Option<u64>,
     required_reset_gen: u64,
     expect_upscaler_reset: bool,
-    expect_dlss_reset: bool,
+    expect_frame_reset: bool,
     upscaler_switch_observed: bool,
 }
 
@@ -190,7 +190,7 @@ struct PendingAck {
 pub struct LiveProbe {
     pub live_gpu: bool,
     pub world_live: bool,
-    pub dlss_live: bool,
+    pub upscaler_live: bool,
     pub has_pending_reset: bool,
     pub upscaler_mode: u32,
     pub render_scale: f32,
@@ -207,7 +207,7 @@ impl LiveProbe {
         Self {
             live_gpu,
             world_live: !live_gpu || crate::host::world_entered() || evaluated_count > 0,
-            dlss_live: upscaling::live(),
+            upscaler_live: upscaling::live(),
             has_pending_reset: upscaling::has_pending_reset(),
             upscaler_mode: upscaling::upscaler_mode(),
             render_scale: upscaling::current_render_scale(),
@@ -327,13 +327,13 @@ impl Controller {
         APPLIED_SEQ.store(0, Ordering::Relaxed);
         let expect_upscaler_reset =
             req.upscaler.is_some() || req.upscaler_scale.is_some();
-        let expect_dlss_reset = req.upscaler.unwrap_or(probe.upscaler_mode) != upscaling::OWN;
+        let expect_frame_reset = req.upscaler.unwrap_or(probe.upscaler_mode) != upscaling::OWN;
         self.pending = Some(PendingAck {
             req,
             ready_present_seq: probe.world_live.then_some(present_seq),
             required_reset_gen,
             expect_upscaler_reset,
-            expect_dlss_reset,
+            expect_frame_reset,
             upscaler_switch_observed: !expect_upscaler_reset,
         });
     }
@@ -360,7 +360,7 @@ impl Controller {
                 true
             } else {
                 let upscaler_settled =
-                    !pending.expect_upscaler_reset || !probe.dlss_live || !probe.has_pending_reset;
+                    !pending.expect_upscaler_reset || !probe.upscaler_live || !probe.has_pending_reset;
                 if upscaler_settled && !pending.upscaler_switch_observed {
                     pending.upscaler_switch_observed = true;
                     // `upscaling::resetting()` bumps `RESET_REQ_GEN` when `was != asked`.
@@ -373,7 +373,7 @@ impl Controller {
                 let scale_settled = pending.req.upscaler_scale.is_none_or(|want| {
                     target_own || (probe.render_scale - want).abs() <= SCALE_VERIFY_TOL
                 });
-                let reset_settled = !pending.expect_dlss_reset
+                let reset_settled = !pending.expect_frame_reset
                     || probe.upscaler_mode == upscaling::OWN
                     || probe.evaluated_count == 0
                     || (pending.upscaler_switch_observed && probe.reset_done_gen >= pending.required_reset_gen);
@@ -1014,14 +1014,9 @@ mod tests {
     struct Guard;
     impl Drop for Guard {
         fn drop(&mut self) {
-            upscaling::set_rr_mask_mode(RrMaskMode::Bias);
-            rrhit::set_hit_distance_enabled(true);
-            rrdecode::set_hit_filter(HitFilter::Bilateral3);
-            upscaling::set_rr_exposure(false);
             sampler::set_upscaler_bias(-1.0);
-            upscaling::ask_rr_preset(None);
             upscaling::ask_upscaler(None);
-                upscaling::ask_scale(0.5);
+            upscaling::ask_scale(0.5);
             crate::framegen::ask(0);
             APPLIED_SEQ.store(0, Ordering::Relaxed);
         }
@@ -1043,26 +1038,16 @@ mod tests {
         let full = r#"{
             "seq": 3,
             "arm": "L4_tex0",
-            "upscaler": "dlss_rr",
+            "upscaler": "fsr",
             "upscaler_scale": "quality",
-            "rr_preset": "f",
-            "rr_mask": "responsivity",
-            "rr_hit_distance": false,
-            "rr_hit_filter": "nearest",
-            "rr_exposure": true,
             "texture_bias": "0.0",
             "fg": "2x"
         }"#;
         let req = parse_request(full).expect("valid full request");
         assert_eq!(req.seq, 3);
         assert_eq!(req.arm, "L4_tex0");
-        assert_eq!(req.upscaler, Some(upscaling::DLSS_RR));
+        assert_eq!(req.upscaler, Some(upscaling::FSR));
         assert!((req.upscaler_scale.unwrap() - (2.0 / 3.0)).abs() < 1e-6);
-        assert_eq!(req.rr_preset, Some(upscaling::RR_PRESET_F));
-        assert_eq!(req.rr_mask, Some(RrMaskMode::Responsivity));
-        assert_eq!(req.rr_hit_distance, Some(false));
-        assert_eq!(req.rr_hit_filter, Some(HitFilter::Nearest));
-        assert_eq!(req.rr_exposure, Some(true));
         assert_eq!(req.texture_bias, Some(BiasRequest::Fixed(0.0)));
         assert_eq!(req.fg, Some(1));
 
@@ -1072,13 +1057,13 @@ mod tests {
             other => panic!("expected +0.0, got {other:?}"),
         }
 
-        let partial = r#"{"seq": 1, "arm": "L0_base", "upscaler_scale": 0.58, "texture_bias": "nvidia", "rr_mask": null}"#;
+        let partial = r#"{"seq": 1, "arm": "L0_base", "upscaler_scale": 0.58, "texture_bias": "auto", "fg": null}"#;
         let req2 = parse_request(partial).expect("valid partial request");
         assert_eq!(req2.seq, 1);
         assert_eq!(req2.arm, "L0_base");
         assert_eq!(req2.upscaler_scale, Some(0.58));
-        assert_eq!(req2.texture_bias, Some(BiasRequest::Nvidia));
-        assert_eq!(req2.rr_mask, None);
+        assert_eq!(req2.texture_bias, Some(BiasRequest::Auto));
+        assert_eq!(req2.fg, None);
     }
 
     #[test]
@@ -1090,15 +1075,13 @@ mod tests {
             r#"{"arm": "a"}"#,
             r#"{"seq": 1, "arm": ""}"#,
             r#"{"seq": 1, "arm": "a", "bogus": true}"#,
-            r#"{"seq": 1, "arm": "a", "rr_mask": "bias", "rr_mask": "off"}"#,
+            r#"{"seq": 1, "arm": "a", "fg": "off", "fg": "2x"}"#,
             r#"{"seq": 2, "arm": "a", "upscaler": "magic"}"#,
             r#"{"seq": 2, "arm": "a", "upscaler_scale": 0.1}"#,
             r#"{"seq": 2, "arm": "a", "upscaler_scale": 1.5}"#,
-            r#"{"seq": 2, "arm": "a", "rr_preset": "z"}"#,
-            r#"{"seq": 2, "arm": "a", "rr_mask": "magic"}"#,
-            r#"{"seq": 2, "arm": "a", "rr_hit_distance": "yes"}"#,
-            r#"{"seq": 2, "arm": "a", "rr_hit_filter": "gaussian"}"#,
-            r#"{"seq": 2, "arm": "a", "rr_exposure": "title"}"#,
+            r#"{"seq": 2, "arm": "a", "upscaler": "dlss"}"#,
+            r#"{"seq": 2, "arm": "a", "texture_bias": "nvidia"}"#,
+            r#"{"seq": 2, "arm": "a", "rr_hit_distance": true}"#,
             r#"{"seq": 2, "arm": "a", "texture_bias": "-0.5"}"#,
             r#"{"seq": 2, "arm": "a", "texture_bias": "3.0"}"#,
             r#"{"seq": 2, "arm": "a", "fg": "8x"}"#,
@@ -1106,10 +1089,10 @@ mod tests {
         for raw in bad_cases {
             assert!(parse_request(raw).is_err(), "expected error for {raw}");
         }
-        let err = parse_request(r#"{"seq": 7, "arm": "bad_arm", "rr_mask": "bogus"}"#).unwrap_err();
+        let err = parse_request(r#"{"seq": 7, "arm": "bad_arm", "fg": "bogus"}"#).unwrap_err();
         assert_eq!(err.seq, 7);
         assert_eq!(err.arm, "bad_arm");
-        assert!(err.message.contains("rr_mask"));
+        assert!(err.message.contains("fg"));
     }
 
     // These controller tests simulate rendered frames without booting a world.
@@ -1136,21 +1119,18 @@ mod tests {
 
         std::fs::write(
             &req_path,
-            r#"{"seq": 1, "arm": "L1_mask_off", "rr_mask": "off", "rr_hit_distance": false, "rr_hit_filter": "nearest", "texture_bias": "0.0", "fg": "2x"}"#,
+            r#"{"seq": 1, "arm": "L1_sharp", "texture_bias": "0.0", "fg": "2x"}"#,
         )
         .unwrap();
 
         // Present 10: reads request, applies immediately, schedules ACK for present 12.
         // APPLIED_SEQ does NOT advance until settled/ACKed (P1-6).
         poll_running_world(&mut ctrl, &req_path, 10, t0);
-        assert_eq!(upscaling::rr_mask_mode(), RrMaskMode::Off);
-        assert!(!rrhit::hit_distance_enabled());
-        assert_eq!(rrdecode::hit_filter(), HitFilter::Nearest);
-        assert_eq!(sampler::effective_bias_state(), (0.0, false));
+        assert_eq!(sampler::effective_bias_state(), 0.0);
         assert_eq!(current_seq(), 0, "APPLIED_SEQ must wait until settle/ACK");
         assert!(!ack_path.exists(), "ACK must wait 2 rendered presents");
 
-        // Present 11: still waiting (only 1 present elapsed); simulate DLSS reset running.
+        // Present 11: still waiting (only 1 present elapsed); simulate the upscaler reset running.
         let before_resets = upscaling::reset_count();
         upscaling::RESETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         upscaling::note_reset_done(upscaling::reset_req_gen());
@@ -1163,13 +1143,10 @@ mod tests {
         assert!(ack_path.exists(), "ACK should exist after 2 presents");
         let ack_text = std::fs::read_to_string(&ack_path).unwrap();
         assert!(ack_text.contains("\"seq\": 1"), "{ack_text}");
-        assert!(ack_text.contains("\"arm\": \"L1_mask_off\""), "{ack_text}");
+        assert!(ack_text.contains("\"arm\": \"L1_sharp\""), "{ack_text}");
         assert!(ack_text.contains("\"ok\": true"), "{ack_text}");
         assert!(ack_text.contains("\"error\": null"), "{ack_text}");
         assert!(ack_text.contains(&format!("\"reset_count\": {}", before_resets + 1)), "{ack_text}");
-        assert!(ack_text.contains("\"rr_mask\": \"off\""), "{ack_text}");
-        assert!(ack_text.contains("\"rr_hit_distance\": false"), "{ack_text}");
-        assert!(ack_text.contains("\"rr_hit_filter\": \"nearest\""), "{ack_text}");
         assert!(ack_text.contains("\"texture_bias\": \"0.0\""), "{ack_text}");
         assert!(ack_text.contains("\"fg\": \"2x\""), "{ack_text}");
 
@@ -1179,31 +1156,27 @@ mod tests {
         poll_running_world(&mut ctrl, &req_path, 22, t0 + Duration::from_millis(120));
         assert!(!ack_path.exists(), "duplicate seq must be ignored");
 
-        // Toggle back to true / bilateral3 / nvidia / bias on seq=2, obeying 50ms throttle.
+        // Back to the automatic bias on seq=2, obeying 50ms throttle.
         std::fs::write(
             &req_path,
-            r#"{"seq": 2, "arm": "L2_restore", "rr_mask": "bias", "rr_hit_distance": true, "rr_hit_filter": "bilateral3", "texture_bias": "nvidia", "fg": "off"}"#,
+            r#"{"seq": 2, "arm": "L2_restore", "texture_bias": "auto", "fg": "off"}"#,
         )
         .unwrap();
         poll_running_world(&mut ctrl, &req_path, 25, t0 + Duration::from_millis(130));
         assert_eq!(current_seq(), 1);
         poll_running_world(&mut ctrl, &req_path, 30, t0 + Duration::from_millis(160));
-        assert_eq!(upscaling::rr_mask_mode(), RrMaskMode::Bias);
-        assert!(rrhit::hit_distance_enabled());
-        assert_eq!(rrdecode::hit_filter(), HitFilter::Bilateral3);
-        assert_eq!(sampler::effective_bias_state(), (-1.0, true));
+        assert_eq!(sampler::effective_bias_state(), -1.0);
         poll_running_world(&mut ctrl, &req_path, 32, t0 + Duration::from_millis(170));
         assert_eq!(current_seq(), 2);
         let ack2 = std::fs::read_to_string(&ack_path).unwrap();
         assert!(ack2.contains("\"seq\": 2"), "{ack2}");
-        assert!(ack2.contains("\"texture_bias\": \"nvidia\""), "{ack2}");
-        assert!(ack2.contains("\"rr_hit_distance\": true"), "{ack2}");
+        assert!(ack2.contains("\"texture_bias\": \"auto\""), "{ack2}");
         assert!(ack2.contains("\"fg\": \"off\""), "{ack2}");
 
         // Fail-closed invalid field writes ok:false ACK with exact reason.
         std::fs::write(
             &req_path,
-            r#"{"seq": 3, "arm": "L3_bad", "rr_hit_filter": "bogus_filter"}"#,
+            r#"{"seq": 3, "arm": "L3_bad", "fg": "bogus_fg"}"#,
         )
         .unwrap();
         poll_running_world(&mut ctrl, &req_path, 40, t0 + Duration::from_millis(250));
@@ -1211,7 +1184,7 @@ mod tests {
         assert!(err_ack.contains("\"seq\": 3"), "{err_ack}");
         assert!(err_ack.contains("\"arm\": \"L3_bad\""), "{err_ack}");
         assert!(err_ack.contains("\"ok\": false"), "{err_ack}");
-        assert!(err_ack.contains("bogus_filter"), "{err_ack}");
+        assert!(err_ack.contains("bogus_fg"), "{err_ack}");
         assert_eq!(current_seq(), 2, "failed request must not advance applied seq");
 
         let _ = std::fs::remove_dir_all(req_path.parent().unwrap());
@@ -1227,14 +1200,14 @@ mod tests {
         let mut ctrl = Controller::new();
         let t0 = Instant::now();
 
-        std::fs::write(&req_path, r#"{"seq": 1, "arm": "L5_sr", "upscaler": "dlss_sr", "fg": "2x"}"#).unwrap();
+        std::fs::write(&req_path, r#"{"seq": 1, "arm": "L5_sr", "upscaler": "fsr", "fg": "2x"}"#).unwrap();
 
         let base_probe = LiveProbe {
             live_gpu: true,
             world_live: true,
-            dlss_live: true,
+            upscaler_live: true,
             has_pending_reset: true,
-            upscaler_mode: upscaling::DLSS_RR,
+            upscaler_mode: upscaling::XESS,
             render_scale: 2.0 / 3.0,
             evaluated_count: 100,
             reset_req_gen: 10,
@@ -1262,10 +1235,10 @@ mod tests {
         // Next seq=2: upscaler switches (bumping reset_req_gen to 20), old reset_done_gen=19
         // must NOT satisfy settle until reset_done_gen >= 20 AND fg_generated == 1.
         std::fs::remove_file(&ack_path).unwrap();
-        std::fs::write(&req_path, r#"{"seq": 2, "arm": "L6_ok", "rr_mask": "off", "fg": "2x"}"#).unwrap();
+        std::fs::write(&req_path, r#"{"seq": 2, "arm": "L6_ok", "fg": "2x"}"#).unwrap();
         let apply_probe = LiveProbe {
             has_pending_reset: false,
-            upscaler_mode: upscaling::DLSS_RR,
+            upscaler_mode: upscaling::FSR,
             reset_req_gen: 20,
             reset_done_gen: 19,
             fg_generated: 1,
@@ -1296,18 +1269,15 @@ mod tests {
     }
 
     #[test]
-    fn sampler_bias_auto_nvidia_and_zero_round_trip_identically() {
+    fn sampler_bias_auto_and_fixed_round_trip_identically() {
         let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _guard = Guard;
 
         sampler::set_upscaler_bias(-1.0);
         assert_eq!(sampler::effective_bias_label(), "auto");
 
-        sampler::set_nvidia_curve(true);
-        assert_eq!(sampler::effective_bias_label(), "nvidia");
-
         sampler::set_upscaler_bias(0.0);
-        assert_eq!(sampler::effective_bias_state(), (0.0, false));
+        assert_eq!(sampler::effective_bias_state(), 0.0);
         assert_eq!(sampler::effective_bias_label(), "0.0");
 
         sampler::set_upscaler_bias(0.25);
@@ -1318,20 +1288,13 @@ mod tests {
     }
 
     #[test]
-    fn upscaler_scale_clears_rr_scale_and_drives_all_rr_scales() {
+    fn upscaler_scale_drives_every_scale() {
         let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _guard = Guard;
         upscaling::set_taken_for_test(None, None);
 
-        // Simulate startup preset `dlss_rr_quality` setting independent LARP_DLSS_RR_SCALE=0.6667.
-        upscaling::ask_rr_scale(Some(2.0 / 3.0));
-        upscaling::ask_scale(0.5);
-        assert!(
-            (upscaling::asked_scale_for_upscaler(upscaling::DLSS_RR) - (2.0 / 3.0)).abs() < 1e-4,
-            "ASKED_RR_SCALE should override ASKED_SCALE until cleared"
-        );
 
-        let req_path = temp_req_path("rr_scales");
+        let req_path = temp_req_path("scales");
         let ack_path = ack_path_for(&req_path);
         let mut ctrl = Controller::new();
         let t0 = Instant::now();
@@ -1352,10 +1315,6 @@ mod tests {
             let p_base = (i as u64 + 1) * 10;
             poll_running_world(&mut ctrl, &req_path, p_base, t0 + dt);
             assert!(
-                (upscaling::asked_scale_for_upscaler(upscaling::DLSS_RR) - expected).abs() < 1e-4,
-                "seq={seq} must clear ASKED_RR_SCALE so DLSS_RR follows {expected}"
-            );
-            assert!(
                 (upscaling::current_render_scale() - expected).abs() < 1e-4,
                 "seq={seq} current_render_scale must equal {expected}"
             );
@@ -1369,7 +1328,7 @@ mod tests {
         }
 
         // Verify current_render_scale() reports TAKEN scale (not stale ASKED_SCALE) when TAKEN is set.
-        upscaling::set_taken_for_test(Some(upscaling::DLSS_RR), Some(2.0 / 3.0));
+        upscaling::set_taken_for_test(Some(upscaling::FSR), Some(2.0 / 3.0));
         upscaling::ask_scale(0.5);
         assert!(
             (upscaling::current_render_scale() - (2.0 / 3.0)).abs() < 1e-4,
@@ -1381,42 +1340,14 @@ mod tests {
     }
 
     #[test]
-    fn a_running_world_takes_and_acknowledges_the_exposure_switch() {
-        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let _guard = Guard;
-        upscaling::set_rr_exposure(false);
-        let req_path = temp_req_path("exposure");
-        let ack_path = ack_path_for(&req_path);
-        let mut ctrl = Controller::new();
-        let t0 = Instant::now();
-        std::fs::write(&req_path, r#"{"seq": 1, "arm": "exposure_on", "rr_exposure": true}"#).unwrap();
-        poll_running_world(&mut ctrl, &req_path, 10, t0);
-        assert!(upscaling::rr_exposure());
-        upscaling::note_reset_done(upscaling::reset_req_gen());
-        poll_running_world(&mut ctrl, &req_path, 12, t0 + Duration::from_millis(10));
-        let ack = std::fs::read_to_string(&ack_path).unwrap();
-        assert!(ack.contains("\"ok\": true"), "{ack}");
-        assert!(ack.contains("\"rr_exposure\": true"), "{ack}");
-        assert!(ack.contains("\"rr_exposure_tagged\": false"), "{ack}");
-        let _ = std::fs::remove_dir_all(req_path.parent().unwrap());
-    }
-
-    #[test]
     fn verify_effective_and_live_probe_fail_closed_on_upscaler_scale_mismatch() {
         let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _guard = Guard;
 
         let req = parse_request(r#"{"seq": 1, "arm": "scale_perf", "upscaler_scale": 0.50}"#).unwrap();
         let mut eff = EffectiveState {
-            upscaler: "dlss_rr",
+            upscaler: "fsr",
             upscaler_scale: 0.6667,
-            rr_active: true,
-            rr_preset: "f",
-            rr_mask: "bias",
-            rr_hit_distance: true,
-            rr_hit_filter: "bilateral3",
-            rr_exposure: false,
-            rr_exposure_tagged: false,
             texture_bias: "auto".to_owned(),
             fg: "2x".to_owned(),
         };
@@ -1444,9 +1375,9 @@ mod tests {
         let stale_scale_probe = LiveProbe {
             live_gpu: true,
             world_live: true,
-            dlss_live: true,
+            upscaler_live: true,
             has_pending_reset: false,
-            upscaler_mode: upscaling::DLSS_RR,
+            upscaler_mode: upscaling::FSR,
             render_scale: 0.6667,
             evaluated_count: 100,
             reset_req_gen: 10,
@@ -1474,92 +1405,49 @@ mod tests {
     }
 
     #[test]
-    fn a_native_request_with_frame_generation_acknowledges_the_native_aa_that_answers_it() {
-        crate::cardmem::isolated_gpu_test_env(
-            concat!(module_path!(), "::a_native_request_with_frame_generation_acknowledges_the_native_aa_that_answers_it"),
-            None,
-            &[("LARP_UPSCALER", None), ("LARP_FRAME_GENERATION", None), ("LARP_XESS_FG", None)],
-            || {
-                let answered = |upscaler| EffectiveState {
-                    upscaler,
-                    upscaler_scale: 1.0,
-                    fg: "2x".to_owned(),
-                    ..EffectiveState::snapshot()
-                };
-                crate::slfg::ready_for_test();
-                upscaling::ask_upscaler(Some(upscaling::OWN));
-                let native = parse_request(r#"{"seq": 1, "arm": "native", "upscaler_scale": 0.50}"#).unwrap();
-                let native = HotSwapRequest { upscaler: Some(upscaling::OWN), ..native };
-                assert_eq!(verify_effective(&native, &answered("native"), true), None);
-                assert!(verify_effective(&native, &answered("dlss_sr"), true).unwrap().contains("upscaler mismatch"));
-
-                crate::framegen::ask(1);
-                assert_eq!(verify_effective(&native, &answered("dlss_sr"), true), None);
-                assert!(verify_effective(&native, &answered("native"), true).unwrap().contains("upscaler mismatch"));
-
-                upscaling::ask_upscaler(Some(upscaling::DLSS));
-                let scaled = HotSwapRequest { upscaler: Some(upscaling::DLSS), ..native };
-                assert!(verify_effective(&scaled, &answered("dlss_sr"), true).unwrap().contains("upscaler_scale mismatch"));
-            },
-        );
-    }
-
-    #[test]
-    fn streamline_fg_reports_effective_2x_and_off_and_gates_live_toggle() {
+    fn frame_generation_reports_effective_2x_and_off_and_gates_live_toggle() {
         let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _guard = Guard;
 
         // Pure precedence check mirroring flicker::Generation::from_sources.
-        assert_eq!(effective_fg_generated_from(true, true, 2, false, 1, false, 0), 1);
-        assert_eq!(effective_fg_generated_from(true, true, 4, false, 1, false, 0), 3);
-        assert_eq!(effective_fg_generated_from(true, false, 2, false, 1, false, 0), 0);
-        assert_eq!(effective_fg_generated_from(true, true, 1, false, 1, false, 0), 0);
-        assert_eq!(effective_fg_generated_from(false, false, 1, true, 2, false, 0), 1);
-        assert_eq!(effective_fg_generated_from(false, false, 1, false, 1, true, 2), 2);
-        assert_eq!(effective_fg_generated_from(false, false, 1, false, 1, false, 3), 0);
+        assert_eq!(effective_fg_generated_from(true, 2, false, 0), 1);
+        assert_eq!(effective_fg_generated_from(false, 1, true, 2), 2);
+        assert_eq!(effective_fg_generated_from(false, 1, false, 3), 0);
 
-        // EffectiveState::snapshot() reflects live Streamline FG "2x" and "off" even when native framegen::generated_each() == 0.
-        crate::slfg::testing::LIVE.set(true);
-        crate::slfg::testing::set_fg_state_for_test(true, 2);
-        assert_eq!(EffectiveState::snapshot().fg, "2x");
-        crate::slfg::testing::set_fg_state_for_test(false, 1);
-        assert_eq!(EffectiveState::snapshot().fg, "off");
-        crate::slfg::testing::LIVE.set(false);
-
-        // LiveProbe Streamline toggle 2x -> off waits until fg_generated drops to 0 before ACKing.
-        let req_path = temp_req_path("slfg_toggle");
+        // LiveProbe toggle 2x -> off waits until fg_generated drops to 0 before ACKing.
+        let req_path = temp_req_path("fg_toggle");
         let ack_path = ack_path_for(&req_path);
         let mut ctrl = Controller::new();
         let t0 = Instant::now();
         std::fs::write(&req_path, r#"{"seq": 1, "arm": "fg_off", "fg": "off"}"#).unwrap();
 
-        let slfg_on_probe = LiveProbe {
+        let fg_on_probe = LiveProbe {
             live_gpu: true,
             world_live: true,
-            dlss_live: true,
+            upscaler_live: true,
             has_pending_reset: false,
-            upscaler_mode: upscaling::DLSS_RR,
+            upscaler_mode: upscaling::FSR,
             render_scale: 2.0 / 3.0,
             evaluated_count: 100,
             reset_req_gen: 1,
             reset_done_gen: 1,
             fg_generated: 1,
         };
-        ctrl.poll_present_with_probe(&req_path, 100, t0, slfg_on_probe);
+        ctrl.poll_present_with_probe(&req_path, 100, t0, fg_on_probe);
         assert_eq!(crate::framegen::asked_count(), 0, "fg=off must call framegen::ask(0)");
         let req_gen = upscaling::reset_req_gen();
         let still_2x = LiveProbe {
             reset_req_gen: req_gen,
             reset_done_gen: req_gen,
             fg_generated: 1,
-            ..slfg_on_probe
+            ..fg_on_probe
         };
         ctrl.poll_present_with_probe(&req_path, 102, t0 + Duration::from_millis(10), still_2x);
-        assert!(!ack_path.exists(), "must not ACK fg=off while Streamline FG still generates frames");
+        assert!(!ack_path.exists(), "must not ACK fg=off while frame generation still generates frames");
 
         let now_off = LiveProbe { fg_generated: 0, ..still_2x };
         ctrl.poll_present_with_probe(&req_path, 103, t0 + Duration::from_millis(15), now_off);
-        assert!(ack_path.exists(), "must ACK once Streamline FG stops generating");
+        assert!(ack_path.exists(), "must ACK once frame generation stops generating");
         let ack_off = std::fs::read_to_string(&ack_path).unwrap();
         assert!(ack_off.contains("\"ok\": true"), "{ack_off}");
         assert!(ack_off.contains("\"fg\": \"off\""), "{ack_off}");
@@ -1577,103 +1465,16 @@ mod tests {
             ..now_off
         };
         ctrl.poll_present_with_probe(&req_path, 202, t0 + Duration::from_millis(110), still_off);
-        assert!(!ack_path.exists(), "must not ACK fg=2x while Streamline FG is still off");
+        assert!(!ack_path.exists(), "must not ACK fg=2x while frame generation is still off");
 
         let now_2x = LiveProbe { fg_generated: 1, ..still_off };
         ctrl.poll_present_with_probe(&req_path, 203, t0 + Duration::from_millis(115), now_2x);
-        assert!(ack_path.exists(), "must ACK once Streamline FG resumes 2x");
+        assert!(ack_path.exists(), "must ACK once frame generation resumes 2x");
         let ack_2x = std::fs::read_to_string(&ack_path).unwrap();
         assert!(ack_2x.contains("\"ok\": true"), "{ack_2x}");
         assert!(ack_2x.contains("\"fg\": \"2x\""), "{ack_2x}");
 
         let _ = std::fs::remove_dir_all(req_path.parent().unwrap());
-    }
-
-    #[test]
-    fn a_request_with_an_rr_preset_and_a_new_scale_keeps_the_rr_preset_for_the_frame_reset() {
-        const CHILD: &str = "LARP_TEST_HOT_SWAP_RR_PRESET_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", std::thread::current().name().unwrap()])
-                .env(CHILD, "1")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
-            return;
-        }
-
-        set_inbox_enabled(true);
-        upscaling::ask_upscaler(Some(upscaling::DLSS));
-        upscaling::ask_scale(0.5);
-        upscaling::ask_rr_preset(Some(upscaling::RR_PRESET_D));
-        upscaling::resetting();
-
-        let combined = parse_request(r#"{"seq": 1, "arm": "combined", "rr_preset": "e", "upscaler_scale": 0.75}"#).unwrap();
-        apply_request(&combined);
-        assert_eq!(upscaling::dispatch_preset(true), upscaling::RR_PRESET_D, "the pre-reset frame keeps the active RR preset");
-        upscaling::resetting();
-        assert_eq!(upscaling::dispatch_preset(true), upscaling::RR_PRESET_E);
-
-        let live = parse_request(r#"{"seq": 2, "arm": "live", "rr_preset": "f"}"#).unwrap();
-        apply_request(&live);
-        assert_eq!(upscaling::dispatch_preset(true), upscaling::RR_PRESET_F, "with no frame reset pending the RR preset applies live");
-    }
-
-    #[test]
-    fn rr_preset_requests_acknowledge_the_effective_preset_after_reset() {
-        const CHILD: &str = "LARP_TEST_HOT_SWAP_RR_ACK_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", std::thread::current().name().unwrap()])
-                .env(CHILD, "1")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
-            return;
-        }
-
-        let req_path = temp_req_path("rr_preset_ack");
-        let ack_path = ack_path_for(&req_path);
-        let mut ctrl = Controller::new();
-        let t0 = Instant::now();
-        let mut probe = LiveProbe {
-            live_gpu: true,
-            world_live: true,
-            dlss_live: true,
-            upscaler_mode: upscaling::DLSS_RR,
-            evaluated_count: 1,
-            ..LiveProbe::now()
-        };
-
-        for (seq, requested, raw, effective) in [
-            (1, "f", upscaling::RR_PRESET_F, "f"),
-            (2, "default", upscaling::RR_PRESET_DEFAULT, "e"),
-            (3, "e", upscaling::RR_PRESET_E, "e"),
-        ] {
-            std::fs::write(
-                &req_path,
-                format!(r#"{{"seq": {seq}, "arm": "rr_preset", "rr_preset": "{requested}"}}"#),
-            )
-            .unwrap();
-            let present = 10 * seq;
-            let now = t0 + Duration::from_millis(100 * seq);
-            ctrl.poll_present_with_probe(&req_path, present, now, probe);
-            assert_eq!(upscaling::dispatch_preset(true), raw);
-            probe.reset_req_gen = upscaling::reset_req_gen();
-            ctrl.poll_present_with_probe(&req_path, present + MIN_SETTLE_PRESENTS, now, probe);
-            assert!(!ack_path.exists(), "{requested} ACK preceded the reset");
-
-            probe.reset_done_gen = probe.reset_req_gen;
-            ctrl.poll_present_with_probe(&req_path, present + MIN_SETTLE_PRESENTS + 1, now, probe);
-            let ack = std::fs::read_to_string(&ack_path).unwrap();
-            assert!(ack.contains(r#""ok": true"#), "{ack}");
-            assert!(ack.contains(&format!(r#""rr_preset": "{effective}""#)), "{ack}");
-            std::fs::remove_file(&ack_path).unwrap();
-        }
-
-        std::fs::remove_dir_all(req_path.parent().unwrap()).unwrap();
     }
 
     #[test]

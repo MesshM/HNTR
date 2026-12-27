@@ -127,18 +127,14 @@ fn generation_uses_reported_frames_and_never_invents_an_active_single_frame() {
     use larp_ingame_ui::FgHealth;
     let off = (FgHealth::Off, 1, "");
     assert_eq!(status(Off), off);
-    assert_eq!(status(Streamline { shown: 3, asked: 5, on: true }), (FgHealth::Active, 3, "Streamline"));
-    assert_eq!(status(Streamline { shown: 1, asked: 2, on: true }), (FgHealth::Fallback, 1, "Streamline"));
-    assert_eq!(status(Streamline { shown: 1, asked: 9, on: false }), (FgHealth::Paused, 6, "Streamline"));
-    assert_eq!(status(Streamline { shown: 1, asked: 0, on: false }), off);
     assert_eq!(status(Xe { shown: 3, asked: 2, on: true }), (FgHealth::Active, 3, "XeSS"));
     assert_eq!(status(Xe { shown: 0, asked: 1, on: true }), (FgHealth::Paused, 2, "XeSS"));
     assert_eq!(status(Xe { shown: 0, asked: 3, on: true }), (FgHealth::Paused, 4, "XeSS"));
     assert_eq!(status(Xe { shown: 0, asked: 0, on: true }), off);
     assert_eq!(status(Xe { shown: 0, asked: 1, on: false }), off);
-    for g in [Generator::Dlss, Generator::Fsr, Generator::Mvfg, Generator::Ditto] {
+    for g in [Generator::Fsr, Generator::Mvfg, Generator::Ditto] {
         assert_eq!(status(Host(g, 0)), off);
-        assert_eq!(status(Host(g, 2)), (FgHealth::Active, 3, if g == Generator::Dlss { "NGX" } else { g.name() }));
+        assert_eq!(status(Host(g, 2)), (FgHealth::Active, 3, g.name()));
         assert_eq!(status(Host(g, u32::MAX)).1, 255);
     }
 }

@@ -249,10 +249,6 @@ mod tests {
         }
     }
 
-    fn dyn_blas_nvapi(flags: u32) -> JobSummary {
-        JobSummary { nvapi_triangles: true, ..dyn_blas(flags) }
-    }
-
     fn static_blas() -> JobSummary {
         JobSummary {
             top: false,
@@ -290,39 +286,20 @@ mod tests {
             evaluate_batch(false, false, false, &[dyn_blas(0)]),
             GateVerdict::Fallback(FallbackReason::Disabled)
         );
-        assert_eq!(
-            evaluate_batch(false, false, false, &[dyn_blas_nvapi(0)]),
-            GateVerdict::Fallback(FallbackReason::Disabled)
-        );
     }
 
     #[test]
-    fn pure_non_compacted_dynamic_blas_including_nvapi_is_admitted_without_p78() {
+    fn pure_non_compacted_dynamic_blas_is_admitted_without_p78() {
         let plain = [dyn_blas(0x8), dyn_blas(0x20 | 0x8)];
-        let nvapi = [dyn_blas_nvapi(0x8), dyn_blas_nvapi(0x20 | 0x8)];
         assert_eq!(
             evaluate_batch(false, true, false, &plain),
             GateVerdict::Allow { require_p78: false }
         );
-        // v2 fix: NVAPI op98 triangle dynamic BLASes (100% of 5090 dynamic BLAS batches)
-        // are now admitted cleanly without requiring the P78 whitelist.
-        assert_eq!(
-            evaluate_batch(false, true, false, &nvapi),
-            GateVerdict::Allow { require_p78: false }
-        );
-        assert_eq!(
-            evaluate_batch(true, true, false, &nvapi),
-            GateVerdict::Allow { require_p78: false }
-        );
         // When ONLY P78 is on (LARP_ASYNC_BLAS=0), existing P78 behavior is preserved:
-        // plain requires P78 whitelist, NVAPI fails closed to NvapiRefused.
+        // the batch requires the P78 whitelist.
         assert_eq!(
             evaluate_batch(true, false, false, &plain),
             GateVerdict::Allow { require_p78: true }
-        );
-        assert_eq!(
-            evaluate_batch(true, false, false, &nvapi),
-            GateVerdict::Fallback(FallbackReason::NvapiRefused)
         );
     }
 
@@ -330,23 +307,23 @@ mod tests {
     fn compaction_rehydrate_and_hazard_negative_controls_fail_closed() {
         // 1. Any job carrying ALLOW_COMPACTION fails closed to Compaction.
         assert_eq!(
-            evaluate_batch(false, true, false, &[dyn_blas_nvapi(0), dyn_blas_nvapi(ALLOW_COMPACTION)]),
+            evaluate_batch(false, true, false, &[dyn_blas(0), dyn_blas(ALLOW_COMPACTION)]),
             GateVerdict::Fallback(FallbackReason::Compaction)
         );
         // 2. Rehydrate always fails closed.
         assert_eq!(
-            evaluate_batch(false, true, true, &[dyn_blas_nvapi(0)]),
+            evaluate_batch(false, true, true, &[dyn_blas(0)]),
             GateVerdict::Fallback(FallbackReason::Rehydrate)
         );
         // 3. Post-build readback asks fail closed with granular Posts attribution.
-        let mut with_post = dyn_blas_nvapi(0);
+        let mut with_post = dyn_blas(0);
         with_post.has_posts = true;
         assert_eq!(
             evaluate_batch(false, true, false, &[with_post]),
             GateVerdict::Fallback(FallbackReason::Posts)
         );
         // 4. Early-refused jobs fail closed with granular EarlyRefused attribution.
-        let mut early = dyn_blas_nvapi(0);
+        let mut early = dyn_blas(0);
         early.early_refused = true;
         assert_eq!(
             evaluate_batch(false, true, false, &[early]),
@@ -354,11 +331,11 @@ mod tests {
         );
         // 5. Mixed static BLAS or TLAS fails closed when only LARP_ASYNC_BLAS=1 is set.
         assert_eq!(
-            evaluate_batch(false, true, false, &[dyn_blas_nvapi(0), static_blas()]),
+            evaluate_batch(false, true, false, &[dyn_blas(0), static_blas()]),
             GateVerdict::Fallback(FallbackReason::NotDynamicBlas)
         );
         assert_eq!(
-            evaluate_batch(false, true, false, &[dyn_blas_nvapi(0), tlas()]),
+            evaluate_batch(false, true, false, &[dyn_blas(0), tlas()]),
             GateVerdict::Fallback(FallbackReason::NotDynamicBlas)
         );
         // 6. Empty batch fails closed.
@@ -377,12 +354,11 @@ mod tests {
     fn counters_record_admissions_and_fallbacks() {
         let before = snapshot_counters();
         note_eligible();
-        note_packet_recorded(3, 2);
+        note_packet_recorded(3);
         note_fallback(FallbackReason::Compaction);
         note_fallback(FallbackReason::Rehydrate);
         note_fallback(FallbackReason::Posts);
         note_fallback(FallbackReason::EarlyRefused);
-        note_fallback(FallbackReason::NvapiRefused);
         note_fallback(FallbackReason::NotDynamicBlas);
         note_fallback(FallbackReason::ListIneligible);
         note_fallback(FallbackReason::PostBuildPresent);
@@ -391,12 +367,10 @@ mod tests {
         assert_eq!(after.eligible_batches - before.eligible_batches, 1);
         assert_eq!(after.packets_recorded - before.packets_recorded, 1);
         assert_eq!(after.builds_offloaded - before.builds_offloaded, 3);
-        assert_eq!(after.nvapi_builds_offloaded - before.nvapi_builds_offloaded, 2);
         assert_eq!(after.reject_compaction - before.reject_compaction, 1);
         assert_eq!(after.reject_rehydrate - before.reject_rehydrate, 1);
         assert_eq!(after.reject_posts - before.reject_posts, 1);
         assert_eq!(after.reject_early_refused - before.reject_early_refused, 1);
-        assert_eq!(after.reject_nvapi - before.reject_nvapi, 1);
         assert_eq!(after.reject_not_dynamic_blas - before.reject_not_dynamic_blas, 1);
         assert_eq!(after.reject_list - before.reject_list, 1);
         assert_eq!(after.reject_post_build - before.reject_post_build, 1);
@@ -556,271 +530,6 @@ mod tests {
             "dynamic BLAS must execute on dedicated COMPUTE queue via a T4 window (not DIRECT fallback)"
         );
         eprintln!("hw_async_blas: dynamic BLAS executed on dedicated COMPUTE queue beside independent DIRECT peer (t4_windows +1)");
-    }
-
-    /// Real GB202 / NVIDIA hardware test for v2 NVAPI op98 dynamic BLAS async compute offload:
-    /// qualifies `nvapi_op98()`, runs BOTH an initial `ALLOW_UPDATE` build AND an in-place
-    /// `PERFORM_UPDATE` with shifted vertices via `t4::Packet::record(..., nvapi_triangles: true)`
-    /// on `D3D12_COMMAND_LIST_TYPE_COMPUTE` beside independent DIRECT peers, verifies `t4_windows`
-    /// increments on both frames, verifies 0-ULP `nvapi::run_op98_probe_on_tlas` triangle-vertex
-    /// readback after both the initial build and the refit update, and verifies the negative control
-    /// that an invalid `nvapi_triangles: true` build fails closed with `Err(Reject::BuildEffects)`.
-    #[test]
-    fn hw_async_blas_nvapi_op98_dynamic_blas_on_compute_queue() {
-        use windows::Win32::Graphics::Direct3D12::*;
-        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R32G32B32_FLOAT, DXGI_SAMPLE_DESC};
-        use windows::core::Interface;
-        use crate::hostmem::Pool;
-
-        const CHILD: &str = "LARP_TEST_ASYNC_BLAS_NVAPI_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let status = std::process::Command::new(std::env::current_exe().expect("test executable"))
-                .args([
-                    "--exact",
-                    "rt::async_blas::tests::hw_async_blas_nvapi_op98_dynamic_blas_on_compute_queue",
-                    "--test-threads=1",
-                    "--nocapture",
-                ])
-                .env(CHILD, "1")
-                .env("LARP_ASYNC_BLAS", "1")
-                .env("LARP_RT_NVAPI_NATIVE", "1")
-                .env_remove("LARP_T4_P78_BUILDS")
-                .status()
-                .expect("async BLAS NVAPI DXR test child");
-            assert!(status.success());
-            return;
-        }
-
-        let require_nvapi = std::env::var("LARP_TEST_REQUIRE_NVAPI").as_deref() == Ok("1");
-        let Some(host) = crate::host::host() else {
-            assert!(!require_nvapi, "no D3D12 adapter");
-            eprintln!("skip: no D3D12 adapter available");
-            return;
-        };
-        crate::nvapi::qualify_rt_positions();
-        if !larp_shader::emit::sites::nvapi_op98() {
-            assert!(!require_nvapi, "NVAPI op98 qualification required on native NVIDIA");
-            eprintln!("skip: NVAPI op98 not active on this host (Wine or non-NVIDIA adapter)");
-            return;
-        }
-        let device: ID3D12Device5 = host.device.cast().expect("DXR device");
-        let make_as = |size: u64| -> (ID3D12Resource, u64) {
-            let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
-            let desc = D3D12_RESOURCE_DESC {
-                Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-                Width: size.max(256),
-                Height: 1,
-                DepthOrArraySize: 1,
-                MipLevels: 1,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
-                Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-                ..Default::default()
-            };
-            let mut res: Option<ID3D12Resource> = None;
-            unsafe {
-                device.CreateCommittedResource(
-                    &heap,
-                    D3D12_HEAP_FLAG_NONE,
-                    &desc,
-                    D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,
-                    None,
-                    &mut res,
-                )
-            }
-            .expect("create RTAS buffer");
-            let res = res.expect("RTAS buffer");
-            let gpu = unsafe { res.GetGPUVirtualAddress() };
-            (res, gpu)
-        };
-
-        let (verts, vptr) = host.upload_buffer(Pool::Bind, 36).expect("triangle upload");
-        let tri0: [[f32; 3]; 3] = [[2.0, 0.0, 1.0], [3.0, 0.0, 1.0], [2.0, 1.0, 1.0]];
-        let tri1: [[f32; 3]; 3] = [[2.25, 0.0, 1.0], [3.25, 0.0, 1.0], [2.25, 1.0, 1.0]];
-        unsafe { std::ptr::copy_nonoverlapping(tri0.as_ptr().cast::<u8>(), vptr, 36) };
-
-        let geometry = D3D12_RAYTRACING_GEOMETRY_DESC {
-            Type: D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES,
-            Flags: D3D12_RAYTRACING_GEOMETRY_FLAG_NONE,
-            Anonymous: D3D12_RAYTRACING_GEOMETRY_DESC_0 {
-                Triangles: D3D12_RAYTRACING_GEOMETRY_TRIANGLES_DESC {
-                    VertexCount: 3,
-                    VertexFormat: DXGI_FORMAT_R32G32B32_FLOAT,
-                    VertexBuffer: D3D12_GPU_VIRTUAL_ADDRESS_AND_STRIDE {
-                        StartAddress: unsafe { verts.GetGPUVirtualAddress() },
-                        StrideInBytes: 12,
-                    },
-                    ..Default::default()
-                },
-            },
-        };
-        let build_flags = (D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE
-            | D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD)
-            .0 as u32;
-        let mut blas_info = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
-        assert!(
-            crate::nvapi::prebuild_blas_ex(&device, build_flags, std::slice::from_ref(&geometry), &mut blas_info)
-                && blas_info.ResultDataMaxSizeInBytes > 0,
-            "nvapi::prebuild_blas_ex must succeed for dynamic triangle BLAS"
-        );
-        let (_blas_res, blas_gpu) = make_as(blas_info.ResultDataMaxSizeInBytes);
-
-        // Prepare 1-instance TLAS for 0-ULP op98 triangle vertex verification.
-        let (inst_buf, inst_ptr) = host.upload_buffer(Pool::Bind, 64).expect("instance desc");
-        let mut inst = [0u32; 16];
-        inst[0] = 1.0f32.to_bits();
-        inst[5] = 1.0f32.to_bits();
-        inst[10] = 1.0f32.to_bits();
-        inst[12] = 0xff << 24;
-        inst[14] = blas_gpu as u32;
-        inst[15] = (blas_gpu >> 32) as u32;
-        unsafe { std::ptr::copy_nonoverlapping(inst.as_ptr().cast::<u8>(), inst_ptr, 64) };
-        let tlas_inputs = D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS {
-            Type: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL,
-            Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD,
-            NumDescs: 1,
-            DescsLayout: D3D12_ELEMENTS_LAYOUT_ARRAY,
-            Anonymous: D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS_0 {
-                InstanceDescs: unsafe { inst_buf.GetGPUVirtualAddress() },
-            },
-        };
-        let mut tlas_info = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
-        unsafe { device.GetRaytracingAccelerationStructurePrebuildInfo(&tlas_inputs, &mut tlas_info) };
-        let (_tlas_res, tlas_gpu) = make_as(tlas_info.ResultDataMaxSizeInBytes);
-        let tlas_scratch = host.uav_buffer(Pool::Bind, tlas_info.ScratchDataSizeInBytes.max(256)).expect("tlas scratch");
-
-        let run_async_nvapi_blas = |perform_update: bool, sentinel: u64| {
-            let mut flags = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE
-                | D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD;
-            if perform_update {
-                flags |= D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE;
-            }
-            let blas_desc = D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC {
-                DestAccelerationStructureData: blas_gpu,
-                SourceAccelerationStructureData: if perform_update { blas_gpu } else { 0 },
-                Inputs: D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS {
-                    Type: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL,
-                    Flags: flags,
-                    NumDescs: 1,
-                    DescsLayout: D3D12_ELEMENTS_LAYOUT_ARRAY,
-                    Anonymous: D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS_0 { pGeometryDescs: &geometry },
-                },
-                ScratchAccelerationStructureData: 0,
-            };
-            let scratch_bytes = if perform_update {
-                blas_info.UpdateScratchDataSizeInBytes.max(256)
-            } else {
-                blas_info.ScratchDataSizeInBytes.max(256)
-            };
-            let packet = crate::t4::Packet::record(
-                host,
-                &[crate::t4::Build {
-                    desc: &blas_desc,
-                    scratch_bytes,
-                    result_bytes: blas_info.ResultDataMaxSizeInBytes,
-                    snapshot: None,
-                    nvapi_triangles: true,
-                }],
-            )
-            .expect("record NVAPI op98 dynamic BLAS async compute packet");
-
-            let prep = host.new_list().expect("DIRECT producer");
-            prep.mark_work();
-            prep.note_rt_write();
-            prep.set_t4_packet(packet);
-            prep.close();
-
-            let peer = host.new_list().expect("independent DIRECT peer");
-            let (src, ptr) = host.upload_buffer(Pool::Bind, 8).expect("copy src");
-            let (dst, mapped) = host.shared_buffer(Pool::Bind, 8).expect("copy dst");
-            peer.mark_work();
-            unsafe {
-                ptr.cast::<u64>().write_volatile(sentinel);
-                peer.list().CopyBufferRegion(&dst, 0, &src, 0, 8);
-            }
-            peer.close();
-
-            let windows_before = crate::t4::windows_count();
-            host.wait_for_t4_test(&[&prep, &peer]);
-            assert_eq!(unsafe { mapped.cast::<u64>().read_volatile() }, sentinel);
-            assert_eq!(
-                crate::t4::windows_count(),
-                windows_before + 1,
-                "NVAPI dynamic BLAS (update={perform_update}) must execute on COMPUTE queue via T4 window"
-            );
-
-            // Rebuild TLAS on DIRECT after the async BLAS completes and probe op98 vertex positions.
-            let tlas_list = host.new_list().expect("tlas list");
-            let l4: ID3D12GraphicsCommandList4 = tlas_list.list().cast().expect("cl4");
-            tlas_list.mark_work();
-            unsafe {
-                let tdesc = D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC {
-                    DestAccelerationStructureData: tlas_gpu,
-                    Inputs: tlas_inputs,
-                    SourceAccelerationStructureData: 0,
-                    ScratchAccelerationStructureData: tlas_scratch.GetGPUVirtualAddress(),
-                };
-                l4.BuildRaytracingAccelerationStructure(&tdesc, None);
-                crate::barriers::t4_order_builds(tlas_list.list());
-            }
-            tlas_list.close();
-            host.wait_for_t4_test(&[&tlas_list]);
-        };
-
-        // Frame 0: initial ALLOW_UPDATE build on Async Compute + 0-ULP op98 readback check.
-        run_async_nvapi_blas(false, 0x9800_0001);
-        let rb0 = crate::nvapi::run_op98_probe_on_tlas(
-            &host.device,
-            tlas_gpu,
-            [2.45, 0.25, 0.0],
-            [0.0, 0.0, 1.0],
-            None,
-            None,
-        )
-        .expect("op98 probe after initial async BLAS build");
-        assert!(rb0.hit && rb0.candidate_seen && rb0.primitive_index == 0, "expected op98 hit on frame 0: {rb0:?}");
-        assert_eq!(rb0.committed_vertices, tri0, "0-ULP vertex mismatch after async NVAPI BLAS initial build");
-
-        // Frame 1: shift triangle vertices and run in-place PERFORM_UPDATE on Async Compute + 0-ULP check.
-        unsafe { std::ptr::copy_nonoverlapping(tri1.as_ptr().cast::<u8>(), vptr, 36) };
-        run_async_nvapi_blas(true, 0x9800_0002);
-        let rb1 = crate::nvapi::run_op98_probe_on_tlas(
-            &host.device,
-            tlas_gpu,
-            [2.55, 0.25, 0.0],
-            [0.0, 0.0, 1.0],
-            None,
-            None,
-        )
-        .expect("op98 probe after async BLAS PERFORM_UPDATE");
-        assert!(rb1.hit && rb1.candidate_seen && rb1.primitive_index == 0, "expected op98 hit on frame 1: {rb1:?}");
-        assert_eq!(rb1.committed_vertices, tri1, "0-ULP vertex mismatch after async NVAPI BLAS PERFORM_UPDATE");
-
-        // Negative control: invalid nvapi_triangles: true on a TLAS must fail closed with Reject::BuildEffects.
-        let bad_tlas_desc = D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC {
-            DestAccelerationStructureData: tlas_gpu,
-            Inputs: tlas_inputs,
-            SourceAccelerationStructureData: 0,
-            ScratchAccelerationStructureData: 0,
-        };
-        let bad_snap = crate::t4::Snapshot { buffer: inst_buf.clone(), len: 64 };
-        let bad = crate::t4::Packet::record(
-            host,
-            &[crate::t4::Build {
-                desc: &bad_tlas_desc,
-                scratch_bytes: tlas_info.ScratchDataSizeInBytes.max(256),
-                result_bytes: tlas_info.ResultDataMaxSizeInBytes,
-                snapshot: Some(&bad_snap),
-                nvapi_triangles: true,
-            }],
-        );
-        assert!(
-            matches!(bad, Err(crate::t4::Reject::BuildEffects)),
-            "negative control: nvapi_triangles on non-BLAS must fail closed with Reject::BuildEffects"
-        );
-        eprintln!(
-            "hw_async_blas_nvapi: NVAPI op98 ALLOW_UPDATE + PERFORM_UPDATE dynamic BLAS executed on COMPUTE queue (2x t4_windows +1, 0-ULP vertex readback verified, fail-closed negative control passed)"
-        );
     }
 
     fn dxr_supported(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device) -> bool {

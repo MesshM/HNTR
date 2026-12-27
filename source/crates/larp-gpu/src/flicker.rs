@@ -900,16 +900,13 @@ mod tests {
             present: 0x1_0002,
             qpc: 99,
             generation: Generation {
-                generator: "dlss",
+                generator: "fsr",
                 generated: 1,
-                streamline: false,
                 xefg: false,
                 native_armed: true,
                 hudless_armed: true,
             },
-            upscaler: upscaler_name(crate::upscaling::DLSS_RR),
-            rr_active: true,
-            rr_denoising: false,
+            upscaler: upscaler_name(crate::upscaling::FSR),
             upscale: Upscale {
                 evals: 1,
                 reconstructed: 0,
@@ -923,9 +920,7 @@ mod tests {
             },
             title_frame_at_present: 65_540,
             hot_swap_seq: 0,
-            rr_mask: "bias",
-            rr_hit_filter: "bilateral3",
-            texture_bias: BiasToken { offset: -1.0, nvidia: false },
+            texture_bias: BiasToken { offset: -1.0 },
         }
     }
 
@@ -933,19 +928,9 @@ mod tests {
     fn present_state_names_the_anomaly_that_asks_for_a_mini_pix_burst() {
         let fell_back = sample_state();
         assert_eq!(fell_back.anomaly(), Some("rr_fallback"));
-        let mut null_guide = sample_state();
-        null_guide.upscale.fell_back = 0;
-        assert_eq!(null_guide.anomaly(), Some("null_specular_guide"));
-        let mut bound_guide = null_guide;
-        bound_guide.upscale.hit_bound = 1;
-        bound_guide.upscale.hit_null = 0;
-        assert_eq!(bound_guide.anomaly(), None);
-        let mut no_guide = null_guide;
-        no_guide.upscale.hit_null = 0;
-        assert_eq!(no_guide.anomaly(), None);
-        let mut not_rr = null_guide;
-        not_rr.upscaler = upscaler_name(crate::upscaling::DLSS);
-        assert_eq!(not_rr.anomaly(), None);
+        let mut whole = sample_state();
+        whole.upscale.fell_back = 0;
+        assert_eq!(whole.anomaly(), None);
     }
 
     #[test]
@@ -953,12 +938,12 @@ mod tests {
         let row = sample_state().to_string();
         assert_eq!(
             row,
-            "flicker_present_state frame=65538 present_id=2 qpc=99 fg_active=true fg_mode=dlss fg_generated=1 \
-             fg_streamline=false fg_xefg=false fg_native_armed=true hudless_armed=true upscaler_mode=dlss_rr upscale_evals=1 \
-             title_frame=65538 rr_active=true rr_denoising=false rr_reconstructed=0 rr_fallback_this_frame=true \
+            "flicker_present_state frame=65538 present_id=2 qpc=99 fg_active=true fg_mode=fsr fg_generated=1 \
+             fg_xefg=false fg_native_armed=true hudless_armed=true upscaler_mode=fsr upscale_evals=1 \
+             title_frame=65538 rr_reconstructed=0 rr_fallback_this_frame=true \
              rr_fallback_reason=a_guide_has_no_defined_layout_this_frame specular_hit_guide_bound=false \
              specular_hit_null_binds=1 jitter_phase=1 jitter_period=8 jitter_x=0.25 jitter_y=-0.125 \
-             title_frame_at_present=65540 hot_swap_seq=0 rr_mask=bias rr_hit_filter=bilateral3 texture_bias=auto"
+             title_frame_at_present=65540 hot_swap_seq=0 texture_bias=auto"
         );
         let mut tokens = row.split(' ');
         assert_eq!(tokens.next(), Some("flicker_present_state"));
@@ -1001,29 +986,6 @@ mod tests {
     }
 
     #[test]
-    fn streamline_reports_its_live_multiplier_as_active_generation() {
-        for (shown, generated) in [(2, 1), (3, 2), (4, 3)] {
-            let streamline = Sources {
-                streamline_live: true,
-                streamline_on: true,
-                streamline_shown: shown,
-                ..Sources::default()
-            };
-            assert_eq!(
-                generation(streamline),
-                (true, "streamline".to_owned(), generated),
-                "{shown}x"
-            );
-        }
-        let switched_off = Sources {
-            streamline_live: true,
-            streamline_shown: 1,
-            ..Sources::default()
-        };
-        assert_eq!(generation(switched_off), (false, "none".to_owned(), 0));
-    }
-
-    #[test]
     fn xess_and_native_generators_report_lowercase_modes() {
         let xess = Sources {
             xefg_presents: true,
@@ -1031,7 +993,7 @@ mod tests {
             ..Sources::default()
         };
         assert_eq!(generation(xess), (true, "xess".to_owned(), 2));
-        for (name, mode) in [("DLSS", "dlss"), ("FSR", "fsr"), ("DittoSR", "dittosr"), ("Skodar", "skodar")] {
+        for (name, mode) in [("FSR", "fsr"), ("MVFG", "mvfg"), ("DittoSR", "dittosr")] {
             let native = Sources {
                 native: Some(name),
                 native_generated: 1,

@@ -27977,13 +27977,12 @@ mod alt_enter_tests {
     struct FocusState {
         focused: bool,
         shown: usize,
-        _locks: [std::sync::MutexGuard<'static, ()>; 2],
+        _locks: [std::sync::MutexGuard<'static, ()>; 1],
     }
 
     impl FocusState {
         fn take(shown: usize) -> Self {
             let locks = [
-                &crate::slfg::tests::SL_REARM_LOCK,
                 &crate::frame::tests::TEST_LOCK,
             ]
             .map(|lock| lock.lock().unwrap_or_else(|e| e.into_inner()));

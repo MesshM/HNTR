@@ -3,11 +3,11 @@ use std::path::{Path, PathBuf};
 
 use larp_game::settings::{BLOCK_SIZE, Kind, SETTINGS, Target};
 use larp_gpu::frame::settings_facts::{FrameRateFacts, PresentFacts};
-use larp_settings_core::pipeline::{GpuVendor, PipelineIntent, SystemCaps, resolve_pipeline};
+use larp_settings_core::pipeline::{PipelineIntent, SystemCaps, resolve_pipeline};
 use larp_settings_core::toml::LmbDoc;
 
 use super::{
-    Audit, FgActual, Guarded, MAX_BYTES, Pipeline, RawBlockCounts, Runtime, Truth, audit_path, bias_curve, guarded_from, mode_label, pipeline_of,
+    Audit, FgActual, Guarded, MAX_BYTES, Pipeline, RawBlockCounts, Runtime, Truth, audit_path, guarded_from, mode_label, pipeline_of,
     raw_block_counts, render, sparse_keys, write,
 };
 use crate::settings::contract::ALL_CAPS;
@@ -23,24 +23,20 @@ fn custom_90fps() -> Audit {
         lmb_toml_path: Some(PathBuf::from("D:\\larp\\lmb.toml")),
         sparse_keys_present: ["display.frame_rate", "graphics.upscaler", "graphics.upscaler_mode", "graphics.fg_backend"].map(str::to_owned).to_vec(),
         pipeline: Some(Pipeline {
-            upscaler: truth("dlss", "dlss", None),
+            upscaler: truth("fsr", "fsr", None),
             upscaler_mode: "quality".to_owned(),
-            fg_backend: "dlss_streamline".to_owned(),
+            fg_backend: "fsr".to_owned(),
             fg_multiplier: "x2".to_owned(),
-            latency: truth("reflex", "reflex", None),
             frame_warp: truth("off", "off", None),
-            ray_reconstruction: truth("off", "off", None),
-            dlss5_nr: truth("off", "off", None),
             hdr: truth("on", "off", Some("the display does not report HDR")),
         }),
         runtime: Runtime {
             skip_intro: true,
             vignette_hooked: true,
             weather_mode: "default".to_owned(),
-            mip_bias_curve: "nvidia".to_owned(),
+            mip_bias_curve: "auto".to_owned(),
             mip_bias: None,
-            dlss_scale: 2.0 / 3.0,
-            rr_preset: "default".to_owned(),
+            upscaler_scale: 2.0 / 3.0,
             lod_scale: Some(1.0),
             view_distance: Some(1.0),
             sync_interval: None,
@@ -57,7 +53,7 @@ fn custom_90fps() -> Audit {
                 sync_interval: 0,
                 flags: 0x200,
             },
-            fg_actual: FgActual { active: true, backend: "dlss_streamline".to_owned(), effective_multiplier: 2 },
+            fg_actual: FgActual { active: true, backend: "fsr".to_owned(), effective_multiplier: 2 },
             guarded_title_block: Some(Guarded {
                 values: vec![
                     ("gi", Some(2)),
@@ -168,18 +164,17 @@ fn the_audit_path_follows_the_variable_then_skips_benchmarks() {
 
 #[test]
 fn a_blocked_request_shows_what_was_asked_what_runs_and_why() {
-    let doc = LmbDoc::parse("[graphics]\nupscaler = \"dlss\"\nupscaler_mode = \"balanced\"\nfg_backend = \"dlss_streamline\"\nfg_multiplier = \"3x\"\n");
-    let radeon = SystemCaps { gpu_vendor: GpuVendor::Amd, has_streamline_dll: false, has_dlssg_dll: false, ..ALL_CAPS };
-    let ours = pipeline_of(&resolve_pipeline(&PipelineIntent::from_lmb(&doc), &radeon), &doc);
+    let doc = LmbDoc::parse("[graphics]\nupscaler = \"fsr\"\nupscaler_mode = \"balanced\"\nfg_backend = \"mvfg\"\nfg_multiplier = \"3x\"\n[display]\nhdr = true\n");
+    let sdr = SystemCaps { hdr_capable: false, ..ALL_CAPS };
+    let ours = pipeline_of(&resolve_pipeline(&PipelineIntent::from_lmb(&doc), &sdr), &doc);
     assert_eq!(ours.upscaler_mode, "balanced");
-    assert_eq!(ours.upscaler.requested, "dlss", "{ours:#?}");
-    assert_ne!(ours.upscaler.effective, "dlss", "{ours:#?}");
-    assert!(ours.upscaler.blocked.is_some(), "{ours:#?}");
+    assert_eq!((ours.hdr.requested.as_str(), ours.hdr.effective.as_str()), ("on", "off"), "{ours:#?}");
+    assert!(ours.hdr.blocked.is_some(), "{ours:#?}");
     let rendered = render(&Audit { pipeline: Some(ours.clone()), ..Audit::default() });
-    assert!(rendered.contains(&format!("\"blocked\":{{\"upscaler\":\"{}\"", ours.upscaler.blocked.unwrap())), "{rendered}");
+    assert!(rendered.contains(&format!("\"blocked\":{{\"hdr\":\"{}\"", ours.hdr.blocked.unwrap())), "{rendered}");
     let full = pipeline_of(&resolve_pipeline(&PipelineIntent::from_lmb(&doc), &ALL_CAPS), &doc);
-    assert_eq!((full.upscaler.requested.as_str(), full.upscaler.effective.as_str()), ("dlss", "dlss"));
-    assert_eq!((full.fg_backend.as_str(), full.fg_multiplier.as_str()), ("dlss_streamline", "x3"));
+    assert_eq!((full.upscaler.requested.as_str(), full.upscaler.effective.as_str()), ("fsr", "fsr"));
+    assert_eq!((full.fg_backend.as_str(), full.fg_multiplier.as_str()), ("mvfg", "x3"));
     assert!(render(&Audit { pipeline: Some(full), ..Audit::default() }).contains("\"blocked\":{}"));
 }
 
@@ -226,7 +221,6 @@ fn the_render_scale_maps_back_to_its_mode_only_when_it_is_one() {
     assert_eq!(mode_label(2.0 / 3.0), Some("quality"));
     assert_eq!(mode_label(0.5), Some("performance"));
     assert_eq!(mode_label(0.9), None);
-    assert_eq!((bias_curve(-1.0, true), bias_curve(-1.0, false), bias_curve(0.5, true)), ("nvidia", "auto", "explicit"));
 }
 
 #[test]

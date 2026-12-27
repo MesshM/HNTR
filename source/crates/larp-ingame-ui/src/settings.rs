@@ -89,7 +89,7 @@ pub enum SettingId {
     StandaloneRtao,
     RtDistantFull,
     FrameGen,
-    StreamlineFg,
+    FgBackend,
     FgCamera,
     Refresh,
     Hdr,
@@ -287,7 +287,7 @@ impl SettingId {
         SettingId::StandaloneRtao,
         SettingId::RtDistantFull,
         SettingId::FrameGen,
-        SettingId::StreamlineFg,
+        SettingId::FgBackend,
         SettingId::FgCamera,
         SettingId::Refresh,
         SettingId::Hdr,
@@ -769,7 +769,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         ],
     },
     SettingSpec {
-        id: SettingId::StreamlineFg,
+        id: SettingId::FgBackend,
         label: "Frame Generation Backend",
         home: Tab::Graphics,
         advanced: false,
@@ -2996,7 +2996,7 @@ impl Settings {
                 ],
             };
         }
-        if id != SettingId::StreamlineFg {
+        if id != SettingId::FgBackend {
             return &id.spec().blurb;
         }
 
@@ -3171,7 +3171,7 @@ mod tests {
         }
         let listed: usize = Tab::ALL.into_iter().map(|tab| Rows::for_tab(tab, true).len()).sum();
         assert_eq!(listed, SETTING_COUNT - UNLISTED.len());
-        assert!(Rows::for_tab(Tab::Graphics, false).as_slice().contains(&SettingId::StreamlineFg));
+        assert!(Rows::for_tab(Tab::Graphics, false).as_slice().contains(&SettingId::FgBackend));
         assert!(Rows::for_tab(Tab::Graphics, false).as_slice().contains(&SettingId::RtQuality));
         assert_eq!(Tab::ALL.map(Tab::label), ["Graphics", "Display & HDR", "Controls", "Overlay & HUD", "Experimental", "Achievements"]);
     }
@@ -3188,7 +3188,7 @@ mod tests {
 
     #[test]
     fn every_frame_gen_backend_shows_its_label() {
-        let id = SettingId::StreamlineFg;
+        let id = SettingId::FgBackend;
         let settings = Settings::defaults().with(id, value::FG_BACKEND_FSR);
         assert_eq!(settings.label(id), "FSR");
         let mvfg = id
@@ -3209,7 +3209,7 @@ mod tests {
         let advanced = Rows::for_tab(Tab::Graphics, true);
         assert!(!simple.as_slice().contains(&SettingId::FrameWarp));
         assert!(advanced.as_slice().contains(&SettingId::FrameWarp));
-        assert!(simple.as_slice().contains(&SettingId::StreamlineFg));
+        assert!(simple.as_slice().contains(&SettingId::FgBackend));
     }
 
     #[test]
@@ -3323,7 +3323,7 @@ mod tests {
         assert_eq!(When::Now.badge(), "Live");
         assert_eq!(When::Reset.badge(), "Resets frame");
         assert_eq!(When::Start.badge(), "Restart needed");
-        assert_eq!(SettingId::StreamlineFg.spec().when, When::Start);
+        assert_eq!(SettingId::FgBackend.spec().when, When::Start);
         assert_eq!(SettingId::RtQuality.spec().when, When::Reset);
         assert_eq!(SettingId::FrameWarp.spec().when, When::Start);
         assert!(Rows::for_tab(Tab::Graphics, true).as_slice().contains(&SettingId::FrameWarp));

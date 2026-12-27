@@ -146,7 +146,7 @@ mod tests {
         assert!(r.banner_visible(pa, &a));
         r.later(pa, &a);
         assert!(!r.banner_visible(pa, &a));
-        let b = a.with(SettingId::StreamlineFg, value::FG_BACKEND_FSR);
+        let b = a.with(SettingId::FgBackend, value::FG_BACKEND_FSR);
         let pb = r.pending(&b);
         assert_eq!(pb.count(), 2);
         assert!(r.banner_visible(pb, &b));

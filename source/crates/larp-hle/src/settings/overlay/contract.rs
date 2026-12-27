@@ -205,7 +205,7 @@ fn unrelated(row: Row, route: Route) -> (SettingId, u16) {
         Route::Canon => SettingId::ALL
             .into_iter()
             .find(|id| {
-                *id != SettingId::PathTracing && matches!(link(*id), Link::Canon)
+                matches!(link(*id), Link::Canon)
                     && id.canon().is_some_and(|canon| canon.key != row.key() && canon.tokens.get(1).is_some_and(|t| !t.is_empty()))
             })
             .map(|id| (id, 1))
@@ -240,7 +240,7 @@ fn save_check(dir: &Path, lossy: &dyn Fn(String) -> String, every_variant: bool,
                 }
                 let edit = stage_lmb_persist(&mut state, id, v).expect("staged");
                 let mut doc = before.clone();
-                apply_pending_lmb_edit(&mut doc, edit, false, false);
+                apply_pending_lmb_edit(&mut doc, edit, false);
                 let after = LmbDocument::from_file_text(&lossy(doc.to_file_text()));
                 saves += 1;
                 let kept = after.canonical_doc().get(row.section(), row.key()).cloned();

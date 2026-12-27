@@ -111,9 +111,11 @@ pub(crate) fn native_ui_alpha_enabled() -> bool {
     UI_ALPHA_NAMED.load(Ordering::Relaxed)
 }
 
+/// No generator of this build reads a separate interface plane, so outside the tests it is
+/// never captured. Kept for FSR's own interface input.
 #[inline]
 fn interface_wanted() -> bool {
-    false
+    cfg!(test) && ui_alpha_enabled() && wanted() && crate::framegen::asked_count() != 0
 }
 
 #[inline]
@@ -1081,10 +1083,6 @@ pub(crate) fn presented(shown: &ID3D12Resource) -> Option<Arc<ID3D12Resource>> {
     first
 }
 
-pub(crate) fn watchdog_peeks(streamline: bool) -> bool {
-    streamline
-}
-
 #[inline]
 fn hudless_needed(
     off: bool,
@@ -1111,12 +1109,6 @@ pub(crate) mod tests {
     use super::*;
     use crate::host::Host;
     use crate::test_images::{Composite, TitleTarget, assert_close, filled, over, premultiplied_interface, read};
-
-    #[test]
-    fn mv_flicker_takes_the_hudless_copy_unless_streamline_takes_it_later_in_the_present() {
-        assert!(watchdog_peeks(true));
-        assert!(!watchdog_peeks(false));
-    }
 
     #[test]
     fn the_interface_composite_needs_both_its_shaders_and_the_pq_output_either() {
@@ -1283,22 +1275,17 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn hudless_needed_enables_capture_for_streamline_first_frame_map_pause_and_respects_off() {
-        // Streamline live + FG requested enables HUDLess before generated_each becomes non-zero.
-        assert!(hudless_needed(false, 0, false, true, 1, false, false));
-        // Streamline live with asked_count == 0 keeps HUDLess off.
-        assert!(!hudless_needed(false, 0, false, true, 0, false, false));
-        // Native FG paused on Map Screen (generated_each == 0, native_armed == true, asked_count > 0) keeps HUDLess armed!
-        assert!(hudless_needed(false, 0, true, false, 3, false, false));
-        assert!(!hudless_needed(false, 0, true, false, 0, false, false));
-        // Streamline live + asked_count > 0 enables HUDLess.
-        assert!(hudless_needed(false, 0, false, true, 2, false, false));
-        // Frame Warp enables HUDLess even with FG off.
-        assert!(hudless_needed(false, 0, false, false, 0, true, false));
-        // MV flicker watchdog enables HUDLess even with FG/FrameWarp off.
-        assert!(hudless_needed(false, 0, false, false, 0, false, true));
+    fn hudless_needed_stays_armed_over_a_map_pause_and_respects_off() {
+        // Generation paused on the map screen (nothing generated, still armed and asked for) keeps the capture.
+        assert!(hudless_needed(false, 0, true, 3, false, false));
+        assert!(!hudless_needed(false, 0, true, 0, false, false));
+        assert!(!hudless_needed(false, 0, false, 1, false, false));
+        assert!(hudless_needed(false, 1, false, 0, false, false));
+        // Frame Warp and the motion vector watchdog need it with generation off.
+        assert!(hudless_needed(false, 0, false, 0, true, false));
+        assert!(hudless_needed(false, 0, false, 0, false, true));
         // Explicit LARP_FG_HUDLESS=0 override always disables capture.
-        assert!(!hudless_needed(true, 2, true, true, 2, true, true));
+        assert!(!hudless_needed(true, 2, true, 2, true, true));
     }
 
     #[test]
@@ -1394,7 +1381,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn shown_target(size: [u32; 2]) -> TitleTarget {
-        crate::slfg::testing::LIVE.set(true);
+        crate::framegen::arm_for_test();
         crate::framegen::ask(1);
         WANTED.store(true, Ordering::Relaxed);
         let shown = TitleTarget::new(size);

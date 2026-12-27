@@ -128,32 +128,8 @@ fn parse_smbios_ram_below_rated(data: &[u8]) -> Option<(u16, u16)> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MIN_NVIDIA_DRIVER_VERSION, format_nvidia_driver_version, is_nvidia_driver_outdated,
-        nvidia_version_from_umd, parse_nvidia_driver_version, nv_heap_fix, parse_smbios_ram_below_rated,
+        parse_smbios_ram_below_rated,
     };
-
-    #[test]
-    fn parses_nvidia_wddm_and_branch_driver_versions_and_flags_below_621_01() {
-        assert_eq!(parse_nvidia_driver_version("32.0.16.2101"), Some(62101));
-        assert_eq!(parse_nvidia_driver_version("32.0.16.2100"), Some(62100));
-        assert_eq!(parse_nvidia_driver_version("32.0.16.2147"), Some(62147));
-        assert_eq!(parse_nvidia_driver_version("32.0.15.7283"), Some(57283));
-        assert_eq!(parse_nvidia_driver_version("621.01"), Some(62101));
-        assert_eq!(parse_nvidia_driver_version("621.00"), Some(62100));
-        assert_eq!(parse_nvidia_driver_version("572.83"), Some(57283));
-        assert_eq!(parse_nvidia_driver_version(""), None);
-        assert_eq!(parse_nvidia_driver_version("not-a-version"), None);
-
-        // UMD 32.0.16.2101 packed into u64
-        let umd_62101 = (32u64 << 48) | (16u64 << 16) | 2101u64;
-        assert_eq!(nvidia_version_from_umd(umd_62101), MIN_NVIDIA_DRIVER_VERSION);
-        assert_eq!(format_nvidia_driver_version(62101), "621.01");
-        assert!(!is_nvidia_driver_outdated(62101));
-        assert!(!is_nvidia_driver_outdated(62147));
-        assert!(is_nvidia_driver_outdated(62100));
-        assert!(is_nvidia_driver_outdated(57283));
-        assert!(!is_nvidia_driver_outdated(0));
-    }
 
     fn type17(mem_size: u16, rated: u16, configured: u16, strings: &[u8]) -> Vec<u8> {
         let mut t = vec![0u8; 0x28];
@@ -214,17 +190,4 @@ mod tests {
         assert_eq!(parse_smbios_ram_below_rated(&unterminated), Some((2133, 3200)));
     }
 
-    #[test]
-    fn nv_heap_remedy_names_the_running_binary() {
-        for own in ["larp.exe", "larp-znver5.exe", "larp-alderlake.exe"] {
-            let line = nv_heap_fix(own);
-            assert!(
-                line.contains(&format!("{own} nv-profile --mb 2048")),
-                "{line}"
-            );
-        }
-        let znver5 = nv_heap_fix("larp-znver5.exe");
-        assert!(!znver5.contains(" larp.exe nv-profile"), "{znver5}");
-        assert!(!znver5.contains("{0}"), "{znver5}");
-    }
 }

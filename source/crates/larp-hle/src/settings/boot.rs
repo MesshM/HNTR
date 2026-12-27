@@ -490,11 +490,11 @@ mod tests {
         assert_eq!(std::fs::read_to_string(backup_path(&lmb)).expect("bak"), legacy);
         let doc = LmbDoc::parse(&std::fs::read_to_string(&lmb).expect("migrated"));
         let get = |key: &str| doc.get("graphics", key).and_then(|v| v.scalar_text());
-        assert_eq!(get("upscaler").as_deref(), Some("dlss"));
-        assert_eq!(get("ray_reconstruction").as_deref(), Some("true"));
-        assert_eq!(get("fg_backend").as_deref(), Some("dlss_streamline"));
+        assert_eq!(get("upscaler").as_deref(), Some("fsr"));
+        assert_eq!(get("ray_reconstruction"), None);
+        assert_eq!(get("fg_backend").as_deref(), Some("auto"));
         assert_eq!(get("fg_multiplier").as_deref(), Some("3x"));
-        assert_eq!(get("latency_mode").as_deref(), Some("reflex_boost"));
+        assert_eq!(get("latency_mode"), None, "Reflex leaves nothing behind");
         for legacy_key in ["frame_generator", "streamline", "frame_generation", "reflex"] {
             assert_eq!(get(legacy_key), None, "{legacy_key}");
         }
@@ -504,34 +504,19 @@ mod tests {
     }
 
     #[test]
-    fn blocked_and_adjusted_features_reach_the_runtime_and_the_model_folder_is_found() {
-        let dir = temp_dir("feed");
-        std::fs::create_dir_all(dir.join("dlssnr").join("fp16")).expect("nr dir");
-        std::fs::write(dir.join("dlssnr").join("fp16").join("nvngx_dlssnr.dll"), b"").expect("nr dll");
-        let doc = LmbDoc::parse(
-            "[graphics]\nupscaler = \"dlss\"\nfg_backend = \"dlss_ngx\"\nfg_multiplier = \"4x\"\nlatency_mode = \"off\"\ndlss_nr = true\n",
-        );
-        let caps = SystemCaps { nvidia_arch: NvidiaArch::Ada40, has_dlss5_fp16: true, ..fail_open_caps() };
-        let intent = PipelineIntent::from_lmb(&doc);
-        let effective = resolve_pipeline(&intent, &caps);
-        let env = pipeline_env(&effective, &dir, None);
+    fn blocked_and_adjusted_features_reach_the_runtime() {
+        let doc = LmbDoc::parse("[graphics]\nupscaler = \"fsr\"\nfg_backend = \"fsr\"\nfg_multiplier = \"4x\"\nlatency_mode = \"frame_warp\"\n");
+        let env = env_of(&resolve_pipeline(&PipelineIntent::from_lmb(&doc), &fail_open_caps()));
         let value = |var: &str| env.iter().find(|(name, _)| *name == var).map(|(_, v)| v.as_str());
-        assert_eq!(value("LARP_FRAME_GENERATOR"), Some("dlss"));
-        assert_eq!(value("LARP_FG_BACKEND"), Some("ngx"));
-        assert_eq!(value("LARP_FRAME_GENERATION"), Some("2x"));
+        assert_eq!(value("LARP_FRAME_GENERATOR"), Some("fsr"));
+        assert_eq!(value("LARP_FRAME_GENERATION"), Some("2x"), "FSR makes one frame for each of the title's");
         assert_eq!(value("LARP_XESS_FG"), Some("0"));
-        assert_eq!(value("LARP_REFLEX"), Some("on"));
-        assert_eq!(value("LARP_DLSS_NR_BUILD"), Some("fp16"));
-        let model = dir.join("dlssnr").join("fp16").display().to_string();
-        assert_eq!(value("LARP_DLSS_NR_DIR"), Some(model.as_str()));
+        assert_eq!(value("LARP_FRAME_WARP"), Some("off"), "Frame Warp waits for frame generation to be off");
         assert_eq!(value("LARP_UPSCALER"), None);
-        let named = pipeline_env(&effective, &dir, Some(Path::new("elsewhere")));
-        assert!(named.iter().all(|(name, _)| *name != "LARP_DLSS_NR_DIR"), "{named:?}");
-        assert!(named.contains(&("LARP_DLSS_NR_BUILD", "fp16".to_owned())), "{named:?}");
     }
 
     fn env_of(effective: &EffectivePipeline) -> Vec<(&'static str, String)> {
-        pipeline_env(effective, Path::new("."), None)
+        pipeline_env(effective)
     }
 
     fn pairs(items: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -539,97 +524,40 @@ mod tests {
     }
 
     #[test]
-    fn explicit_mfg_off_stays_off_on_ada() {
-        let doc = LmbDoc::parse("[graphics]\nmfg_unlocker = 'off'\n");
-        let caps = SystemCaps { nvidia_arch: NvidiaArch::Ada40, ..fail_open_caps() };
-        let effective = resolve_pipeline(&PipelineIntent::from_lmb(&doc), &caps);
-        assert_eq!(effective.mfg_unlocker.status, FeatureStatus::Off);
-        assert!(env_of(&effective).contains(&("LARP_MFG_UNLOCKER", "0".to_owned())));
-    }
-
-    #[test]
-    fn sm86_reaches_the_loader_only_when_it_resolved_on_and_never_with_the_unlocker() {
-        let doc = LmbDoc::parse("[graphics]\nfg_multiplier = '4x'\nmfg_unlocker = 'auto'\nsm86_fg = 'on'\n");
-        for nvidia_arch in [NvidiaArch::Turing20, NvidiaArch::Ampere30, NvidiaArch::Ada40, NvidiaArch::Blackwell50] {
-            let caps = SystemCaps { nvidia_arch, ..fail_open_caps() };
-            let env = env_of(&resolve_pipeline(&PipelineIntent::from_lmb(&doc), &caps));
-            for expected in [
-                ("LARP_SM86_FG", "1"),
-                ("LARP_MFG_UNLOCKER", "0"),
-                ("LARP_FG_BACKEND", "streamline"),
-                ("LARP_FRAME_GENERATION", "4x"),
-            ] {
-                assert!(env.contains(&(expected.0, expected.1.to_owned())), "{nvidia_arch:?} {expected:?} {env:?}");
-            }
-            for caps in [
-                SystemCaps { has_sm86_fg_dll: false, ..caps },
-                SystemCaps { has_streamline_dll: false, ..caps },
-            ] {
-                let env = env_of(&resolve_pipeline(&PipelineIntent::from_lmb(&doc), &caps));
-                assert!(env.iter().all(|(name, _)| *name != "LARP_SM86_FG"), "{nvidia_arch:?} {env:?}");
-            }
-        }
-        let off = resolve_pipeline(&PipelineIntent::default(), &fail_open_caps());
-        assert!(env_of(&off).iter().all(|(name, _)| *name != "LARP_SM86_FG"));
-    }
-
-    #[test]
-    fn ampere_auto_2x_uses_fsr_without_arming_the_external_unlocker() {
-        let doc = LmbDoc::parse("[graphics]\nfg_backend = 'auto'\nfg_multiplier = '2x'\n");
-        let caps = SystemCaps {
-            nvidia_arch: NvidiaArch::Ampere30,
-            has_mfg_unlocker_dll: true,
-            ..fail_open_caps()
-        };
-        let effective = resolve_pipeline(&PipelineIntent::from_lmb(&doc), &caps);
-        let env = env_of(&effective);
-        assert_eq!(effective.fg_backend, FgBackend::Fsr);
-        assert!(env.contains(&("LARP_FRAME_GENERATION", "2x".to_owned())));
-        assert!(env.contains(&("LARP_MFG_UNLOCKER", "0".to_owned())));
-    }
-
-    #[test]
     fn every_resolved_backend_and_multiplier_reaches_the_runtime_variables() {
-        let caps = SystemCaps { nvidia_arch: NvidiaArch::Blackwell50, ..fail_open_caps() };
-        let intel = SystemCaps { gpu_vendor: GpuVendor::Intel, nvidia_arch: NvidiaArch::None, ..fail_open_caps() };
-        for (text, caps, want) in [
-            ("fg_backend = \"dlss_streamline\"\nfg_multiplier = \"4x\"", caps, [Some("dlss"), Some("streamline"), Some("4x"), Some("0"), Some("on")]),
-            ("fg_backend = \"dlss_ngx\"\nfg_multiplier = \"2x\"", caps, [Some("dlss"), Some("ngx"), Some("2x"), Some("0"), Some("on")]),
-            ("fg_backend = \"skodar\"\nfg_multiplier = \"3x\"", caps, [Some("dlss"), Some("streamline"), Some("3x"), Some("0"), Some("on")]),
-            ("fg_backend = \"mvfg\"\nfg_multiplier = \"2x\"", caps, [Some("mvfg"), Some("mvfg"), Some("2x"), Some("0"), Some("on")]),
-            ("frame_generator = \"mvfg\"\nframe_generation = \"6x\"", caps, [Some("mvfg"), Some("mvfg"), Some("6x"), Some("0"), Some("on")]),
-            ("fg_backend = \"fsr\"\nfg_multiplier = \"2x\"\nlatency_mode = \"reflex_boost\"", caps, [Some("fsr"), None, Some("2x"), Some("0"), Some("boost")]),
-            ("upscaler = \"xess\"\nfg_backend = \"xess\"\nfg_multiplier = \"6x\"", intel, [Some("xess"), None, Some("4x"), Some("4"), Some("off")]),
-            ("fg_backend = \"dlss_ngx\"\nfg_multiplier = \"off\"\nlatency_mode = \"off\"", caps, [None, None, Some("off"), Some("0"), Some("off")]),
+        for (text, want) in [
+            ("fg_backend = \"fsr\"\nfg_multiplier = \"2x\"", [Some("fsr"), Some("2x"), Some("0")]),
+            ("fg_backend = \"mvfg\"\nfg_multiplier = \"3x\"", [Some("mvfg"), Some("3x"), Some("0")]),
+            ("frame_generator = \"mvfg\"\nframe_generation = \"6x\"", [Some("mvfg"), Some("6x"), Some("0")]),
+            ("upscaler = \"xess\"\nfg_backend = \"xess\"\nfg_multiplier = \"6x\"", [Some("xess"), Some("4x"), Some("4")]),
+            ("fg_backend = \"dlss_streamline\"\nfg_multiplier = \"2x\"", [Some("fsr"), Some("2x"), Some("0")]),
+            ("fg_backend = \"fsr\"\nfg_multiplier = \"off\"", [None, Some("off"), Some("0")]),
         ] {
             let doc = LmbDoc::parse(&format!("[graphics]\n{text}\n"));
-            let env = env_of(&resolve_pipeline(&PipelineIntent::from_lmb(&doc), &caps));
+            let env = env_of(&resolve_pipeline(&PipelineIntent::from_lmb(&doc), &fail_open_caps()));
             let value = |var: &str| env.iter().find(|(name, _)| *name == var).map(|(_, v)| v.as_str());
-            let got = ["LARP_FRAME_GENERATOR", "LARP_FG_BACKEND", "LARP_FRAME_GENERATION", "LARP_XESS_FG", "LARP_REFLEX"].map(value);
+            let got = ["LARP_FRAME_GENERATOR", "LARP_FRAME_GENERATION", "LARP_XESS_FG"].map(value);
             assert_eq!(got, want, "{text}");
-            assert_eq!(value("LARP_MFG_UNLOCKER"), Some("0"), "{text}");
         }
     }
 
     #[test]
     fn an_environment_override_replaces_the_saved_choice_before_resolving() {
-        let doc = LmbDoc::parse("[graphics]\nupscaler = \"dlss\"\nfg_backend = \"dlss_ngx\"\nfg_multiplier = \"2x\"\nlatency_mode = \"reflex\"\nmfg_unlocker = \"off\"\n");
+        let doc = LmbDoc::parse("[graphics]\nupscaler = \"fsr\"\nfg_backend = \"fsr\"\nfg_multiplier = \"2x\"\nlatency_mode = \"off\"\n");
         let intent = pipeline_intent(
             &doc,
             &pairs(&[
-                ("LARP_FG_BACKEND", "streamline"),
+                ("LARP_FG_BACKEND", "mvfg"),
                 ("LARP_FRAME_GENERATION", "4x"),
                 ("LARP_FRAME_WARP", "on"),
-                ("LARP_UPSCALER", "dlss-rr"),
-                ("LARP_MFG_UNLOCKER", "1"),
+                ("LARP_UPSCALER", "dittosr"),
             ]),
         );
-        assert_eq!(intent.fg_backend, larp_settings_core::pipeline::FgBackend::DlssStreamline);
+        assert_eq!(intent.fg_backend, larp_settings_core::pipeline::FgBackend::Mvfg);
         assert_eq!(intent.fg_multiplier.as_str(), "4x");
         assert_eq!(intent.latency_mode.as_str(), "frame_warp");
-        assert!(intent.ray_reconstruction);
-        assert_eq!(intent.mfg_unlocker.as_str(), "on");
-        for name in ["LARP_FG_BACKEND", "LARP_FRAME_GENERATION", "LARP_FRAME_WARP", "LARP_UPSCALER", "LARP_MFG_UNLOCKER"] {
+        assert_eq!(intent.upscaler.as_str(), "dittosr");
+        for name in ["LARP_FG_BACKEND", "LARP_FRAME_GENERATION", "LARP_FRAME_WARP", "LARP_UPSCALER"] {
             assert!(intent.overridden_keys.contains(name), "{name}");
         }
 
@@ -637,15 +565,13 @@ mod tests {
         assert_eq!((xess.fg_backend.as_str(), xess.fg_multiplier.as_str()), ("xess", "3x"));
         let digits = pipeline_intent(&doc, &pairs(&[("LARP_FRAME_GENERATION", "3"), ("LARP_UPSCALER", "0")]));
         assert_eq!((digits.fg_multiplier.as_str(), digits.upscaler.as_str()), ("3x", "off"));
-        let reflex = pipeline_intent(&doc, &pairs(&[("LARP_REFLEX", "boost")]));
-        assert_eq!(reflex.latency_mode.as_str(), "reflex_boost");
         let warp_off = pipeline_intent(
             &LmbDoc::parse("[graphics]\nlatency_mode = \"frame_warp\"\n"),
             &pairs(&[("LARP_FRAME_WARP", "off")]),
         );
         assert_ne!(warp_off.latency_mode.as_str(), "frame_warp");
         let untouched = pipeline_intent(&doc, &[]);
-        assert_eq!(untouched.fg_backend.as_str(), "dlss_ngx");
+        assert_eq!(untouched.fg_backend.as_str(), "fsr");
         assert!(untouched.overridden_keys.is_empty());
     }
 
@@ -653,12 +579,6 @@ mod tests {
     fn the_machine_probe_reads_files_and_display_facts_and_fails_open() {
         let dir = temp_dir("facts");
         for rel in [
-            "streamline/sl.interposer.dll",
-            "streamline/sl.common.dll",
-            "streamline/sl.dlss_g.dll",
-            "streamline/sl.reflex.dll",
-            "streamline/sl.pcl.dll",
-            "streamline/nvngx_dlssg.dll",
             "xess/libxess_fg.dll",
             "xess/libxell.dll",
         ] {
@@ -666,94 +586,17 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).expect("dir");
             std::fs::write(&path, b"").expect("dll");
         }
-        let override_dir = dir.join("nr-elsewhere");
-        std::fs::create_dir_all(&override_dir).expect("nr dir");
-        std::fs::write(override_dir.join(NR_DLL), b"").expect("nr dll");
         let display = larp_gpu::sysprobe::DisplayFacts {
-            vendor_id: 0x10DE,
             dedicated_vram: 16 << 30,
-            nvidia_gen: Some(larp_gpu::sysprobe::NvidiaGen::Ada),
             hdr_capable: Some(true),
             vrr_capable: Some(false),
         };
-        let caps = hardware_probe_caps(&dir, Some(display), || NvidiaArch::Ada40, false, None, None, Some(&override_dir), None, Some(144));
-        assert_eq!((caps.gpu_vendor, caps.nvidia_arch, caps.vram_mib), (GpuVendor::Nvidia, NvidiaArch::Ada40, 16 << 10));
-        assert!(caps.has_streamline_dll && caps.has_dlssg_dll && caps.has_xess_fg_dll);
-        assert!(caps.has_dlss5_fp8 && caps.has_dlss5_fp16, "an override folder counts for both builds");
-        assert!(caps.hdr_capable && !caps.vrr_capable && !caps.hags_enabled);
-        let unknown = hardware_probe_caps(&temp_dir("facts-none"), None, || unreachable!(), true, None, None, None, None, None);
-        assert_eq!((unknown.gpu_vendor, unknown.nvidia_arch), (GpuVendor::Nvidia, NvidiaArch::Blackwell50));
-        assert!(unknown.hdr_capable && unknown.vrr_capable && unknown.hags_enabled);
-        assert!(!unknown.has_streamline_dll && !unknown.has_dlss5_fp8);
+        let caps = probed_caps(&dir, Some(display), None, Some(144));
+        assert_eq!(caps.vram_mib, 16 << 10);
+        assert!(caps.has_xess_fg_dll && caps.hdr_capable && !caps.vrr_capable);
+        let unknown = probed_caps(&temp_dir("facts-none"), None, None, None);
+        assert!(unknown.hdr_capable && unknown.vrr_capable && !unknown.has_xess_fg_dll);
         assert_eq!((caps.refresh_hz, unknown.refresh_hz), (Some(144), None));
-    }
-
-    #[test]
-    fn streamline_layouts_and_the_selected_refresh_resolve_frame_generation_as_the_launcher_does() {
-        const STREAMLINE: [&str; 5] = ["sl.interposer.dll", "sl.common.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll"];
-        let rtx_5090 = larp_gpu::sysprobe::DisplayFacts {
-            vendor_id: 0x10DE,
-            dedicated_vram: 32 << 30,
-            nvidia_gen: Some(larp_gpu::sysprobe::NvidiaGen::Blackwell),
-            hdr_capable: Some(true),
-            vrr_capable: Some(true),
-        };
-        let caps_of = |name: &str, files: &[String], refresh_hz: Option<u32>| {
-            let dir = temp_dir(name);
-            for rel in files {
-                let path = dir.join(rel);
-                std::fs::create_dir_all(path.parent().unwrap()).expect("dir");
-                std::fs::write(&path, b"").expect("dll");
-            }
-            hardware_probe_caps(&dir, Some(rtx_5090), || NvidiaArch::Blackwell50, true, None, None, None, None, refresh_hz)
-        };
-        let layout = |plugins: &str, provider: Option<&str>, skip: &str| {
-            STREAMLINE
-                .iter()
-                .filter(|leaf| **leaf != skip)
-                .map(|leaf| format!("{plugins}/{leaf}"))
-                .chain(provider.map(|dir| format!("{dir}/nvngx_dlssg.dll")))
-                .collect::<Vec<_>>()
-        };
-        let request = |fg_backend, vsync, frame_rate| PipelineIntent {
-            upscaler: larp_settings_core::pipeline::Upscaler::Dlss,
-            fg_backend,
-            fg_multiplier: larp_settings_core::pipeline::FgMultiplier::X4,
-            vsync,
-            frame_rate,
-            ..PipelineIntent::default()
-        };
-        for (name, files) in [
-            ("sl-split", layout("streamline", Some("dlss"), "")),
-            ("sl-together", layout("streamline", Some("streamline"), "")),
-        ] {
-            let caps = caps_of(name, &files, Some(144));
-            for fg_backend in [FgBackend::DlssStreamline, FgBackend::Auto] {
-                let effective = resolve_pipeline(&request(fg_backend, false, 0), &caps);
-                assert_eq!(
-                    (effective.fg_backend, effective.fg_multiplier.as_str()),
-                    (FgBackend::DlssStreamline, "4x"),
-                    "{name} {fg_backend:?}: {:?}",
-                    effective.frame_gen
-                );
-                assert!(!matches!(effective.frame_gen.status, FeatureStatus::Blocked { .. }), "{name}");
-            }
-        }
-        for (name, files) in [
-            ("sl-no-dlss-g", layout("streamline", Some("dlss"), "sl.dlss_g.dll")),
-            ("sl-no-provider", layout("streamline", None, "")),
-        ] {
-            let effective = resolve_pipeline(&request(FgBackend::DlssStreamline, false, 0), &caps_of(name, &files, Some(144)));
-            assert_eq!(effective.fg_backend, FgBackend::Off, "{name}");
-            assert!(matches!(effective.frame_gen.status, FeatureStatus::Blocked { .. }), "{name}: {:?}", effective.frame_gen);
-        }
-        let files = layout("streamline", Some("dlss"), "");
-        for (refresh_hz, want) in [(Some(144), "4x"), (Some(60), "2x")] {
-            let caps = caps_of("sl-refresh", &files, refresh_hz);
-            let frame_rate = if refresh_hz == Some(144) { 60 } else { 0 };
-            let effective = resolve_pipeline(&request(FgBackend::DlssStreamline, true, frame_rate), &caps);
-            assert_eq!(effective.fg_multiplier.as_str(), want, "{refresh_hz:?} Hz, VSync, cap {frame_rate}");
-        }
     }
 
     #[test]
@@ -772,16 +615,6 @@ mod tests {
         assert!(!larp_gpu::host_started(), "nothing in this child starts the host first");
         let _ = probe_caps(Path::new("."));
         assert!(!larp_gpu::host_started(), "the startup probe must not create the D3D12 host");
-    }
-
-    #[test]
-    fn an_amd_card_blocks_dlss_and_the_runtime_starts_without_it() {
-        let doc = LmbDoc::parse("[graphics]\nupscaler = \"dlss\"\ndlss_nr = true\n");
-        let caps = SystemCaps { gpu_vendor: GpuVendor::Amd, nvidia_arch: NvidiaArch::None, ..fail_open_caps() };
-        let effective = resolve_pipeline(&PipelineIntent::from_lmb(&doc), &caps);
-        let env = pipeline_env(&effective, Path::new("."), None);
-        assert!(env.contains(&("LARP_UPSCALER", "off".to_owned())), "{env:?}");
-        assert!(env.contains(&("LARP_DLSS_NR", "0".to_owned())), "{env:?}");
     }
 
     #[test]

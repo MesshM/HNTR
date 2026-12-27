@@ -41,7 +41,7 @@ impl Feature {
     pub fn involves(self) -> &'static [SettingId] {
         match self {
             Feature::Upscaler => &[SettingId::Upscaler],
-            Feature::FrameGen => &[SettingId::FrameGen, SettingId::StreamlineFg],
+            Feature::FrameGen => &[SettingId::FrameGen, SettingId::FgBackend],
             Feature::FrameWarp => &[SettingId::FrameWarpWithFg, SettingId::FrameWarp],
             Feature::Hdr => &[SettingId::Hdr],
         }
@@ -146,7 +146,7 @@ pub fn intent(s: &Settings, base: &PipelineBase, locked: &IdSet) -> PipelineInte
     if let Some(u) = token(SettingId::Upscaler).and_then(Upscaler::from_token) {
         intent.upscaler = u;
     }
-    if let Some(b) = token(SettingId::StreamlineFg).and_then(FgBackend::from_token) {
+    if let Some(b) = token(SettingId::FgBackend).and_then(FgBackend::from_token) {
         intent.fg_backend = b;
     }
     if let Some(m) = token(SettingId::FrameGen).and_then(FgMultiplier::from_token) {
@@ -188,7 +188,7 @@ pub fn row_fix(patch: FixPatch) -> Option<(SettingId, u16)> {
     let flag = |on: bool| if on { "on" } else { "off" };
     let (id, token) = match patch {
         FixPatch::SetUpscaler(u) => (SettingId::Upscaler, u.as_str()),
-        FixPatch::SetFgBackend(b) => (SettingId::StreamlineFg, b.as_str()),
+        FixPatch::SetFgBackend(b) => (SettingId::FgBackend, b.as_str()),
         FixPatch::SetFgMultiplier(m) => (SettingId::FrameGen, m.as_str()),
         FixPatch::SetLatencyMode(l) => (SettingId::FrameWarp, l.as_str()),
         FixPatch::SetHdr(on) => (SettingId::Hdr, flag(on)),
@@ -223,8 +223,8 @@ mod tests {
             (SettingId::Upscaler, 4),
             (SettingId::FrameGen, 4),
             (
-                SettingId::StreamlineFg,
-                SettingId::StreamlineFg.spec().options.len() as u16,
+                SettingId::FgBackend,
+                SettingId::FgBackend.spec().options.len() as u16,
             ),
             (SettingId::FrameWarp, 2),
             (SettingId::Hdr, 2),

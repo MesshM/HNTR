@@ -1339,20 +1339,14 @@ fn quiet_title_watchdog(base: usize, hash: &blake3::Hash) -> Option<QuietTitleWa
 
 #[cfg(test)]
 mod v070_ux_tests {
-    use super::{SHEET_VARS, is_native_ultrawide};
+    use super::is_native_ultrawide;
 
     #[test]
-    fn ultrawide_and_dlss_preset_m_are_supported() {
+    fn ultrawide_is_supported() {
         assert!(is_native_ultrawide((2560, 1080)));
         assert!(is_native_ultrawide((3440, 1440)));
         assert!(!is_native_ultrawide((2560, 1440)));
 
-        let (_, _, normalize) = SHEET_VARS
-            .iter()
-            .find(|(key, _, _)| *key == "dlss_preset")
-            .expect("dlss_preset in SHEET_VARS");
-        assert_eq!(normalize("m"), Some("m"), "dlss_preset must allow preset M");
-        assert_eq!(normalize("k"), Some("k"));
     }
 
     #[test]

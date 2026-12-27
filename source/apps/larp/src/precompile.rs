@@ -1769,10 +1769,6 @@ mod tests {
             parse_line("@pc scope C:\\c\\p d\\blobs-x"),
             Some(Line::Scope(PathBuf::from("C:\\c\\p d\\blobs-x")))
         );
-        assert_eq!(
-            parse_line("@pc dxcache status 0"),
-            Some(Line::DiskCache("status 0".to_owned()))
-        );
         assert_eq!(parse_line("@pc shaders 120 3"), Some(Line::Shaders(120, 3)));
         assert_eq!(parse_line("@pc end ok"), Some(Line::End));
         assert_eq!(parse_line("@pc end ok\r\n"), Some(Line::End));
@@ -1804,22 +1800,6 @@ mod tests {
                 missing: vec!["00000000000000aa".to_owned(), "00000000000000bb".to_owned()]
             }
         );
-    }
-
-    #[test]
-    fn disable_dxcache_defaults_to_zero_and_accepts_one() {
-        use clap::Parser;
-        #[derive(Parser)]
-        struct Wrapper {
-            #[command(flatten)]
-            args: Args,
-        }
-        let default_args = Wrapper::try_parse_from(["precompile", "--cache-dir", "c"]).unwrap().args;
-        assert_eq!(default_args.disable_dxcache, 0, "DXCache warming must be enabled by default");
-        let disabled = Wrapper::try_parse_from(["precompile", "--cache-dir", "c", "--disable-dxcache", "1"])
-            .unwrap()
-            .args;
-        assert_eq!(disabled.disable_dxcache, 1);
     }
 
     #[test]
@@ -1870,10 +1850,9 @@ mod tests {
         assert!(resolved_env.join(CATALOG_FILE).is_file());
 
         // 4. Worker argv forwards `--settings` and round-trips through clap Args.
-        let argv = worker_args(&base, Some(&ini), Path::new("m.bin"), "1-0", 4, 0);
+        let argv = worker_args(&base, Some(&ini), Path::new("m.bin"), "1-0", 4);
         let parsed = Wrapper::try_parse_from(&argv).unwrap().args;
         assert_eq!(parsed.settings.as_deref(), Some(ini.as_path()));
-        assert_eq!(parsed.disable_dxcache, 0);
         assert_eq!(
             resolve_pipelines_dir_from(&parsed.cache_dir, None, parsed.settings.as_deref()),
             settings_dir

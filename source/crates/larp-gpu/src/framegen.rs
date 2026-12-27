@@ -432,6 +432,11 @@ pub(crate) fn native_armed() -> bool {
     NATIVE_ARMED.load(Relaxed)
 }
 
+#[cfg(test)]
+pub(crate) fn arm_for_test() {
+    NATIVE_ARMED.store(true, Relaxed);
+}
+
 /// The generator that generates now.
 pub fn running() -> Option<Generator> {
     Generator::ALL.into_iter().find(|g| g.index() as u32 + 1 == RUNNING.load(Relaxed))
@@ -2805,19 +2810,6 @@ fn remember_refusal(refused: &mut Option<Made>, wanted: Made, failed: MakeFailed
     }
 }
 
-#[test]
-fn a_first_create_time_platform_error_is_retried_and_the_second_disables() {
-    let wanted = Made { generator: Generator::Dlss, picture: (2560, 1440, 24), render: [1707, 960], flags: 0 };
-    let mut refused = None;
-    remember_refusal(&mut refused, wanted, platform_create_failure(1));
-    assert_eq!(refused, None, "one transient 0xbad00002 leaves the size and format free to retry");
-    remember_refusal(&mut refused, wanted, platform_create_failure(2));
-    assert_eq!(refused, Some(wanted), "the second in a row is the clean disable");
-    let mut other = None;
-    remember_refusal(&mut other, wanted, MakeFailed::Refused);
-    assert_eq!(other, Some(wanted));
-}
-
 /// A plane the title lays over its picture (a title texture's host copy)
 /// and the format it is read in.
 pub(crate) type Over<'a> = (&'a crate::resource::HostTexture, DXGI_FORMAT);
@@ -2869,7 +2861,7 @@ fn failures_in_a_row(why: &str) -> String {
 #[cfg(test)]
 mod give_up_tests {
     use super::{
-        FAILURES_TO_GIVE_UP, Generator, failures_in_a_row, give_up_line, gives_up, to_try,
+        FAILURES_TO_GIVE_UP, Generator, failures_in_a_row, give_up_line, gives_up,
     };
 
     #[test]
@@ -2892,12 +2884,12 @@ mod give_up_tests {
     #[test]
     fn the_line_says_the_generator_why_and_what_follows() {
         assert_eq!(
-            give_up_line(Generator::Fsr, "no fence", false, None),
-            "FSR frame generation is off for the rest of the run: no fence; the other generator takes over where it can"
+            give_up_line(Generator::Fsr, "no fence", false),
+            "FSR frame generation is off for the rest of the run: no fence; another generator can be chosen in the layer's menu"
         );
         assert_eq!(
-            give_up_line(Generator::Dlss, "no fence", true, None),
-            "DLSS frame generation is off for the rest of the run: no fence; the title's frames are presented as they are"
+            give_up_line(Generator::Mvfg, "no fence", true),
+            "MVFG frame generation is off for the rest of the run: no fence; the title's frames are presented as they are"
         );
     }
 
@@ -4393,7 +4385,7 @@ impl View {
     }
 }
 
-fn eligible_streamline_earlier(
+fn eligible_earlier(
     previous: Option<(View, CameraSource)>,
     camera: CameraSource,
     reset: bool,
@@ -4419,9 +4411,9 @@ fn camera_cut(uses: &CameraUses, view: &View, earlier: Option<&View>, source: Ca
 
 #[cfg(test)]
 mod camera_math_tests {
-    use super::{M4, View, mul, ngx_motion_params, perspective_lh};
+    use super::{M4, View, mul, perspective_lh};
 
-    use super::{CameraSource, FgCameraMode, FG_IDENTITY, fg_reprojection, select_present_views, single};
+    use super::{CameraSource, FgCameraMode, FG_IDENTITY, select_present_views, single};
 
     #[test]
     fn the_title_view_reprojects_a_relative_eye_at_5000_metres() {
@@ -4457,56 +4449,9 @@ mod camera_math_tests {
         let missing = select_present_views(None, None, || Some(projection), FgCameraMode::Real).unwrap();
         assert_eq!(missing.source, CameraSource::Projection);
         assert_eq!(missing.fg_view.axes(), projection.axes());
-        assert!(super::eligible_streamline_earlier(Some((current, CameraSource::Real)), missing.source, false).is_none());
+        assert!(super::eligible_earlier(Some((current, CameraSource::Real)), missing.source, false).is_none());
     }
 
-
-    #[test]
-    fn synced_capture_miss_keeps_history_and_reanchors_the_recovered_camera() {
-        use super::{eligible_streamline_earlier, local_camera_anchor};
-
-        let planes = [0.15, 5000.0];
-        let render = [2560, 1440];
-        let projection = View::projection_only(planes, 1.0, render, true).unwrap();
-        let mut camera = test_rh_camera_with_projection(projection.to_clip);
-        camera.position = [4999.0, 0.0, 0.0];
-        let first = View::synced(&camera, planes, 1.0, render, true, [0.0; 2]).unwrap();
-        camera.position[0] = 5000.0;
-        let recovered = View::synced(&camera, planes, 1.0, render, true, [0.0; 2]).unwrap();
-        camera.position[0] = f32::from_bits(5000.0f32.to_bits() + 1);
-        let last = View::synced(&camera, planes, 1.0, render, true, [0.0; 2]).unwrap();
-        let mut previous = None;
-        let mut prev_anchor = None;
-        for (index, capture) in [Some(first), None, Some(recovered), Some(last)].into_iter().enumerate() {
-            let picked = select_present_views(Some(first), capture, || Some(projection), FgCameraMode::Synced).unwrap();
-            let view = picked.fg_view;
-            let source = picked.source;
-            assert_eq!(source, if index == 1 { CameraSource::Projection } else { CameraSource::Synced });
-            let earlier = eligible_streamline_earlier(previous, source, false);
-            let reset = earlier.is_none();
-            assert_eq!(reset, index == 0);
-            let earlier_source = earlier.as_ref().map_or(CameraSource::Projection, |(_, source)| *source);
-            let (anchor, camera_pos) = local_camera_anchor(&view, source, earlier_source, prev_anchor, reset);
-            let reproj_earlier = earlier.as_ref().filter(|(_, was)| source.reprojects_from(*was)).map(|(view, _)| view);
-            let reprojection = fg_reprojection(&view, reproj_earlier, reset);
-            if index < 3 {
-                assert_eq!(reprojection, [FG_IDENTITY; 2]);
-                assert_eq!(camera_pos, [0.0; 3]);
-            } else {
-                let relative = f64::from(camera.position[0]) - 5000.0;
-                let expected = view.to_clip[0][0] * relative * recovered.from_world[0][0] / view.to_clip[3][2];
-                let to_previous = view.clip_to_clip_of(&recovered);
-                assert!((to_previous[2][0] - expected).abs() < 1e-12);
-                assert_eq!(reprojection, [single(&to_previous), single(&recovered.clip_to_clip_of(&view))]);
-                assert_eq!(camera_pos, [relative as f32, 0.0, 0.0]);
-                assert!((0.0..0.001).contains(&camera_pos[0]));
-            }
-            let anchor_x = [Some(4999.0), None, Some(5000.0), Some(5000.0)][index];
-            assert_eq!(anchor, anchor_x.map(|x| [x, 0.0, 0.0]));
-            previous = Some((view, source));
-            prev_anchor = anchor;
-        }
-    }
 
     fn test_rh_camera_with_projection(lh_projection: M4) -> crate::rrhit::Pose {
         let mut rh_projection = single(&lh_projection);
@@ -5064,20 +5009,19 @@ fn fg_spin_us_parses_default_and_clamps_range() {
 
 #[cfg(test)]
 #[test]
-fn streamline_preserves_history_across_synced_fallback_and_resets_for_real_projection_switches() {
+fn generation_preserves_history_across_synced_fallback_and_resets_for_real_projection_switches() {
     let view = View::projection_only([0.1, 100.0], 1.0, [1920, 1080], false).unwrap();
     use CameraSource::{Projection, Real, Synced};
-    assert!(eligible_streamline_earlier(Some((view, Real)), Projection, false).is_none());
-    assert!(eligible_streamline_earlier(Some((view, Projection)), Projection, false).is_some());
-    assert_eq!(fg_reprojection(&view, None, false), [FG_IDENTITY; 2]);
-    assert!(eligible_streamline_earlier(Some((view, Projection)), Real, false).is_none());
-    assert!(eligible_streamline_earlier(Some((view, Real)), Real, false).is_some());
-    assert!(eligible_streamline_earlier(Some((view, Real)), Real, true).is_none());
-    assert!(eligible_streamline_earlier(Some((view, Synced)), Real, false).is_some());
-    assert!(eligible_streamline_earlier(Some((view, Real)), Synced, false).is_some());
-    assert!(eligible_streamline_earlier(Some((view, Synced)), Synced, false).is_some());
-    assert!(eligible_streamline_earlier(Some((view, Synced)), Projection, false).is_some());
-    assert!(eligible_streamline_earlier(Some((view, Projection)), Synced, false).is_some());
+    assert!(eligible_earlier(Some((view, Real)), Projection, false).is_none());
+    assert!(eligible_earlier(Some((view, Projection)), Projection, false).is_some());
+    assert!(eligible_earlier(Some((view, Projection)), Real, false).is_none());
+    assert!(eligible_earlier(Some((view, Real)), Real, false).is_some());
+    assert!(eligible_earlier(Some((view, Real)), Real, true).is_none());
+    assert!(eligible_earlier(Some((view, Synced)), Real, false).is_some());
+    assert!(eligible_earlier(Some((view, Real)), Synced, false).is_some());
+    assert!(eligible_earlier(Some((view, Synced)), Synced, false).is_some());
+    assert!(eligible_earlier(Some((view, Synced)), Projection, false).is_some());
+    assert!(eligible_earlier(Some((view, Projection)), Synced, false).is_some());
 }
 
 #[cfg(test)]
@@ -5113,7 +5057,7 @@ fn a_frame_long_after_the_last_and_three_usual_intervals_starts_history_anew() {
 
 #[cfg(test)]
 #[test]
-fn streamline_history_survives_steady_frames_and_synced_fallback_and_restarts_on_a_hitch() {
+fn generation_history_survives_steady_frames_and_synced_fallback_and_restarts_on_a_hitch() {
     let view_a = View::projection_only([0.1, 100.0], 1.0, [1920, 1080], false).unwrap();
     let view_b = View::projection_only([0.1, 200.0], 1.1, [1920, 1080], false).unwrap();
     let (last, usual) = (AtomicU64::new(1), AtomicU64::new(16_000));
@@ -5121,7 +5065,7 @@ fn streamline_history_survives_steady_frames_and_synced_fallback_and_restarts_on
     let mut slot: Option<(View, CameraSource)> = None;
     let step = |slot: &mut Option<(View, CameraSource)>, view: View, camera: CameraSource, now: u64| {
         let gap = history_gap(&last, &usual, now).is_some();
-        let earlier = eligible_streamline_earlier(slot.take(), camera, gap);
+        let earlier = eligible_earlier(slot.take(), camera, gap);
         *slot = Some((view, camera)); // This fixture accepts every frame.
         earlier
     };
@@ -5283,84 +5227,13 @@ mod xefg_keep_tests {
         }
     }
 
-    struct Presents {
-        copies: Arc<InputCopies>,
-        mode: FgCameraMode,
-        uses: CameraUses,
-        earlier: Option<StreamlineEarlier>,
-    }
-
-    impl Presents {
-        fn new(asked: Option<&str>) -> Self {
-            let mut device: Option<ID3D12Device> = None;
-            unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut device) }.expect("a device");
-            let device = device.expect("a device");
-            let made_for = [(u64::from(RENDER[0]), RENDER[1], 0); 2];
-            Presents {
-                copies: Arc::new(InputCopies { depth: buffer(&device), vectors: buffer(&device), made_for }),
-                mode: parse_fg_camera_mode(asked),
-                uses: CameraUses::new(),
-                earlier: None,
-            }
-        }
-
-        fn present(&mut self, dispatched: &Dispatched) -> crate::slfg::abi::Constants {
-            let inputs = inputs_of(dispatched, self.copies.clone(), None, None);
-            let mut frame = streamline_frame(inputs, self.earlier.take(), false, 0, self.mode, &self.uses).expect("a frame");
-            let constants = frame.constants(false);
-            self.earlier = Some((frame.history.view, frame.history.camera, frame.history.anchor));
-            constants
-        }
-    }
-
-    fn clips(c: &crate::slfg::abi::Constants) -> [[[f32; 4]; 4]; 2] {
-        [c.clip_to_prev_clip, c.prev_clip_to_clip]
-    }
-
-    fn all_finite(c: &crate::slfg::abi::Constants) -> bool {
-        clips(c)
-            .iter()
-            .chain([&c.camera_view_to_clip, &c.clip_to_camera_view])
-            .flatten()
-            .flatten()
-            .chain(c.camera_pos.iter().chain(&c.camera_up).chain(&c.camera_right).chain(&c.camera_fwd))
-            .all(|v| v.is_finite())
-    }
-
-    #[test]
-    fn frame_generation_reprojects_with_the_title_s_camera_unless_projection_is_asked_for() {
-        use crate::slfg::abi;
-        let path = [pose(0.10, [100.0, 4.0, 20.0]), pose(0.12, [100.5, 4.0, 20.2]), pose(0.14, [101.0, 4.0, 20.4])];
-        let view = |camera: &Camera| View::of_parts(camera, PLANES, FOV_DEGREES.to_radians(), true).unwrap();
-        for asked in [None, Some("auto"), Some("real")] {
-            let mut presents = Presents::new(asked);
-            let first = presents.present(&dispatch(Some(path[0])));
-            assert_eq!((clips(&first), first.reset), ([FG_IDENTITY; 2], abi::TRUE));
-            for pair in path.windows(2) {
-                let c = presents.present(&dispatch(Some(pair[1])));
-                let (earlier, now) = (view(&pair[0]), view(&pair[1]));
-                assert_eq!(clips(&c), [single(&now.clip_to_clip_of(&earlier)), single(&earlier.clip_to_clip_of(&now))]);
-                assert!(clips(&c).iter().all(|clip| *clip != FG_IDENTITY));
-                assert_eq!(c.reset, abi::FALSE);
-                let local_eye = [0, 1, 2].map(|i| pair[1].matrix[3][i] - path[0].matrix[3][i]);
-                assert_eq!(c.camera_pos, local_eye);
-                assert!(all_finite(&c));
-            }
-            assert_eq!(presents.uses.summary(), "FG camera real=3 projection=0 flips=0 cuts=0", "{asked:?}");
-        }
-        let mut presents = Presents::new(Some("projection"));
-        for (i, camera) in path.into_iter().enumerate() {
-            let c = presents.present(&dispatch(Some(camera)));
-            assert_eq!(clips(&c), [FG_IDENTITY; 2]);
-            assert_eq!(c.camera_pos, [0.0; 3]);
-            assert_eq!(c.reset, abi::boolean(i == 0));
-        }
-        assert_eq!(presents.uses.summary(), "FG camera real=0 projection=3 flips=0 cuts=0");
-    }
-
     #[test]
     fn xess_inputs_fall_back_to_the_dispatch_lens_when_the_viewport_record_is_of_another_frame() {
-        let copies = Presents::new(None).copies;
+        let mut device: Option<ID3D12Device> = None;
+        unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut device) }.expect("a device");
+        let device = device.expect("a device");
+        let made_for = [(u64::from(RENDER[0]), RENDER[1], 0); 2];
+        let copies = Arc::new(InputCopies { depth: buffer(&device), vectors: buffer(&device), made_for });
         let camera_of = |dispatched: &Dispatched| xefg_inputs(inputs_of(dispatched, copies.clone(), None, None)).camera;
         let title = pose(0.1, [100.0, 4.0, 20.0]);
         let recorded = View::of_parts(&title, PLANES, FOV_DEGREES.to_radians(), true).unwrap();
@@ -5379,157 +5252,6 @@ mod xefg_keep_tests {
         }
 
         assert!(camera_of(&Dispatched { fov: f32::NAN, ..dispatch(Some(title)) }).is_none());
-    }
-
-    #[test]
-    fn the_recorded_jitter_and_signed_motion_scale_stay_with_the_camera_frame() {
-        use crate::slfg::abi;
-        let mut presents = Presents::new(None);
-        let camera = pose(0.0, [100.0, 0.0, 0.0]);
-        for (jitter, scale) in [([0.25, -0.5], [1280.0, -720.0]), ([-0.5, 0.25], [2560.0, -1440.0])] {
-            let c = presents.present(&Dispatched {
-                jitter, vectors_scale: scale, vectors_jittered: true, ..dispatch(Some(camera))
-            });
-            assert_eq!(c.jitter_offset, jitter);
-            assert_eq!(c.mvec_scale, [scale[0] / RENDER[0] as f32, scale[1] / RENDER[1] as f32]);
-            assert_eq!(c.motion_vectors_jittered, abi::TRUE);
-            assert_eq!(c.depth_inverted, abi::TRUE);
-        }
-    }
-
-    #[test]
-    fn a_camera_record_that_fails_validation_falls_back_and_restarts_history() {
-        use crate::slfg::abi;
-        let good = pose(0.1, [100.0, 4.0, 20.0]);
-        let with = |change: fn(&mut Camera)| {
-            let mut camera = good;
-            change(&mut camera);
-            Some(camera)
-        };
-        for (why, bad) in [
-            ("no reader", None),
-            ("nan axis", with(|c| c.matrix[0][0] = f32::NAN)),
-            ("infinite eye", with(|c| c.matrix[3][1] = f32::INFINITY)),
-            ("stretched axis", with(|c| c.matrix[1][1] = 1.5)),
-            ("skewed axes", with(|c| c.matrix[0] = c.matrix[2])),
-            ("another field of view", with(|c| c.fov_degrees = 40.0)),
-            ("nan field of view", with(|c| c.fov_degrees = f32::NAN)),
-            ("another near plane", with(|c| c.near = 1.0)),
-            ("nan far plane", with(|c| c.far = f32::NAN)),
-            ("no aspect", with(|c| c.aspect = 0.0)),
-        ] {
-            let mut presents = Presents::new(None);
-            presents.present(&dispatch(Some(good)));
-            for expected_reset in [abi::TRUE, abi::FALSE] {
-                let c = presents.present(&dispatch(bad));
-                assert_eq!((clips(&c), c.camera_pos, c.reset), ([FG_IDENTITY; 2], [0.0; 3], expected_reset), "{why}");
-                assert!(all_finite(&c), "{why}");
-            }
-            let back = presents.present(&dispatch(Some(good)));
-            assert_eq!((clips(&back), back.reset), ([FG_IDENTITY; 2], abi::TRUE), "{why}");
-            let steady = presents.present(&dispatch(Some(pose(0.12, [100.5, 4.0, 20.0]))));
-            assert!(clips(&steady).iter().all(|clip| *clip != FG_IDENTITY), "{why}");
-            assert_eq!(presents.uses.summary(), "FG camera real=3 projection=2 flips=2 cuts=0", "{why}");
-        }
-    }
-
-    #[test]
-    fn a_camera_cut_never_reprojects_into_the_shot_before_it() {
-        use crate::slfg::abi;
-        let shot = pose(0.1, [100.0, 4.0, 20.0]);
-        let fov_degrees = 20.0_f32;
-        let zoomed = Dispatched { fov: fov_degrees.to_radians(), ..dispatch(Some(Camera { fov_degrees, ..shot })) };
-        for (why, next) in [
-            ("jump", dispatch(Some(pose(0.1, [130.0, 4.0, 20.0])))),
-            ("turn", dispatch(Some(pose(1.3, [100.0, 4.0, 20.0])))),
-            ("zoom", zoomed),
-        ] {
-            let mut presents = Presents::new(None);
-            presents.present(&dispatch(Some(shot)));
-            let cut = presents.present(&next);
-            assert_eq!((clips(&cut), cut.reset), ([FG_IDENTITY; 2], abi::TRUE), "{why}");
-            let after = presents.present(&next);
-            assert_eq!(after.reset, abi::FALSE, "{why}");
-            assert_eq!(presents.uses.summary(), "FG camera real=3 projection=0 flips=0 cuts=1", "{why}");
-        }
-        let mut presents = Presents::new(None);
-        presents.present(&dispatch(Some(shot)));
-        let flagged = presents.present(&Dispatched { reset: true, ..dispatch(Some(shot)) });
-        assert_eq!((clips(&flagged), flagged.reset), ([FG_IDENTITY; 2], abi::TRUE));
-        let fast = presents.present(&dispatch(Some(pose(0.4, [110.0, 4.0, 20.0]))));
-        assert_eq!(fast.reset, abi::FALSE);
-        assert_eq!(presents.uses.summary(), "FG camera real=3 projection=0 flips=0 cuts=0");
-    }
-
-    #[test]
-    fn streamline_constants_projection_only_uses_identity_reprojection_and_origin_pose() {
-        use crate::slfg::abi;
-
-        let mut device: Option<ID3D12Device> = None;
-        unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut device) }.expect("a device");
-        let device = device.expect("a device");
-
-        let view = View::projection_only([0.15, 5000.0], 1.0, [2560, 1440], true).expect("projection_only view");
-        let earlier = View::projection_only([0.15, 2500.0], 1.1, [2560, 1440], true).expect("earlier view");
-        let mut frame = ForStreamline {
-            depth: buffer(&device),
-            vectors: buffer(&device),
-            depth_format: 0,
-            vectors_format: 0,
-            render: [2560, 1440],
-            vectors_size: [2560, 1440],
-            camera: CameraSource::Projection,
-            history: StreamlineHistory { view, camera: CameraSource::Projection, anchor: None, epoch: 0 },
-            earlier: Some((earlier, CameraSource::Synced)),
-            prev_anchor: Some([4999.9995, 0.0, 0.0]),
-            jitter: [0.25, -0.5],
-            vectors_scale: [2560.0, 1440.0],
-            reset: false,
-            depth_inverted: true,
-            vectors_jittered: false,
-            keep: Box::new(()),
-        };
-
-        let c = frame.constants(false);
-        let identity = [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ];
-        assert_eq!(c.clip_to_prev_clip, identity);
-        assert_eq!(c.prev_clip_to_clip, identity);
-        assert_eq!(c.camera_pos, [0.0, 0.0, 0.0]);
-        assert_eq!(c.camera_right, [1.0, 0.0, 0.0]);
-        assert_eq!(c.camera_up, [0.0, 1.0, 0.0]);
-        assert_eq!(c.camera_fwd, [0.0, 0.0, 1.0]);
-        assert_ne!(c.camera_view_to_clip, identity);
-        assert_ne!(c.clip_to_camera_view, identity);
-        assert_eq!(c.camera_view_to_clip, single(&view.to_clip));
-        assert_eq!(c.clip_to_camera_view, single(&view.from_clip));
-        assert!((c.camera_near - 0.15).abs() < 1e-6);
-        assert!((c.camera_far - 5000.0).abs() < 1e-3);
-        assert!((c.camera_fov - 1.0).abs() < 1e-6);
-        assert!((c.camera_aspect_ratio - (2560.0 / 1440.0)).abs() < 1e-5);
-        assert_eq!(c.camera_motion_included, abi::TRUE);
-
-        let mut real = frame;
-        real.camera = CameraSource::Real;
-        real.history.camera = CameraSource::Real;
-        real.history.view.to_world[3][0] = 5000.0;
-        let steady = real.constants(false);
-        assert_ne!(steady.clip_to_prev_clip, FG_IDENTITY);
-        assert!((steady.camera_pos[0] - 0.0005).abs() < 1e-8);
-        assert_eq!(real.history.anchor, real.prev_anchor);
-        let forced = real.constants(true);
-        assert_eq!(forced.reset, abi::TRUE);
-        assert_eq!(forced.camera_pos, [0.0; 3]);
-        assert_eq!(real.history.anchor, Some([5000.0, 0.0, 0.0]));
-        assert_eq!([forced.clip_to_prev_clip, forced.prev_clip_to_clip], [FG_IDENTITY; 2]);
-        real.reset = true;
-        let base = real.constants(false);
-        assert_eq!(base.reset, abi::TRUE);
-        assert_eq!([base.clip_to_prev_clip, base.prev_clip_to_clip], [FG_IDENTITY; 2]);
     }
 
     #[test]

@@ -15,7 +15,6 @@ use windows_sys::Win32::Foundation::{HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, 
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleFileNameW, GetModuleHandleW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
-use windows_sys::Win32::System::Threading::ExitProcess;
 use windows_sys::Win32::UI::WindowsAndMessaging as wm;
 
 use larp_hle::modules::lifecycle;
@@ -412,10 +411,8 @@ mod tests {
     fn direct_title_flags_reach_the_title_crt_in_order() {
         use larp_hle::modules::kernel::{__p___argc, __p___argv, set_title_args};
 
-        let args = ["-skipToIIS", "--scene", "scene with spaces", "nv-profile", ""];
-        let DirectCommand::Title(title_args) = DirectCommand::from_args(args.into_iter().map(Into::into)) else {
-            panic!("title flags were interpreted as a runtime command");
-        };
+        let args = ["-skipToIIS", "--scene", "scene with spaces", ""];
+        let title_args = title_args(args.into_iter().map(Into::into));
         set_title_args(Path::new("larp.exe"), &title_args);
         // SAFETY: set_title_args installed a CRT vector with argc entries and a null terminator.
         let argv = unsafe {
@@ -425,13 +422,7 @@ mod tests {
             std::slice::from_raw_parts(argv, count)
                 .iter().map(|&arg| CStr::from_ptr(arg).to_str().unwrap()).collect::<Vec<_>>()
         };
-        assert_eq!(argv, ["larp.exe", "-skipToIIS", "--scene", "scene with spaces", "nv-profile", ""]);
-        let DirectCommand::NvProfile(options) =
-            DirectCommand::from_args(["nv-profile", "--status"].into_iter().map(Into::into))
-        else {
-            panic!("a leading nv-profile should be handled before the title");
-        };
-        assert_eq!(options, ["--status"]);
+        assert_eq!(argv, ["larp.exe", "-skipToIIS", "--scene", "scene with spaces", ""]);
     }
 
     #[test]

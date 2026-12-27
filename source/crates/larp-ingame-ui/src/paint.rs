@@ -3001,7 +3001,7 @@ mod tests {
         let standard = SettingId::ALL
             .into_iter()
             .map(|id| (id, settings.blurb(id)));
-        let backend = SettingId::StreamlineFg;
+        let backend = SettingId::FgBackend;
         let backend_blurbs = (0..backend.spec().options.len())
             .map(|i| (backend, settings.with(backend, i as u16).blurb(backend)));
         let fg_camera = SettingId::FgCamera;

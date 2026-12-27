@@ -592,7 +592,7 @@ pub(crate) enum DiagKey {
 
 impl DiagKey {
     #[cfg(test)]
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 6] = [
         Self::Counters,
         Self::Warp,
         Self::WarpJson,
@@ -1048,7 +1048,7 @@ impl Controller {
                         }
                     } else {
                         let upscaler_settled = !pending.expect.expect_upscaler_reset
-                            || !probe.dlss_live
+                            || !probe.upscaler_live
                             || !probe.has_pending_reset;
                         if upscaler_settled && !pending.upscaler_switch_observed {
                             pending.upscaler_switch_observed = true;
@@ -1250,21 +1250,6 @@ fn apply_counters(key: &str, raw: &str) -> SettingResult {
     result
 }
 
-fn apply_diag_switch(
-    key: &str,
-    raw: &str,
-    set: fn(bool) -> Result<(), &'static str>,
-    is_on: fn() -> bool,
-) -> SettingResult {
-    let Some(on) = parse_tolerant_bool(raw) else {
-        return SettingResult::bad(key, raw, format!("invalid {key}: {raw:?} (expected bool)"));
-    };
-    match set(on) {
-        Ok(()) => SettingResult::ok(key, raw, ApplyStatus::Now, Some(bool_str(is_on()))),
-        Err(why) => SettingResult::bad(key, raw, why),
-    }
-}
-
 fn apply_live_diag(key: &str, raw: &str, set: fn(bool), runs: fn() -> bool) -> SettingResult {
     let Some(on) = parse_tolerant_bool(raw) else {
         return SettingResult::bad(key, raw, format!("invalid {key}: {raw:?} (expected bool)"));
@@ -1272,9 +1257,6 @@ fn apply_live_diag(key: &str, raw: &str, set: fn(bool), runs: fn() -> bool) -> S
     set(on);
     SettingResult::ok(key, raw, ApplyStatus::Now, Some(bool_str(runs())))
 }
-
-const GLASS: usize = 0;
-const WATER: usize = 1;
 
 fn bvh_tier_token(tier: u32) -> String {
     RAW_BLOCK_REGISTRY
@@ -2838,9 +2820,9 @@ pub(super) mod tests {
         LiveProbe {
             live_gpu: false,
             world_live: true,
-            dlss_live: false,
+            upscaler_live: false,
             has_pending_reset: false,
-            upscaler_mode: upscaling::DLSS,
+            upscaler_mode: upscaling::FSR,
             render_scale: 0.667,
             evaluated_count: 10,
             reset_req_gen: 0,
@@ -2986,7 +2968,7 @@ bad_line_without_equals
             assert_eq!(item["status"], "now");
             assert_eq!(item["detail"]["reset"], reset);
             if mode != "reset" {
-                for key in ["pt_bounce", "pt_rtao_half", "pt_reuse", "pt_probe_step1", "rt_plants", "rr_frontdoor", "reflection_cut", "hostmem", "rt"] {
+                for key in ["pt_bounce", "pt_rtao_half", "pt_reuse", "pt_probe_step1", "rt_plants", "rr_frontdoor", "hostmem", "rt"] {
                     assert!(item["detail"][key].is_object(), "{key}");
                 }
             }
@@ -3008,10 +2990,10 @@ bad_line_without_equals
         let live_count = REGISTRY.iter().filter(|d| d.when == CoreWhen::Live).count();
         let reset_count = REGISTRY.iter().filter(|d| d.when == CoreWhen::FrameReset).count();
         let restart_count = REGISTRY.iter().filter(|d| d.when == CoreWhen::Restart).count();
-        assert_eq!(REGISTRY.len(), 112);
-        assert_eq!(live_count, 67);
-        assert_eq!(reset_count, 20);
-        assert_eq!(restart_count, 25);
+        assert_eq!(REGISTRY.len(), 97);
+        assert_eq!(live_count, 62);
+        assert_eq!(reset_count, 16);
+        assert_eq!(restart_count, 19);
 
         for def in REGISTRY {
             let full = format!("{}.{}", def.section, def.key);
@@ -3026,7 +3008,7 @@ bad_line_without_equals
             );
         }
 
-        assert_eq!(DiagKey::ALL.len(), 26);
+        assert_eq!(DiagKey::ALL.len(), 6);
         for diag in DiagKey::ALL {
             let full = diag.canonical_name();
             let short = full.strip_prefix("diag.").unwrap();
@@ -3063,27 +3045,6 @@ bad_line_without_equals
     }
 
     #[test]
-    fn diag_rr_reflection_cut_switches_live_without_reset() {
-        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        rrhit::set_reflection_cut_enabled(true);
-        for (raw, status, effective, enabled) in [
-            ("off", ApplyStatus::Now, Some("off"), false),
-            ("sideways", ApplyStatus::Bad, None, false),
-            ("on", ApplyStatus::Now, Some("on"), true),
-        ] {
-            let (results, expect) = apply_batch(&parse_batch(&format!("diag.rr_reflection_cut={raw}\n")), None);
-            assert!(!expect.any_reset);
-            assert_eq!(results.len(), 1);
-            let item = &results[0];
-            assert_eq!(item.key, "diag.rr_reflection_cut");
-            assert_eq!(item.status, status);
-            assert_eq!(item.effective.as_deref(), effective);
-            assert_eq!(item.error.is_some(), effective.is_none());
-            assert_eq!(rrhit::reflection_cut_enabled(), enabled);
-        }
-    }
-
-    #[test]
     fn classification_live_reset_start_frame_warp_and_bad() {
         let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _fg_guard = FgResetGuard;
@@ -3097,15 +3058,14 @@ bad_line_without_equals
             @seq = 7
             # Live settings
             graphics.sharpening = 0.5
-            sharpen_mode = cas
             display.gamma = 20
             ui.shader_toast = off
-            graphics.latency_mode = reflex_boost
+            graphics.latency_mode = off
             # Runtime Takes::Start on a Live setting (LatencyMode = frame_warp)
             graphics.latency_mode = frame_warp
-            # FrameReset settings (block + dlss_preset + fg_multiplier)
+            # FrameReset settings (block + upscaler_mode + fg_multiplier)
             graphics.motion_blur = off
-            graphics.dlss_preset = k
+            graphics.upscaler_mode = balanced
             graphics.fg_multiplier = 6x
             # Restart settings
             graphics.rt_ultra = max
@@ -3124,56 +3084,47 @@ bad_line_without_equals
         assert_eq!(by_idx(0).status, ApplyStatus::Now);
         assert_eq!(by_idx(0).effective.as_deref(), Some("0.5"));
 
-        assert_eq!(by_idx(1).key, "graphics.sharpen_mode");
+        assert_eq!(by_idx(1).key, "display.gamma");
         assert_eq!(by_idx(1).status, ApplyStatus::Now);
-        assert_eq!(by_idx(1).effective.as_deref(), Some("cas"));
+        assert_eq!(by_idx(1).effective.as_deref(), Some("20"));
 
-        assert_eq!(by_idx(2).key, "display.gamma");
+        assert_eq!(by_idx(2).key, "ui.shader_toast");
         assert_eq!(by_idx(2).status, ApplyStatus::Now);
-        assert_eq!(by_idx(2).effective.as_deref(), Some("20"));
+        assert_eq!(by_idx(2).effective.as_deref(), Some("off"));
 
-        assert_eq!(by_idx(3).key, "ui.shader_toast");
-        assert_eq!(by_idx(3).status, ApplyStatus::Now);
-        assert_eq!(by_idx(3).effective.as_deref(), Some("off"));
+        assert_eq!(by_idx(3).key, "graphics.latency_mode");
+        assert_eq!(by_idx(3).status, ApplyStatus::Start);
 
+        // LatencyMode = frame_warp -> "start", and the running value stays off.
         assert_eq!(by_idx(4).key, "graphics.latency_mode");
-        assert_eq!(by_idx(4).status, ApplyStatus::Now);
-        assert_eq!(by_idx(4).effective.as_deref(), Some("reflex_boost"));
+        assert_eq!(by_idx(4).status, ApplyStatus::Start);
 
-        // LatencyMode = frame_warp -> "start", and must NOT overwrite reflex back to "on" or enable frame_warp.
-        assert_eq!(by_idx(5).key, "graphics.latency_mode");
-        assert_eq!(by_idx(5).status, ApplyStatus::Start);
-        assert_eq!(by_idx(5).effective.as_deref(), Some("reflex_boost"));
-        assert!(!overlay::frame_warp_on(&s));
-
-        assert_eq!(by_idx(6).key, "graphics.motion_blur");
-        assert_eq!(by_idx(6).status, ApplyStatus::Reset);
+        assert_eq!(by_idx(5).key, "graphics.motion_blur");
+        assert_eq!(by_idx(5).status, ApplyStatus::Reset);
         assert!(expect.expect_block_reset);
 
-        assert_eq!(by_idx(7).key, "graphics.dlss_preset");
-        assert_eq!(by_idx(7).status, ApplyStatus::Reset);
-        assert_eq!(by_idx(7).effective.as_deref(), Some("k"));
-        assert!(expect.expect_upscaler_reset);
+        assert_eq!(by_idx(6).key, "graphics.upscaler_mode");
+        assert_eq!(by_idx(6).status, ApplyStatus::Start, "no upscaler is hooked in this test");
 
-        assert_eq!(by_idx(8).key, "graphics.fg_multiplier");
-        assert_eq!(by_idx(8).status, ApplyStatus::Reset);
-        assert_eq!(by_idx(8).effective.as_deref(), Some("6x"));
+        assert_eq!(by_idx(7).key, "graphics.fg_multiplier");
+        assert_eq!(by_idx(7).status, ApplyStatus::Reset);
+        assert_eq!(by_idx(7).effective.as_deref(), Some("6x"));
         assert_eq!(expect.expected_fg, Some(5));
 
-        assert_eq!(by_idx(9).key, "graphics.rt_ultra");
-        assert_eq!(by_idx(9).status, ApplyStatus::Reset);
+        assert_eq!(by_idx(8).key, "graphics.rt_ultra");
+        assert_eq!(by_idx(8).status, ApplyStatus::Reset);
 
-        assert_eq!(by_idx(10).key, "display.hdr");
-        assert_eq!(by_idx(10).status, ApplyStatus::Start);
+        assert_eq!(by_idx(9).key, "display.hdr");
+        assert_eq!(by_idx(9).status, ApplyStatus::Start);
+
+        assert_eq!(by_idx(10).status, ApplyStatus::Bad);
+        assert!(by_idx(10).error.as_deref().unwrap().contains("unknown setting"));
 
         assert_eq!(by_idx(11).status, ApplyStatus::Bad);
-        assert!(by_idx(11).error.as_deref().unwrap().contains("unknown setting"));
+        assert!(by_idx(11).error.is_some());
 
         assert_eq!(by_idx(12).status, ApplyStatus::Bad);
         assert!(by_idx(12).error.is_some());
-
-        assert_eq!(by_idx(13).status, ApplyStatus::Bad);
-        assert!(by_idx(13).error.is_some());
 
         super::super::QUEUED.store(false, Ordering::Release);
         let _ = std::fs::remove_dir_all(&dir);
@@ -3404,7 +3355,7 @@ bad_line_without_equals
         let mut s = fresh_state(dir.join("settings.ini"));
 
         let batch = parse_batch(
-            "@seq = 202\n@settle_timeout_ms = 500\ngraphics.dlss_preset = l\ngraphics.fg_multiplier = 3x\n",
+            "@seq = 202\n@settle_timeout_ms = 500\ngraphics.fg_multiplier = 3x\n",
         );
         let mut ctrl = Controller::new();
         let mut queue = VecDeque::from([batch]);
@@ -3413,9 +3364,9 @@ bad_line_without_equals
         let mut probe = LiveProbe {
             live_gpu: true,
             world_live: true,
-            dlss_live: true,
+            upscaler_live: true,
             has_pending_reset: true,
-            upscaler_mode: upscaling::DLSS,
+            upscaler_mode: upscaling::FSR,
             render_scale: 0.667,
             evaluated_count: 100,
             reset_req_gen: 10,
@@ -3427,7 +3378,6 @@ bad_line_without_equals
         ctrl.poll_present_with(&inbox, 1, t0, probe, Some(&mut s), || queue.pop_front());
         assert!(!done.exists());
         let required = ctrl.pending.as_ref().expect("pending settle").required_reset_gen;
-        assert!(required > 0);
 
         // Present 2 (waited=1 < 2): still waiting.
         ctrl.poll_present_with(&inbox, 2, t0 + Duration::from_millis(16), probe, Some(&mut s), || None);
@@ -3489,7 +3439,6 @@ bad_line_without_equals
             @seq = 301
             @persist = false
             graphics.sharpening = 0.7
-            graphics.sharpen_mode = cas
             graphics.depth_of_field = off
             graphics.rain_fix = off
             display.vsync = on
@@ -3525,7 +3474,7 @@ bad_line_without_equals
     }
 
     #[test]
-    fn all_46_live_and_reset_settings_plus_diag_apply_cleanly() {
+    fn every_live_and_reset_setting_plus_diag_applies_cleanly() {
         let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _gpu = store::GPU_SYNC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let sync_before = larp_gpu::explicit_sync_interval();
@@ -3534,41 +3483,25 @@ bad_line_without_equals
 
         let diag_batch = parse_batch(
             "
-            diag.rr_preset = f
-            diag.rr_mask = responsivity
-            diag.rr_hit_distance = off
-            diag.rr_hit_filter = nearest
             diag.mv_flicker = verbose
             ",
         );
-        let (diag_res, diag_expect) = apply_batch(&diag_batch, Some(&mut s));
-        assert_eq!(diag_res[0].status, ApplyStatus::Reset);
-        assert_eq!(diag_res[1].status, ApplyStatus::Now);
-        assert_eq!(diag_res[1].effective.as_deref(), Some("responsivity"));
-        assert_eq!(diag_res[2].status, ApplyStatus::Now);
-        assert_eq!(diag_res[2].effective.as_deref(), Some("off"));
-        assert_eq!(diag_res[3].status, ApplyStatus::Now);
-        assert_eq!(diag_res[3].effective.as_deref(), Some("nearest"));
-        assert!(diag_expect.expect_upscaler_reset);
-        assert_eq!(diag_res[4].status, ApplyStatus::Now);
-        assert_eq!(diag_res[4].effective.as_deref(), Some("verbose"));
+        let (diag_res, _) = apply_batch(&diag_batch, Some(&mut s));
+        assert_eq!(diag_res[0].status, ApplyStatus::Now);
+        assert_eq!(diag_res[0].effective.as_deref(), Some("verbose"));
         assert_eq!(mv_flicker::mode(), 2);
         let bad_mvf = parse_batch("diag.mv_flicker = bogus
 ");
         let (bad_mvf_res, _) = apply_batch(&bad_mvf, Some(&mut s));
         assert_eq!(bad_mvf_res[0].status, ApplyStatus::Bad);
         // Reset diag globals back to defaults.
-        upscaling::set_rr_mask_mode(upscaling::RrMaskMode::Bias);
-        rrhit::set_hit_distance_enabled(true);
-        rrdecode::set_hit_filter(rrdecode::HitFilter::Bilateral3);
-        upscaling::ask_rr_preset(None);
         mv_flicker::set_mode(0);
 
         // Exercise remaining Live + FrameReset settings not covered in the classification test:
         // FrameRate (discrete + arbitrary), HdrPeakNits, HdrPaperWhite, HdrTonemap, FirstPerson,
         // FirstPersonFov, MotionBlurScale, MotionBlurLimit, ScalingMode, Taa, SyncInterval,
         // TextureDetail, TextureBias, PadFirstPerson, DsHaptics, DsTriggers, DsTouchpadMap,
-        // PerfOverlayStyle, KbmEnabled, WindowMode, Vignette, Upscaler/UpscalerMode/RayReconstruction/RrMode.
+        // PerfOverlayStyle, KbmEnabled, WindowMode, Vignette, Upscaler/UpscalerMode.
         let sweep = parse_batch(
             "
             display.frame_rate = 60
@@ -3592,15 +3525,13 @@ bad_line_without_equals
             controls.ds_triggers = off
             controls.ds_touchpad_map = off
             ui.perf_overlay_style = classic
-            graphics.upscaler = dlss
+            graphics.upscaler = xess
             graphics.upscaler_mode = balanced
-            graphics.ray_reconstruction = on
-            graphics.rr_mode = perf
             graphics.sun_shadow_sharpness = 1000
             ",
         );
         let (res, _) = apply_batch(&sweep, Some(&mut s));
-        assert_eq!(res.len(), 26);
+        assert_eq!(res.len(), 24);
         for item in &res {
             assert_ne!(
                 item.status,
@@ -3616,22 +3547,14 @@ bad_line_without_equals
         assert_eq!(res[13].key, "display.sync_interval");
         assert_eq!(res[13].status, ApplyStatus::Reset);
         assert_eq!(larp_gpu::explicit_sync_interval(), Some(2));
-        assert_eq!(res[25].key, "graphics.sun_shadow_sharpness");
-        assert_eq!(res[25].status, ApplyStatus::Now);
-        assert_eq!(res[25].effective.as_deref(), Some("1000"));
+        assert_eq!(res[23].key, "graphics.sun_shadow_sharpness");
+        assert_eq!(res[23].status, ApplyStatus::Now);
+        assert_eq!(res[23].effective.as_deref(), Some("1000"));
         let (off, _) = apply_batch(&parse_batch("display.sync_interval = 0\n"), Some(&mut s));
         assert_eq!(off[0].status, ApplyStatus::Reset, "{:?}", off[0]);
         assert_eq!(off[0].effective.as_deref(), Some("0"));
         assert_eq!(larp_gpu::explicit_sync_interval(), None);
         larp_gpu::set_sync_interval(sync_before);
-
-        // Verify ray_reconstruction=on rejects non-DLSS upscaler cleanly as "bad".
-        let o = overlay::opt(&s, "upscaler").unwrap();
-        s.opts[o].wanted = s.opts[o].def.choices.iter().position(|c| c.text == "fsr");
-        let rr_bad = parse_batch("graphics.ray_reconstruction = on\n");
-        let (rr_res, _) = apply_batch(&rr_bad, Some(&mut s));
-        assert_eq!(rr_res[0].status, ApplyStatus::Bad);
-        assert!(rr_res[0].error.as_deref().unwrap_or("").contains("upscaler=dlss"));
 
         super::super::QUEUED.store(false, Ordering::Release);
         let _ = std::fs::remove_dir_all(&dir);
@@ -3891,16 +3814,6 @@ bad_line_without_equals
             }
         }
 
-        fn sr_first(name: &str) -> Self {
-            larp_gpu::slfg::ready_for_test();
-            let mut boot = Self::new(name);
-            let upscaler = overlay::opt(&boot.state, "upscaler").unwrap();
-            overlay::set_pick(&mut boot.state, upscaler, Some("dlss")).unwrap();
-            boot.frame_reset();
-            assert_eq!(upscaling::upscaler_mode(), upscaling::DLSS);
-            boot
-        }
-
         fn present(&mut self, batch: Option<ParsedBatch>) {
             self.present += 1;
             let now = self.started + 2 * POLL_INTERVAL * u32::try_from(self.present).unwrap();
@@ -3997,15 +3910,12 @@ bad_line_without_equals
         in_a_boot_of_its_own(|| {
             use larp_gpu::pt;
             let mut boot = Boot::new("standalone-switches");
-            for key in ["graphics.standalone_rtao", "diag.pt_gi_only", "graphics.path_tracing"] {
-                boot.refuses(key, if key.ends_with("path_tracing") { "full" } else { "on" });
-            }
+            boot.refuses("graphics.standalone_rtao", "on");
             path_tracing_built_in();
             let asked = || (pt::rtao_asked(), pt::gi_only_asked(), pt::hit_scene_needed(), pt::uncapped_lights_enabled());
             assert_eq!(asked(), (false, false, false, false));
             for (key, on) in [
                 ("graphics.standalone_rtao", (true, false, false, false)),
-                ("diag.pt_gi_only", (false, true, true, true)),
             ] {
                 boot.refuses(key, "perhaps");
                 assert_eq!(asked(), (false, false, false, false));
@@ -4016,7 +3926,7 @@ bad_line_without_equals
                     assert_eq!(boot.acknowledged(), None, "{key} = {value} was acknowledged before its frame reset");
                     boot.frame_reset();
                     let text = boot.acknowledged().expect("the reset went by");
-                    let running = if key.ends_with("rtao") { pt::rtao_running() } else { pt::gi_only_running() };
+                    let running = pt::rtao_running();
                     assert!(text.contains(&row(key, value, "reset", if running { "on" } else { "off" })), "{text}");
                     assert_eq!(asked(), after, "{key} = {value}");
                     assert!(!boot.reset_requested(), "one switch, one reset");
@@ -4026,93 +3936,44 @@ bad_line_without_equals
     }
 
     #[test]
-    fn path_tracing_and_standalone_gi_are_never_shown_or_asked_together() {
+    fn distant_shadow_switch_acts_at_once() {
         in_a_boot_of_its_own(|| {
-            use larp_gpu::pt;
-            use larp_ingame_ui::settings::value;
-            let mut boot = Boot::new("gi-or-pt");
-            path_tracing_built_in();
-            let shown = |boot: &Boot| overlay::shown(&boot.state, UiSettingId::PathTracing);
-            assert!(batch_requires_state(&parse_batch("diag.pt_gi_only = on")));
-            boot.ask("diag.pt_gi_only = on");
-            assert_eq!((shown(&boot), pt::gi_only_asked()), (Some(value::PT_OFF), true));
-            boot.frame_reset();
-            assert!(boot.acknowledged().is_some());
-
-            boot.ask("graphics.path_tracing = full");
-            assert_eq!((shown(&boot), pt::gi_only_asked()), (Some(value::PT_FULL), false));
-            boot.frame_reset();
-            let text = boot.acknowledged().expect("one reset takes the switch");
-            assert!(!text.contains("\"bad\"") && !pt::switch_pending(), "{text}");
-            assert_eq!(pt::suspended().map(|(mode, _)| mode), Some(2), "this boot has no ray reconstruction");
-
-            boot.ask("diag.pt_gi_only = on");
-            assert_eq!((shown(&boot), pt::gi_only_asked()), (Some(value::PT_OFF), true));
-            boot.frame_reset();
-            assert!(boot.acknowledged().is_some());
-            assert_eq!(pt::suspended(), None, "path tracing is off, not waiting");
-
-            boot.ask("diag.pt_gi_only = off");
-            boot.frame_reset();
-            assert!(boot.acknowledged().is_some());
-            assert_eq!((shown(&boot), pt::gi_only_asked(), pt::suspended()), (Some(value::PT_OFF), false, None));
-        });
-    }
-
-    #[test]
-    fn bounce_light_and_distant_shadow_switches_act_at_once() {
-        in_a_boot_of_its_own(|| {
-            use larp_gpu::pt;
             let mut boot = Boot::new("live-switches");
-            let on = || [pt::real_bounce_asked(), pt::uncapped_lights_asked(), crate::rt_distant::is_full()];
-            let keys = ["diag.pt_real_bounce", "diag.pt_uncapped_lights", "graphics.rt_distant_full"];
+            let on = || [crate::rt_distant::is_full()];
+            let keys = ["graphics.rt_distant_full"];
             for key in keys {
                 boot.refuses(key, "on");
             }
-            assert_eq!(on(), [false; 3]);
-            path_tracing_built_in();
+            assert_eq!(on(), [false; 1]);
             crate::rt_distant::hooked();
             for (i, key) in keys.into_iter().enumerate() {
                 boot.refuses(key, "perhaps");
-                assert_eq!(on(), [false; 3]);
+                assert_eq!(on(), [false; 1]);
                 for value in ["on", "off", "on", "off"] {
                     boot.takes_now(key, value, value);
                     assert_eq!(on(), std::array::from_fn(|other| other == i && value == "on"), "{key}");
                 }
             }
-            assert!(!pt::hit_scene_needed() && !pt::uncapped_lights_enabled() && !pt::switch_pending());
         });
     }
 
     #[test]
-    fn wave_two_switches_start_off_and_each_acts_alone_at_once() {
+    fn half_resolution_occlusion_starts_off_and_acts_at_once() {
         in_a_boot_of_its_own(|| {
             use larp_gpu::pt;
             let mut boot = Boot::new("wave-two-switches");
             let on = || {
                 [
-                    rrdecode::specular_motion_enabled(),
                     pt::rtao_half_res_enabled(),
-                    pt::pt_bounce_full_estimator_enabled(),
-                    pt::retire_probe_resolve_requested(),
-                    pt::sun_stats_enabled(),
-                    pt::pt_reservoirs_enabled(),
-                    pt::pt_radiance_cache_enabled(),
                 ]
             };
             let keys = [
-                "diag.rr_specular_motion",
                 "diag.rtao_half_res",
-                "diag.pt_bounce_full_estimator",
-                "diag.pt_retire_probe_resolve",
-                "diag.pt_sun_stats",
-                "diag.pt_reservoirs",
-                "diag.pt_radiance_cache",
             ];
-            assert_eq!(on(), [false; 7]);
+            assert_eq!(on(), [false; 1]);
             for (i, key) in keys.into_iter().enumerate() {
                 boot.refuses(key, "perhaps");
-                assert_eq!(on(), [false; 7], "{key}");
+                assert_eq!(on(), [false; 1], "{key}");
                 for value in ["on", "off", "on"] {
                     boot.takes_now(key, value, value);
                     assert_eq!(on(), std::array::from_fn(|other| other == i && value == "on"), "{key} = {value}");
@@ -4121,282 +3982,7 @@ bad_line_without_equals
                 assert_eq!(on(), std::array::from_fn(|other| other == i), "{key} kept its value");
                 boot.takes_now(key, "off", "off");
             }
-            assert_eq!(on(), [false; 7]);
-        });
-    }
-
-    #[test]
-    fn the_exposure_knee_starts_on_and_changes_without_a_reset() {
-        in_a_boot_of_its_own(|| {
-            const KEY: &str = "diag.rr_exposure_knee";
-            let mut boot = Boot::new("exposure-knee");
-            assert!(rrdecode::frontdoor::exposure_knee_enabled());
-            boot.refuses(KEY, "perhaps");
-            assert!(rrdecode::frontdoor::exposure_knee_enabled());
-            for value in ["off", "on", "off"] {
-                boot.takes_now(KEY, value, value);
-                assert_eq!(rrdecode::frontdoor::exposure_knee_enabled(), value == "on");
-                assert!(!boot.reset_requested());
-            }
-        });
-    }
-
-    #[test]
-    fn plant_shadows_start_on_and_change_without_a_reset() {
-        in_a_boot_of_its_own(|| {
-            use larp_gpu::pt::plants::plant_shadows_enabled;
-            const KEY: &str = "diag.pt_plant_shadows";
-            let mut boot = Boot::new("plant-shadows");
-            assert!(plant_shadows_enabled());
-            boot.refuses(KEY, "perhaps");
-            assert!(plant_shadows_enabled());
-            for value in ["off", "on", "off"] {
-                boot.takes_now(KEY, value, value);
-                assert_eq!(plant_shadows_enabled(), value == "on");
-                assert!(!boot.reset_requested());
-            }
-        });
-    }
-
-    #[test]
-    fn the_reflection_cut_is_acknowledged_off_while_a_ray_prepass_runs_on_stock_noise() {
-        in_a_boot_of_its_own(|| {
-            const KEY: &str = "diag.rr_reflection_cut";
-            let mut boot = Boot::new("reflection-cut-latch");
-            for value in ["on", "off", "on"] {
-                boot.takes_now(KEY, value, value);
-            }
-            rrhit::RR_HASHED_FALLBACK.fetch_add(1, Ordering::Relaxed);
-            for value in ["on", "off", "on"] {
-                boot.takes_now(KEY, value, "off");
-                assert_eq!(rrhit::reflection_cut_enabled(), value == "on");
-            }
-        });
-    }
-
-    #[test]
-    fn the_reflection_rate_is_acknowledged_once_the_title_runs_it() {
-        in_a_boot_of_its_own(|| {
-            const KEY: &str = "diag.rr_full_rate";
-            let mut boot = Boot::new("reflection-rate");
-            boot.refuses(KEY, "full");
-            let title = crate::rtultra::testing::ReflectionTitle::booted(None);
-            let stock = title.rows();
-            boot.refuses(KEY, "double");
-            for (value, runs) in [("full", "full"), ("0", "half"), ("grid", "grid"), ("1", "full"), ("half", "half")] {
-                boot.ask(&format!("{KEY} = {value}"));
-                assert_eq!(boot.acknowledged(), None, "{value}");
-                boot.frame_reset();
-                title.frame_reset();
-                let text = boot.acknowledged().expect("the reset went by");
-                assert!(text.contains(&row(KEY, value, "reset", runs)), "{text}");
-                assert!(!boot.reset_requested(), "one switch, one reset");
-            }
-            assert_eq!(title.rows(), stock);
-        });
-    }
-
-    fn opaque_reflection_rate_roundtrip(enable: &str, pt: bool) {
-        let mut boot = Boot::sr_first("opaque-rate-switch");
-        let title = crate::rtultra::testing::ReflectionTitle::booted_from_env();
-        let stock = title.rows();
-        assert_eq!(crate::rtultra::reflection_rate(), ReflectionRate::Half);
-        assert_eq!(stock.0.map(|row| row[0]), [1; 3]);
-        if pt {
-            path_tracing_built_in();
-            title.enable_q3();
-            larp_gpu::pt::pickable().unwrap();
-        }
-
-        for (setting, rate, shift) in [
-            (enable, ReflectionRate::Full, 0),
-            ("graphics.ray_reconstruction = off", ReflectionRate::Half, 1),
-        ] {
-            boot.ask(setting);
-            assert!(
-                crate::rtultra::reflection_rate_pending(),
-                "{setting}: opaque rate stayed at {}, acknowledgement: {:?}",
-                crate::rtultra::reflection_rate().as_str(),
-                boot.acknowledged(),
-            );
-            assert_ne!(crate::rtultra::reflection_rate(), rate, "{setting}");
-            boot.frame_reset();
-            assert_eq!(boot.acknowledged(), None, "{setting}: reflection reset still pending");
-            title.frame_reset();
-            assert_eq!(crate::rtultra::reflection_rate(), rate, "{setting}");
-            assert_eq!(title.rows().0.map(|row| row[0]), [shift; 3], "{setting}");
-            assert_eq!(rrhit::full_res_reflections(), shift == 0, "{setting}");
-            boot.acknowledged().unwrap();
-        }
-        assert_eq!(title.rows(), stock);
-    }
-
-    #[test]
-    fn menu_switches_take_the_latched_opaque_rate_in_one_reset() {
-        use crate::rtultra::{reflection_rate, reflection_rate_pending, testing::ReflectionTitle};
-        use ReflectionRate::{Full, Grid, Half};
-        in_a_boot_of_its_own(|| {
-            larp_gpu::slfg::ready_for_test();
-            for (env, sr, rr) in [("auto", Half, Full), ("half", Half, Half), ("grid", Grid, Grid), ("full", Full, Full)] {
-                unsafe { std::env::set_var("LARP_RR_FULL_RATE", env) };
-                let mut boot = Boot::new("menu-rate");
-                upscaling::ask_upscaler(Some(upscaling::DLSS_RR));
-                boot.frame_reset();
-                let title = ReflectionTitle::booted_from_env();
-                assert_eq!(reflection_rate(), rr);
-                for (mode, expected) in [(upscaling::DLSS, sr), (upscaling::DLSS_RR, rr)] {
-                    upscaling::ask_upscaler(Some(mode));
-                    assert!(!reflection_rate_pending());
-                    boot.frame_reset();
-                    assert_eq!(upscaling::upscaler_mode(), mode);
-                    title.frame_reset();
-                    let (rows, culls, upscale) = title.rows();
-                    let shift = u32::from(expected == Half);
-                    assert_eq!(rows.map(|row| row[0]), [shift; 3]);
-                    assert_eq!(culls, [if expected == Full { [-1.0, -0.5] } else { [0.0, 0.25] }; 4]);
-                    assert_eq!(upscale, shift as u8);
-                    assert_eq!(reflection_rate(), expected);
-                    assert!(!reflection_rate_pending() && !boot.reset_requested());
-                }
-            }
-        });
-    }
-
-    #[test]
-    fn opaque_reflection_rate_follows_sr_rr_at_the_reset() {
-        in_a_boot_of_its_own(|| opaque_reflection_rate_roundtrip("graphics.ray_reconstruction = on", false));
-    }
-
-    #[test]
-    fn opaque_reflection_rate_follows_sr_pt_at_the_reset() {
-        in_a_boot_of_its_own(|| opaque_reflection_rate_roundtrip("graphics.path_tracing = full", true));
-    }
-
-    #[test]
-    fn opaque_reflection_rate_keeps_overrides_across_rr_toggles() {
-        use ReflectionRate::{Full, Grid, Half};
-        in_a_boot_of_its_own(|| {
-            const KEY: &str = "diag.rr_full_rate";
-            const ON: &str = "graphics.ray_reconstruction = on";
-            const OFF: &str = "graphics.ray_reconstruction = off";
-            for (env, [sr, rr], diag) in [
-                ("full", [Full, Full], Half),
-                ("half", [Half, Half], Full),
-                ("grid", [Grid, Grid], Half),
-                ("auto", [Half, Full], Half),
-            ] {
-                unsafe { std::env::set_var("LARP_RR_FULL_RATE", env) };
-                let mut boot = Boot::sr_first("opaque-rate-override");
-                let title = crate::rtultra::testing::ReflectionTitle::booted_from_env();
-                assert_eq!(crate::rtultra::reflection_rate(), sr, "{env}");
-
-                for (batch, rate) in [
-                    (ON.to_owned(), rr),
-                    (format!("{KEY} = {}", diag.as_str()), diag),
-                    (OFF.to_owned(), diag),
-                    (ON.to_owned(), diag),
-                    (format!("{KEY} = auto\n{OFF}"), sr),
-                    (format!("{ON}\n{KEY} = default"), rr),
-                ] {
-                    let changes = crate::rtultra::reflection_rate() != rate;
-                    boot.ask(&batch);
-                    assert_eq!(crate::rtultra::reflection_rate_pending(), changes, "{env}: {batch}");
-                    if changes {
-                        boot.frame_reset();
-                    } else {
-                        upscaling::resetting();
-                    }
-                    title.frame_reset();
-                    assert_eq!(crate::rtultra::reflection_rate(), rate, "{env}: {batch}");
-                    boot.acknowledged().unwrap();
-                }
-            }
-        });
-    }
-
-    #[test]
-    fn a_pane_cut_disabled_in_the_boot_environment_stays_off_until_it_is_asked_for() {
-        in_a_boot_of_its_own(|| {
-            unsafe { std::env::set_var("LARP_RR_GLASS_CUT", "0") };
-            unsafe { std::env::set_var("LARP_RR_WATER_CUT", " off ") };
-            assert!(!rrhit::glass_cut_enabled() && !rrhit::water_cut_enabled());
-            let mut boot = Boot::new("pane-cuts-disabled-at-boot");
-            for (key, on) in [("diag.rr_glass_cut", [true, false]), ("diag.rr_water_cut", [true, true])] {
-                boot.refuses(key, "perhaps");
-                boot.takes_now(key, "on", "on");
-                assert_eq!([rrhit::glass_cut_enabled(), rrhit::water_cut_enabled()], on, "{key}");
-            }
-        });
-    }
-
-    #[test]
-    fn a_pane_cut_is_acknowledged_once_its_full_rate_targets_are_made() {
-        in_a_boot_of_its_own(|| {
-            let mut boot = Boot::new("pane-rates");
-            let title = crate::rtultra::testing::ReflectionTitle::booted(None);
-            let stock = title.pane_shifts();
-            for key in ["diag.rr_glass_cut", "diag.rr_water_cut"] {
-                boot.takes_now(key, "on", "on");
-                boot.takes_now(key, "off", "off");
-            }
-            upscaling::ask_upscaler(Some(upscaling::DLSS_RR));
-            upscaling::resetting();
-            for (key, pane) in [("diag.rr_glass_cut", 0), ("diag.rr_water_cut", 1)] {
-                for value in ["on", "off", "on"] {
-                    boot.ask(&format!("{key} = {value}"));
-                    assert_eq!(boot.acknowledged(), None, "{key} {value}");
-                    boot.frame_reset();
-                    title.frame_reset();
-                    assert_eq!(boot.acknowledged(), None, "the targets are not made yet");
-                    title.recreates();
-                    let text = boot.acknowledged().expect("the targets were made");
-                    assert!(text.contains(&row(key, value, "reset", value)), "{text}");
-                    assert!(!boot.reset_requested(), "one switch, one reset");
-                    boot.takes_now(key, value, value);
-                }
-                assert_eq!(title.pane_shifts()[pane], [0; 4]);
-            }
-            for key in ["diag.rr_glass_cut", "diag.rr_water_cut"] {
-                boot.ask(&format!("{key} = off"));
-                boot.frame_reset();
-                title.recreates();
-                boot.acknowledged().expect("the reset went by");
-            }
-            assert_eq!(title.pane_shifts(), stock);
-
-            boot.ask("diag.rr_glass_cut = on");
-            boot.frame_reset();
-            title.frame_reset();
-            crate::rtultra::panes_recreated([false; 2]);
-            let text = boot.acknowledged().expect("the targets were made at another size");
-            assert!(text.contains(&row("diag.rr_glass_cut", "on", "reset", "off")), "{text}");
-        });
-    }
-
-    #[test]
-    fn the_pane_cuts_start_on_and_are_acknowledged_once_they_are_seen_running() {
-        in_a_boot_of_its_own(|| {
-            const KEYS: [&str; 2] = ["diag.rr_glass_cut", "diag.rr_water_cut"];
-            assert!(!rrhit::reflection_cut_enabled());
-            assert!(rrhit::glass_cut_enabled() && rrhit::water_cut_enabled());
-            let mut boot = Boot::new("pane-cuts-from-boot");
-            let title = crate::rtultra::testing::ReflectionTitle::booted(None);
-            upscaling::ask_upscaler(Some(upscaling::DLSS_RR));
-            upscaling::resetting();
-            title.frame_reset();
-            crate::rtultra::panes_recreated([false; 2]);
-            let mut runs = ["off"; 2];
-            for pane in [GLASS, WATER] {
-                for (key, runs) in KEYS.into_iter().zip(runs) {
-                    boot.takes_now(key, "on", runs);
-                }
-                crate::rtultra::pane_seen_whole(pane);
-                runs[pane] = "on";
-            }
-            for key in KEYS {
-                boot.takes_now(key, "on", "on");
-            }
-            assert!(!boot.reset_requested());
+            assert_eq!(on(), [false; 1]);
         });
     }
 

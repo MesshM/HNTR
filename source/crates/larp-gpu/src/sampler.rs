@@ -575,11 +575,11 @@ mod tests {
     const BALANCED: f32 = 0.58;
     const PERFORMANCE: f32 = 0.50;
     const ULTRA_PERFORMANCE: f32 = 1.0 / 3.0;
-    const SOFT: &str = "nvidia-soft";
+    const SOFT: &str = "guide-soft";
 
     fn sampler_bias(texture: Option<&str>, secondary: Option<&str>, scale: f32) -> f32 {
         let offset = parse_secondary_mip_bias(secondary).or_else(|| parse_fixed_offset(texture));
-        mip_bias(startup_curve(texture, false), offset, (scale * 30_000.0).round() as i32, 30_000)
+        mip_bias(startup_curve(texture), offset, (scale * 30_000.0).round() as i32, 30_000)
     }
 
     fn assert_bias(got: f32, want: f32, what: &str) {
@@ -587,10 +587,9 @@ mod tests {
     }
 
     #[test]
-    fn the_default_auto_curve_follows_the_nvidia_dlss_guide_with_and_without_rr() {
-        for env in [None, Some(""), Some("  "), Some("auto"), Some(" AUTO "), Some("nv"), Some("nvidia"), Some("Nvidia\r\n")] {
-            assert_eq!(startup_curve(env, false), AutoCurve::Nvidia, "{env:?}");
-            assert_eq!(startup_curve(env, true), AutoCurve::Nvidia, "{env:?}");
+    fn the_default_auto_curve_follows_the_upscalers_guide() {
+        for env in [None, Some(""), Some("  "), Some("auto"), Some(" AUTO "), Some("guide")] {
+            assert_eq!(startup_curve(env), AutoCurve::Guide, "{env:?}");
             assert_eq!(parse_fixed_offset(env), None, "{env:?}");
             assert_eq!(sampler_bias(env, None, DLAA), 0.0, "{env:?}");
             assert_bias(sampler_bias(env, None, 0.6667), -1.535, "Quality 0.6667x");
@@ -599,40 +598,28 @@ mod tests {
             assert_bias(sampler_bias(env, None, PERFORMANCE), -1.95, "Performance");
             assert_bias(sampler_bias(env, None, ULTRA_PERFORMANCE), -2.535, "Ultra Performance");
         }
-        assert_eq!(startup_curve(Some("0.5"), false), AutoCurve::Nvidia);
-        assert_eq!(AutoCurve::select(false, false, false, false), AutoCurve::Nvidia);
-        assert_eq!(AutoCurve::select(true, true, true, false), AutoCurve::Nvidia);
-        assert_eq!(AutoCurve::Nvidia.name(), "nvidia");
+        assert_eq!(startup_curve(Some("0.5")), AutoCurve::Guide);
+        assert_eq!(AutoCurve::select(false, false), AutoCurve::Guide);
+        assert_eq!(AutoCurve::Guide.name(), "guide");
     }
 
     #[test]
-    fn the_soft_curve_is_opt_in_and_eases_the_nvidia_guide() {
-        for env in [Some(SOFT), Some(" NVIDIA-SOFT "), Some("Nvidia-Soft\r\n")] {
-            assert_eq!(startup_curve(env, false), AutoCurve::Sr, "{env:?}");
-            assert_eq!(startup_curve(env, true), AutoCurve::Nvidia, "{env:?}");
+    fn the_soft_curve_is_opt_in_and_eases_the_guide() {
+        for env in [Some(SOFT), Some(" GUIDE-SOFT "), Some("Guide-Soft\r\n")] {
+            assert_eq!(startup_curve(env), AutoCurve::Soft, "{env:?}");
             assert_eq!(parse_fixed_offset(env), None, "{env:?}");
             assert_eq!(sampler_bias(env, None, DLAA), 0.0, "{env:?}");
             for (render, want) in [(3840, 0.0), (2560, -1.150), (2227, -1.304), (1920, -1.475), (1280, -1.7675)] {
-                assert_bias(mip_bias_for_env(env, false, render, 3840), want, "4K");
+                assert_bias(mip_bias_for_env(env, render, 3840), want, "4K");
             }
         }
-        assert_eq!(AutoCurve::Sr.name(), "nvidia-soft");
+        assert_eq!(AutoCurve::Soft.name(), "guide-soft");
     }
 
     #[test]
-    fn the_soft_curve_matches_nyquist_at_high_scale_without_overriding_manual_sharpness() {
-        let bias = |setting| mip_bias_for_env(setting, false, 2960, 3840);
-        assert_bias(bias(Some(SOFT)), -0.3755, "soft SR");
-        assert_bias(bias(Some(SOFT)), mip_bias_for_env(Some("nyquist"), true, 2960, 3840), "Nyquist");
-        assert!(bias(Some("0.5")) < bias(Some(SOFT)));
-        assert!(bias(Some("1.5")) > bias(Some(SOFT)));
-        assert!(mip_bias(AutoCurve::Other, None, 2960, 3840) < -1.0);
-    }
-
-    #[test]
-    fn nyquist_or_soft_selects_nyquist_outside_rr() {
+    fn nyquist_or_soft_selects_nyquist() {
         for env in [Some("nyquist"), Some(" NYQUIST "), Some("soft"), Some("Soft\r\n")] {
-            assert_eq!(startup_curve(env, false), AutoCurve::Nyquist, "{env:?}");
+            assert_eq!(startup_curve(env), AutoCurve::Nyquist, "{env:?}");
             assert_eq!(parse_fixed_offset(env), None, "{env:?}");
             assert_eq!(sampler_bias(env, None, DLAA), 0.0, "{env:?}");
             assert_bias(sampler_bias(env, None, 0.6667), -0.585, "Quality 0.6667x");
@@ -641,7 +628,7 @@ mod tests {
             assert_bias(sampler_bias(env, None, PERFORMANCE), -1.0, "Performance");
             assert_bias(sampler_bias(env, None, ULTRA_PERFORMANCE), -1.0, "Ultra Performance");
         }
-        assert_eq!(AutoCurve::select(false, true, true, false), AutoCurve::Nyquist);
+        assert_eq!(AutoCurve::select(true, true), AutoCurve::Nyquist);
         assert_eq!(AutoCurve::Nyquist.name(), "nyquist");
     }
 
@@ -671,7 +658,7 @@ mod tests {
     fn a_manual_bias_moves_the_next_evaluation_after_any_curve_or_offset_and_clears_exactly() {
         const CHILD: &str = "LARP_TEST_MANUAL_MIP_BIAS_CHILD";
         let Ok(texture) = std::env::var(CHILD) else {
-            for texture in ["auto", "nvidia", "nvidia-soft", "nyquist", "0.5"] {
+            for texture in ["auto", "guide", "guide-soft", "nyquist", "0.5"] {
                 let output = std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", std::thread::current().name().unwrap()])
                     .env(CHILD, texture)
@@ -705,12 +692,12 @@ mod tests {
     }
 
     #[test]
-    fn the_nvidia_curve_stays_below_nyquist_and_both_fall_with_render_scale() {
+    fn the_guide_curve_stays_below_nyquist_and_both_fall_with_render_scale() {
         let mut prev = [0.0, 0.0];
         for w in (100..=1000).rev() {
-            let guide = mip_bias_for_env(Some("nvidia"), false, w, 1000);
-            let nyquist = mip_bias_for_env(Some("nyquist"), true, w, 1000);
-            assert_eq!(mip_bias_for_env(None, true, w, 1000), guide, "width={w}");
+            let guide = mip_bias_for_env(Some("guide"), w, 1000);
+            let nyquist = mip_bias_for_env(Some("nyquist"), w, 1000);
+            assert_eq!(mip_bias_for_env(None, w, 1000), guide, "width={w}");
             assert!(guide <= nyquist && guide >= -3.0 && nyquist >= super::AUTO_BIAS_FLOOR);
             assert!(guide <= prev[0] && nyquist <= prev[1], "width={w}");
             if w <= 850 {
@@ -724,21 +711,21 @@ mod tests {
 
     #[test]
     fn the_soft_sr_curve_falls_strictly_and_without_a_step_from_dlaa_to_ultra_performance() {
-        assert_eq!(mip_bias_for_env(Some(SOFT), false, 10_000, 10_000), 0.0);
+        assert_eq!(mip_bias_for_env(Some(SOFT), 10_000, 10_000), 0.0);
         let mut prev = 0.0;
         for w in (3_000..9_900).rev() {
-            let [soft, nvidia, nyquist] = [Some(SOFT), Some("nvidia"), Some("nyquist")].map(|env| mip_bias_for_env(env, false, w, 10_000));
-            assert!(nvidia <= soft && soft <= nyquist, "width={w}");
+            let [soft, guide, nyquist] = [Some(SOFT), Some("guide"), Some("nyquist")].map(|env| mip_bias_for_env(env, w, 10_000));
+            assert!(guide <= soft && soft <= nyquist, "width={w}");
             assert!(soft < prev, "width={w}: {prev} to {soft}");
             assert!(prev - soft < if w > 9_890 { 0.02 } else { 0.002 }, "width={w}: {prev} to {soft}");
             if w == 5_000 {
-                assert_bias(soft - nvidia, 0.475, "Performance softening");
+                assert_bias(soft - guide, 0.475, "Performance softening");
             }
             if w == 4_000 {
-                assert_bias(soft - nvidia, 0.6505, "softening between Performance and Ultra Performance");
+                assert_bias(soft - guide, 0.6505, "softening between Performance and Ultra Performance");
             }
             if w <= 3_333 {
-                assert_bias(soft - nvidia, 0.7675, "held below Ultra Performance");
+                assert_bias(soft - guide, 0.7675, "held below Ultra Performance");
             }
             prev = soft;
         }
@@ -748,11 +735,11 @@ mod tests {
     fn the_streaming_bands_follow_the_output_only_when_asked_and_never_past_the_sampled_level() {
         let bands = |output_mips, render: f32, bias| super::stream_band_scale(output_mips, 3840.0 / render, bias, true);
         for (render, want) in [(3840.0, 1.0), (2560.0, 1.5), (1920.0, 2.0)] {
-            let bias = mip_bias_for_env(None, false, render as i32, 3840);
+            let bias = mip_bias_for_env(None, render as i32, 3840);
             assert_eq!(bands(true, render, bias), want, "{render}");
             assert_eq!(bands(false, render, bias), 1.0, "{render}");
         }
-        assert_eq!(bands(true, 1280.0, -1.0), 2.0, "Ray Reconstruction reads one level finer at most");
+        assert_eq!(bands(true, 1280.0, -1.0), 2.0, "never past the level the bias samples");
         assert_eq!(bands(true, 2560.0, 0.0), 1.0, "a stale ratio without a bias asks for nothing");
         assert_eq!(super::stream_band_scale(true, 0.5, -1.0, false), 1.0);
         assert_eq!(super::stream_band_scale(false, 1.5, -1.5, false), 1.5_f32.exp2());
@@ -766,7 +753,7 @@ mod tests {
 
     #[test]
     fn an_explicit_offset_and_the_secondary_override_outrank_either_curve() {
-        for env in [None, Some("auto"), Some("nvidia"), Some("nyquist"), Some("soft")] {
+        for env in [None, Some("auto"), Some("guide"), Some("nyquist"), Some("soft")] {
             assert_eq!(sampler_bias(env, Some("raw"), QUALITY), QUALITY.log2() - 1.0, "{env:?}");
             assert_eq!(sampler_bias(env, Some("NATIVE"), PERFORMANCE), -2.0, "{env:?}");
             assert_eq!(sampler_bias(env, Some("-0.5"), PERFORMANCE), -2.5, "{env:?}");
@@ -787,12 +774,10 @@ mod tests {
 
     #[test]
     fn invalid_widths_and_near_native_auto_scales_have_zero_bias() {
-        for rr in [false, true] {
             for (w, out) in [(0, 3840), (1920, 0), (-1, 1), (1, -1), (1360, 1366), (990, 1000), (4096, 3840)] {
-                assert_eq!(mip_bias_for_env(None, rr, w, out), 0.0);
+                assert_eq!(mip_bias_for_env(None, w, out), 0.0);
             }
-            assert_eq!(mip_bias_for_env(Some("0.5"), rr, 0, 3840), 0.0);
-        }
+            assert_eq!(mip_bias_for_env(Some("0.5"), 0, 3840), 0.0);
     }
 
     #[test]

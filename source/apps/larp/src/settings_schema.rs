@@ -320,9 +320,9 @@ fn rows() -> Vec<Row> {
     rows
 }
 
-const BOOL_FACTS: [&str; 26] = [
+const BOOL_FACTS: [&str; 23] = [
     "assets", "budget_low", "budget_safe", "cap_collision", "compatible_upscaler", "duplicate_chord", "external_cap", "force_sync", "hdr_capable",
-    "hdr_requested", "heavy", "mouse", "reflex_forced", "rtss", "rtx50", "smooth_motion", "static_limit", "supported", "tearing", "unknown_menu",
+    "hdr_requested", "heavy", "mouse", "rtss", "static_limit", "supported", "tearing", "unknown_menu",
     "unlock_verified", "unsupported_sync", "unverified_reader", "vectors", "xefg", "xell_exclusive",
 ];
 const COUNT_FACTS: [&str; 7] = ["base", "dxgi_owners", "hz", "max_multiplier", "owners", "vram_mib", "winmm_owners"];
@@ -507,8 +507,7 @@ mod tests {
             assert_eq!(r.get("ini").map(|i| matches!(i, Json::Map(m) if m["file"] == Json::from("ui"))), Some(true));
         }
         assert_eq!(row("exposure")["default"], Json::from("0.0"));
-        assert_eq!(row("rr_preset")["default"], Json::from("e"));
-        assert_eq!(row("upscaler")["default"], Json::Null);
+        assert_eq!(row("upscaler")["default"], Json::from("fsr"));
         let budget = row("stream_budget");
         assert_eq!((budget.get("env"), &budget["default"]), (None, &Json::Null));
         let Json::Map(domain) = &budget["domain"] else { panic!("domain") };

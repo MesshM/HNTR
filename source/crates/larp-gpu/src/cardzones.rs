@@ -1083,7 +1083,6 @@ mod name_tests {
     fn the_upscalers_and_the_work_around_them_have_card_names_of_their_own() {
         let names = [
             START,
-            crate::upscaling::CARD_UPSCALING,
             crate::fsr::card_name(Library::Amd),
             crate::fsr::card_name(Library::Ditto),
             crate::framegen::CARD_INPUTS,
@@ -1092,7 +1091,6 @@ mod name_tests {
         ];
         let wanted = [
             "list start, before a draw or dispatch",
-            "layer: DLSS upscaling",
             "layer: FSR upscaling",
             "layer: DittoSR upscaling",
             "layer: frame generation's copies of depth and motion vectors",

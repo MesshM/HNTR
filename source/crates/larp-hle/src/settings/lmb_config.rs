@@ -2480,7 +2480,6 @@ mod tests {
         let mut doc = LmbDocument::new();
         for (key, value) in [
             ("hdr_brightness", "1.35"),
-            ("sharpen_mode", "cas"),
             ("ds_haptics", "0"),
             ("ds_triggers", "0"),
             ("display_mode", "fullscreen"),
@@ -2491,14 +2490,12 @@ mod tests {
         let doc = LmbDocument::parse(&doc.serialize());
         let menu = read_menu_values(&doc);
         assert_eq!(menu["hdr_brightness"], "1.35");
-        assert_eq!(menu["sharpen_mode"], "cas");
         assert_eq!(menu["ds_haptics"], "0");
         assert_eq!(menu["ds_triggers"], "0");
         assert_eq!(menu["display_mode"], "fullscreen");
         let plan = build_startup_plan(&doc, false);
         let vars: BTreeMap<&str, &str> = plan.menu_vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
         assert_eq!(vars.get("LARP_HDR_BRIGHTNESS"), Some(&"1.35"));
-        assert_eq!(vars.get("LARP_SHARPEN_MODE"), Some(&"cas"));
         assert_eq!(vars.get("LARP_DS_HAPTICS"), Some(&"0"));
         assert_eq!(vars.get("LARP_DS_TRIGGERS"), Some(&"0"));
         assert_eq!(doc.get_str("controls", "pad_first_person").as_deref(), Some("steam_grip"));
@@ -2507,21 +2504,17 @@ mod tests {
     #[test]
     fn cleared_pc_port_keys_fall_back_to_their_defaults() {
         let mut doc = LmbDocument::new();
-        for key in ["hdr_brightness", "sharpen_mode", "display_mode", "pad_first_person", "ds_haptics"] {
+        for key in ["hdr_brightness", "display_mode", "pad_first_person", "ds_haptics"] {
             set_menu_value(&mut doc, key, None);
         }
         set_menu_value(&mut doc, "hdr_brightness", Some("9.0"));
         let doc = LmbDocument::parse(&doc.serialize());
         assert_eq!(doc.get_f64("display", "hdr_brightness"), Some(1.0));
-        assert_eq!(doc.get_str("graphics", "sharpen_mode").as_deref(), Some("cas"));
         assert_eq!(doc.get_str("display", "window_mode").as_deref(), Some("borderless"));
         assert_eq!(doc.get_str("controls", "pad_first_person").as_deref(), Some("off"));
         assert_eq!(doc.get_bool("controls", "ds_haptics"), Some(true));
         for (raw, expected) in [(0.5, Some("0.50")), (4.0, Some("4.00")), (0.2, None), (f64::NAN, None)] {
             assert_eq!(hdr_brightness_choice(raw).as_deref(), expected);
-        }
-        for (raw, expected) in [("NIS", Some("nis")), (" fidelityfx ", Some("cas")), ("xess", None)] {
-            assert_eq!(sharpen_mode_choice(raw), expected);
         }
     }
 
@@ -2686,18 +2679,16 @@ vignette = true
         .unwrap();
 
         update_atomic(&path, |doc| {
-            set_game_setting(doc, "upscaler", "dlss-rr");
+            set_game_setting(doc, "upscaler", "xess");
             set_game_setting(doc, "resolution", "2560x1080");
-            set_menu_value(doc, "dlss_preset", Some("m"));
         })
         .unwrap();
 
         let reloaded = LmbDocument::load_file(&path).unwrap();
-        assert_eq!(reloaded.get_str("graphics", "upscaler").as_deref(), Some("dlss-rr"));
+        assert_eq!(reloaded.get_str("graphics", "upscaler").as_deref(), Some("xess"));
         assert_eq!(reloaded.get("graphics.game", "upscaler"), None, "duplicate cleaned");
         assert_eq!(reloaded.get_str("graphics.game", "shadow_quality").as_deref(), Some("high"));
         assert_eq!(reloaded.get_str("display", "resolution").as_deref(), Some("2560x1080"));
-        assert_eq!(reloaded.get_str("graphics", "dlss_preset").as_deref(), Some("m"));
         assert_eq!(reloaded.get_str("custom", "keep").as_deref(), Some("yes"));
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -2752,7 +2743,7 @@ vignette = true
     }
 
     #[test]
-    fn startup_plan_separates_overrides_and_keeps_mfg_off_for_skodar_and_frame_warp() {
+    fn startup_plan_separates_overrides_and_drops_the_nvidia_keys() {
         let doc = LmbDocument::parse(
             "[display]\n\
              hdr = true\n\
@@ -2777,7 +2768,6 @@ vignette = true
         );
 
         let plan = build_startup_plan(&doc, false);
-        assert!(!plan.skodar_at_start, "skodar is retired and aliases unified Streamline");
         assert!(plan.heatwave_off);
         assert_eq!(
             plan.overrides,
@@ -2791,9 +2781,9 @@ vignette = true
             .iter()
             .map(|(k, v)| (*k, v.as_str()))
             .collect();
-        assert_eq!(menu_map.get("LARP_DLSS_PRESET"), Some(&"m"));
-        assert_eq!(menu_map.get("LARP_MFG_UNLOCKER"), None, "aliased skodar does not conflict with MFG");
-        assert_eq!(menu_map.get("LARP_FG_BACKEND"), None, "streamline=auto leaves LARP_FG_BACKEND unset for soft fallback");
+        for gone in ["LARP_DLSS_PRESET", "LARP_MFG_UNLOCKER", "LARP_REFLEX"] {
+            assert_eq!(menu_map.get(gone), None, "{gone}");
+        }
         assert_eq!(menu_map.get("LARP_HUD_SPECS"), Some(&"1"));
         assert_eq!(menu_map.get("LARP_HDR"), Some(&"1"));
         assert_eq!(menu_map.get("LARP_HDR_PEAK_NITS"), Some(&"1400"));
@@ -2818,10 +2808,9 @@ vignette = true
     #[test]
     fn the_startup_plan_takes_the_canonical_fg_backend_names() {
         for (fg_backend, wanted) in [
-            ("dlss_ngx", Some("ngx")),
-            ("dlss_streamline", Some("streamline")),
-            ("ngx", Some("ngx")),
-            ("streamline", Some("streamline")),
+            ("fsr", None),
+            ("mvfg", None),
+            ("streamline", None),
             ("auto", None),
         ] {
             let doc = LmbDocument::parse(&format!("[graphics]\nfg_backend = \"{fg_backend}\"\n"));
@@ -2964,26 +2953,6 @@ vignette = true
         assert_eq!(set_by(&defaults, "LARP_HAPTICS_GAIN_DB"), None);
         assert_eq!(set_by(&defaults, "LARP_DS_TRIGGER_RUMBLE"), None);
         assert_eq!(set_by(&defaults, "LARP_DS_LIGHTBAR"), None);
-    }
-
-    #[test]
-    fn neural_rendering_percentages_reach_the_runtime_as_fractions() {
-        let changes = startup(
-            "[graphics]\ndlss_nr = true\ndlss_nr_build = \"fp8\"\ndlss_nr_intensity = 100\ndlss_nr_structure = 50\ndlss_nr_tone = 5\ndlss_nr_skin = 0.25\n",
-            &[],
-        );
-        for (var, expected) in [
-            ("LARP_DLSS_NR_BUILD", "fp8"),
-            ("LARP_DLSS_NR_INTENSITY", "1.00"),
-            ("LARP_DLSS_NR_STRUCTURE", "0.50"),
-            ("LARP_DLSS_NR_TONE", "0.05"),
-            ("LARP_DLSS_NR_SKIN", "0.25"),
-        ] {
-            assert_eq!(set_by(&changes, var).as_deref(), Some(expected), "{var}");
-        }
-        for (raw, expected) in [(LmbValue::Int(250), "1.00"), (LmbValue::Str("75".into()), "0.75"), (LmbValue::Float(-3.0), "0.00")] {
-            assert_eq!(nr_fraction(&raw).as_deref(), Some(expected));
-        }
     }
 
     #[test]
@@ -3321,30 +3290,13 @@ vignette = true
     }
 
     #[test]
-    fn a_canonical_upscaler_and_ray_reconstruction_edit_is_written_as_given() {
-        let path = canonical_test_path("rr");
-        std::fs::write(&path, "[graphics]\nupscaler = \"fsr\"\nray_reconstruction = false\n").unwrap();
-        update_canonical_atomic(&path, |doc| {
-            doc.set("graphics", "upscaler", "dlss");
-            doc.set("graphics", "ray_reconstruction", larp_settings_core::toml::LmbValue::Bool(true));
-        })
-        .unwrap();
-        let saved = larp_settings_core::toml::LmbDoc::parse(&std::fs::read_to_string(&path).unwrap());
-        assert_eq!(saved.get("graphics", "upscaler").and_then(|v| v.as_str()), Some("dlss"));
-        assert_eq!(saved.get("graphics", "ray_reconstruction").and_then(|v| v.as_bool()), Some(true));
-        let snapshot = canonical_snapshot(&path).unwrap();
-        assert_eq!(snapshot.get("graphics", "ray_reconstruction").and_then(|v| v.as_bool()), Some(true));
-        let _ = std::fs::remove_dir_all(path.parent().unwrap());
-    }
-
-    #[test]
     fn a_canonical_fg_backend_survives_a_later_legacy_frame_generation_edit() {
         let path = canonical_test_path("fg");
         std::fs::write(&path, "[graphics]\nfg_backend = \"auto\"\n").unwrap();
-        update_canonical_atomic(&path, |doc| doc.set("graphics", "fg_backend", "dlss_ngx")).unwrap();
+        update_canonical_atomic(&path, |doc| doc.set("graphics", "fg_backend", "mvfg")).unwrap();
         update_atomic(&path, |doc| set_game_setting(doc, "frame_generation", "3x")).unwrap();
         let saved = larp_settings_core::toml::LmbDoc::parse(&std::fs::read_to_string(&path).unwrap());
-        assert_eq!(saved.get("graphics", "fg_backend").and_then(|v| v.as_str()), Some("dlss_ngx"));
+        assert_eq!(saved.get("graphics", "fg_backend").and_then(|v| v.as_str()), Some("mvfg"));
         assert_eq!(canonical_snapshot(&path).unwrap(), saved);
         assert!(canonical_snapshot(&path.with_file_name("missing.toml")).unwrap().get("graphics", "fg_backend").is_none());
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
@@ -3353,7 +3305,7 @@ vignette = true
     #[test]
     fn a_canonical_edit_keeps_every_other_key_overrides_and_raw_block_entries() {
         use larp_settings_core::toml::{LmbDoc, LmbValue as Core};
-        let seed = "[meta]\nprofile = \"custom\"\n\n[display]\nhdr_peak_nits = 1500\n\n[graphics]\nupscaler = \"dlss\"\nray_reconstruction = true\nfg_backend = \"dlss_ngx\"\nfg_multiplier = \"3x\"\nlatency_mode = \"frame_warp\"\nview_distance = 1.25\ntree_tessellation = true\nsharpening = 0.4\n\n[raw_block]\nmirror_quality = \"high\"\n\n[overrides]\nLARP_TEST_OVERRIDE = \"1\"\n";
+        let seed = "[meta]\nprofile = \"custom\"\n\n[display]\nhdr_peak_nits = 1500\n\n[graphics]\nupscaler = \"xess\"\nfg_backend = \"mvfg\"\nfg_multiplier = \"3x\"\nlatency_mode = \"frame_warp\"\nview_distance = 1.25\ntree_tessellation = true\nsharpening = 0.4\n\n[raw_block]\nmirror_quality = \"high\"\n\n[overrides]\nLARP_TEST_OVERRIDE = \"1\"\n";
         let path = canonical_test_path("lossless");
         std::fs::write(&path, seed).unwrap();
         update_canonical_atomic(&path, |doc| doc.set("graphics", "texture_detail", "1 level down")).unwrap();
@@ -3788,7 +3740,7 @@ frame_rate = 90
         sections.into_iter().map(|(section, body)| format!("[{section}]\n{body}\n")).collect()
     }
 
-    type Startup = (Vec<(&'static str, String)>, Vec<(String, Option<String>)>, (bool, bool, Option<u64>, Option<u64>, bool));
+    type Startup = (Vec<(&'static str, String)>, Vec<(String, Option<String>)>, (bool, bool, Option<u64>, Option<u64>));
 
     fn planned(text: &str, bench: bool) -> Startup {
         let plan = build_startup_plan(&LmbDocument::from_file_text(text), bench);
@@ -3822,7 +3774,6 @@ frame_rate = 90
         assert_eq!(set("LARP_VSYNC").as_deref(), Some("0"));
         assert_eq!(set("LARP_UNFOCUSED_FPS").as_deref(), Some("30"));
         assert_eq!(set("LARP_HDR_PAPER_WHITE").as_deref(), Some("203"));
-        assert_eq!(set("LARP_SHARPEN_MODE").as_deref(), Some("cas"));
         assert_eq!(set("LARP_LOD_SCALE_DEFAULT").as_deref(), Some("1.00"));
         assert_eq!(set("LARP_DS_TRIGGER_STRENGTH").as_deref(), Some("100"));
         assert_eq!(set("LARP_PAD_FIRST_PERSON").as_deref(), Some("off"));

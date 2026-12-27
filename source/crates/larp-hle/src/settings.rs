@@ -2527,24 +2527,6 @@ mod tests {
     };
 
     #[test]
-    fn reflex_takes_the_lmb_toml_latency_mode_names() {
-        let def = SETTINGS.iter().find(|s| s.target == Target::Reflex).unwrap();
-        for (text, value) in [
-            ("off", 0.0),
-            ("on", 1.0),
-            ("boost", 2.0),
-            ("reflex", 1.0),
-            ("REFLEX", 1.0),
-            ("reflex_boost", 2.0),
-            ("frame_warp", 1.0),
-            (" Frame_Warp ", 1.0),
-        ] {
-            assert_eq!(env_value(def, text), Some(value), "{text}");
-        }
-        assert_eq!(env_value(def, "warp"), None);
-    }
-
-    #[test]
     fn fg_backend_names_the_generator_only_for_xess_and_fsr() {
         let def = SETTINGS.iter().find(|s| s.target == Target::FrameGenerator).unwrap();
         let generator = |backend: Option<&str>| generator_of_backend(backend).and_then(|text| env_value(def, text));
@@ -3289,7 +3271,7 @@ mod tests {
     }
 
     #[test]
-    fn skodar_frame_generator_applies_before_upscaler_and_texture_bias() {
+    fn the_frame_generator_applies_before_upscaler_and_texture_bias() {
         use super::{Opt, apply_startup_with, file, ours, parse};
         use larp_game::settings::When;
 
@@ -3304,16 +3286,8 @@ mod tests {
         }
 
         let mut seen = Vec::new();
-        let mut dlss_before_upscaler = None;
-        let mut dlss_before_texture_bias = None;
         apply_startup_with(&mut opts, |target, value| {
             seen.push((target, value));
-            if target == Target::Upscaler {
-                dlss_before_upscaler = Some(larp_gpu::framegen::dlss_generator_selected());
-            }
-            if target == Target::TextureBias {
-                dlss_before_texture_bias = Some(larp_gpu::framegen::dlss_generator_selected());
-            }
             if matches!(
                 target,
                 Target::FrameGenerator | Target::Upscaler | Target::UpscalerScale | Target::TextureBias
@@ -3326,10 +3300,6 @@ mod tests {
         assert!(pos(Target::FrameGenerator) < pos(Target::Upscaler));
         assert!(pos(Target::FrameGenerator) < pos(Target::UpscalerScale));
         assert!(pos(Target::FrameGenerator) < pos(Target::TextureBias));
-        assert!(pos(Target::NvapiCvv) < pos(Target::Upscaler));
-        assert_eq!(dlss_before_upscaler, Some(true));
-        assert_eq!(dlss_before_texture_bias, Some(true));
-        assert!(larp_gpu::framegen::dlss_generator_selected());
 
         // Restore global generator state so sibling tests are unaffected.
         larp_gpu::framegen::ask_generator(None);
@@ -3337,19 +3307,19 @@ mod tests {
         larp_gpu::sampler::set_upscaler_bias(-1.0);
 
         let fg = SETTINGS.iter().find(|s| s.key == "frame_generator").unwrap();
-        assert_eq!(parse(fg, "skodar"), parse(fg, "dlss"));
-        assert_eq!(parse(fg, "5"), parse(fg, "dlss"));
+        assert_eq!(parse(fg, "skodar"), parse(fg, "fsr"));
+        assert_eq!(parse(fg, "dlss"), parse(fg, "fsr"));
         assert!(!fg.choices.iter().any(|c| c.text == "skodar"));
-        assert_eq!(fg.when_for_choice("dlss"), When::Now);
+        assert_eq!(fg.when_for_choice("fsr"), When::Now);
     }
 
     #[test]
     fn only_a_different_generator_logs_one_shadow_note() {
-        let file = super::file::File::parse("frame_generator = dlss\nframe_generator = skodar\n");
+        let file = super::file::File::parse("frame_generator = xess\nframe_generator = mvfg\n");
         let note = super::generator_shadow(&file, Some("fsr"), Some("xess")).unwrap();
-        assert_eq!(note, "settings.ini frame_generator=skodar shadowed by LARP_FRAME_GENERATOR=fsr for this run");
+        assert_eq!(note, "settings.ini frame_generator=mvfg shadowed by LARP_FRAME_GENERATOR=fsr for this run");
         assert!(super::generator_shadow(&file, None, Some("xess")).unwrap().contains("LARP_FG_BACKEND=xess"));
-        assert!(super::generator_shadow(&file, Some("dlss"), None).is_none());
+        assert!(super::generator_shadow(&file, Some("mvfg"), None).is_none());
         assert!(super::generator_shadow(&file, None, None).is_none());
     }
 
@@ -3360,10 +3330,9 @@ mod tests {
             let pick = parse(def, saved).unwrap();
             Opt { def, wanted: pick, running: pick, launch_value: None, queued: None, title: None, env: None }
         };
-        let mut opts = vec![opt_for("frame_generation", "4x"), opt_for("reflex", "off"), opt_for("upscaler", "dlss")];
+        let mut opts = vec![opt_for("frame_generation", "4x"), opt_for("motion_blur", "off"), opt_for("upscaler", "xess")];
         let resolved = |var: &str| match var {
             "LARP_FRAME_GENERATION" => Some("2x".to_owned()),
-            "LARP_REFLEX" => Some("on".to_owned()),
             _ => None,
         };
         hold_resolved_pipeline(&mut opts, resolved);
@@ -3378,27 +3347,8 @@ mod tests {
             def.choices[parse(def, text).unwrap().unwrap()].value
         };
         assert_eq!(given("frame_generation"), Some(value_of("frame_generation", "2x")));
-        assert_eq!(given("reflex"), Some(value_of("reflex", "on")));
-        assert_eq!(given("upscaler"), Some(value_of("upscaler", "dlss")));
+        assert_eq!(given("upscaler"), Some(value_of("upscaler", "xess")));
         assert_eq!(opts[0].wanted, parse(opts[0].def, "4x").unwrap());
-    }
-
-    #[test]
-    fn only_a_generator_other_than_dlss_waits_for_the_restart_under_the_streamline_proxy() {
-        let def = SETTINGS.iter().find(|s| s.key == "frame_generator").unwrap();
-        let dlss = parse(def, "dlss").unwrap();
-        let mut opt = Opt { def, wanted: dlss, running: dlss, launch_value: None, queued: None, title: None, env: None };
-        for proxied in [false, true] {
-            super::STREAMLINE_ARMED.set(Some(proxied));
-            for (i, choice) in def.choices.iter().enumerate() {
-                opt.wanted = Some(i);
-                let waits = matches!(opt.when(true), super::When::Start(_));
-                assert_eq!(waits, choice.text == "xess" || (proxied && choice.text != "dlss"), "{proxied} {}", choice.text);
-            }
-            opt.wanted = None;
-            assert_eq!(opt.when(true), super::When::Now, "{proxied} default");
-        }
-        super::STREAMLINE_ARMED.set(None);
     }
 
     #[test]

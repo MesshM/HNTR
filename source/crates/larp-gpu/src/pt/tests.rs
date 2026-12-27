@@ -2382,7 +2382,7 @@ fn pt_halfres_rtao_warm_allocates_no_full_outputs_and_off_detaches_histories() {
         || {
             let _ = bench();
             assert!(frontdoor::install(|| Some((0, 500))));
-            control::TAKEN.store(u64::from(control::DLSS) << control::UPSCALER_SHIFT, std::sync::atomic::Ordering::Release);
+            control::TAKEN.store(u64::from(control::FSR) << control::UPSCALER_SHIFT, std::sync::atomic::Ordering::Release);
             super::set_rtao_half_res_enabled(true);
             frontdoor::publish();
             frontdoor::on_frame_reset(false);
@@ -2434,7 +2434,7 @@ fn standalone_occlusion_runs_without_path_tracing_and_yields_to_it() {
             is_sun: true,
         };
         assert_eq!(frontdoor::lighting_policy(500, Some(noon)), [true, false]);
-        assert!(!frontdoor::reads_material(), "standalone occlusion with DLSS SR captures no RR guides");
+        assert!(!frontdoor::reads_material(), "standalone occlusion captures no RR guides");
     }
     crate::cardmem::isolated_gpu_test_env(
         concat!(
@@ -2456,14 +2456,14 @@ fn standalone_occlusion_runs_without_path_tracing_and_yields_to_it() {
             frontdoor::publish();
             assert_eq!(frontdoor::runtime_mode(), 0);
             for _ in 0..2 {
-                assert_eq!(frontdoor::rtao_held(), Some("standalone RTAO needs DLSS, DLAA, FSR or XeSS running"));
+                assert_eq!(frontdoor::rtao_held(), Some("standalone RTAO needs FSR or XeSS running"));
                 assert!(!frontdoor::owns_indirect() && frontdoor::indirect_owner().is_none());
                 assert!(!frontdoor::wants_targets() && !frontdoor::wants_lighting());
                 assert_eq!(frontdoor::lighting_enabled(500), [false, false]);
                 assert_eq!(frontdoor::lighting_policy(500, None), [false, false]);
                 frontdoor::on_frame_reset(false);
             }
-            answered_by(control::DLSS);
+            answered_by(control::FSR);
             nothing_but_indirect_light();
 
             frontdoor::on_frame_reset(false);
@@ -2597,7 +2597,6 @@ fn ticket_pairs_after_material_and_guards_dry_overwrite() {
                 color: 0,
                 vectors: 0,
                 exposure: 0,
-                scene_exposure: 0,
                 output: 0,
                 near: 0.1,
                 far: 1000.0,
@@ -2605,7 +2604,6 @@ fn ticket_pairs_after_material_and_guards_dry_overwrite() {
                 frame_ms: 16.0,
                 pre_exposure: 1.0,
                 vfov_rad: 1.0,
-                readable: [false; 4],
             };
             let mat = |viewport, depth, coat, flags| super::Material {
                 viewport,
@@ -2724,7 +2722,6 @@ fn all_six_pt_mode_transitions_and_stale_epoch_fallback_rejection() {
         depth: 42,
         vectors: 2,
         exposure: 3,
-        scene_exposure: 0,
         output: 4,
         jitter: [0.25, -0.25],
         vectors_scale: [1.0, 1.0],
@@ -2736,7 +2733,6 @@ fn all_six_pt_mode_transitions_and_stale_epoch_fallback_rejection() {
         near: 0.1,
         far: 1000.0,
         vfov_rad: 1.0,
-        readable: [true; 4],
     };
     let stale_ticket = frontdoor::ticket(&frame, false).expect("ticket");
     assert_eq!(stale_ticket.epoch, stale_epoch);
@@ -2815,7 +2811,7 @@ fn nothing_is_traced_or_collected_by_default() {
         &NO_PT_VARS,
         || {
             assert!(frontdoor::install(|| Some((0, 500))));
-            answered_by(crate::upscaler::control::DLSS_RR);
+            answered_by(crate::upscaler::control::FSR);
             frontdoor::publish();
             super::hit_scene_hooked();
             super::lights_hooked();
@@ -2843,7 +2839,7 @@ fn standalone_pt_gi_switches_live_and_gives_rtao_back_but_ends_path_tracing() {
         || {
             assert!(frontdoor::ask_gi_only(true).is_err(), "the hooks are not there yet");
             assert!(frontdoor::install(|| Some((0, 500))));
-            answered_by(control::DLSS_RR);
+            answered_by(control::FSR);
             frontdoor::publish();
             assert!(frontdoor::ask_gi_only(true).is_err(), "the hit records are not hooked");
             assert!(!super::gi_only_asked() && !frontdoor::switch_pending());
@@ -2875,7 +2871,7 @@ fn standalone_pt_gi_switches_live_and_gives_rtao_back_but_ends_path_tracing() {
 
                 answered_by(control::OWN);
                 assert!(!frontdoor::gi_only_running() && frontdoor::gi_only_held().is_some());
-                answered_by(control::DLSS_RR);
+                answered_by(control::FSR);
 
                 leave_producer_state();
                 frontdoor::ask_gi_only(false).unwrap();
@@ -2905,7 +2901,7 @@ fn the_last_of_path_tracing_and_standalone_gi_asked_for_is_the_only_one_asked_fo
         &NO_PT_VARS,
         || {
             assert!(frontdoor::install(|| Some((0, 500))));
-            answered_by(control::DLSS_RR);
+            answered_by(control::FSR);
             super::hit_scene_hooked();
             frontdoor::publish();
             assert!(!frontdoor::light_tracing_asked());
@@ -3026,7 +3022,7 @@ fn standalone_pt_gi_owns_only_diffuse_even_with_full_pt_and_rtao_configured() {
             assert!(super::uncapped_lights_enabled());
             assert_eq!(frontdoor::suspended(), None);
 
-            for (upscaler, rr_active) in [(control::DLSS, false), (control::DLSS_RR, true)] {
+            for (upscaler, rr_active) in [(control::FSR, false), (control::XESS, true)] {
                 control::TAKEN.store(
                     u64::from(upscaler) << control::UPSCALER_SHIFT,
                     std::sync::atomic::Ordering::Release,
@@ -3723,42 +3719,6 @@ fn pt_halfres_rtao_no_alias_and_sr_rr_history_toggle() {
     let rr_frame1 = run_pair(true);
     assert!(sr_frame1 < 0.85, "SR temporal history should retain prior occlusion: {sr_frame1}");
     assert!((rr_frame1 - 1.0).abs() < 1e-3, "RR must not use temporal history: {rr_frame1}");
-}
-
-#[test]
-#[ignore = "requires a D3D12 device"]
-fn turning_ray_reconstruction_off_returns_every_sharpening_byte() {
-    use super::{RINGS, WARM_SLOTS, frontdoor, ring_of_size};
-    use crate::hostmem::Pool;
-    use crate::upscaler::{control, mask_combine};
-    crate::cardmem::isolated_gpu_test_env(
-        concat!(module_path!(), "::turning_ray_reconstruction_off_returns_every_sharpening_byte"),
-        None,
-        &[],
-        || {
-            let host = crate::host::host().expect("D3D12 host");
-            let size = [256, 128];
-            let sharpen = || crate::hostmem::now().pools[Pool::Sharpen as usize][0];
-            assert_eq!(sharpen(), 0);
-            for lane in [Lane::Sun, Lane::Indirect, Lane::Guide] {
-                let before = sharpen();
-                let mut ring = RINGS[lane as usize].lock().unwrap();
-                ring_of_size(&mut ring, lane, size).warm(host, WARM_SLOTS).unwrap();
-                assert!(sharpen() > before, "{lane:?}");
-            }
-            let traced = sharpen();
-            crate::rrdecode::keep_outputs_for_test(&host.device, size);
-            let decoded = sharpen();
-            assert!(decoded > traced);
-            mask_combine::keep_targets_for_test(&host.device, size);
-            assert!(sharpen() > decoded);
-
-            control::teardown_rr_globals();
-            assert_eq!(sharpen(), traced);
-            frontdoor::on_frame_reset(false);
-            assert_eq!(sharpen(), 0);
-        },
-    );
 }
 
 #[test]

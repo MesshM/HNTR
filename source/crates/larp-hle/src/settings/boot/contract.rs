@@ -1,17 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use larp_gpu::sysprobe::{DisplayFacts, NvidiaGen};
+use larp_gpu::sysprobe::DisplayFacts;
 use larp_settings_core::lock::{LockMarker, format_marker, parse_marker};
 use larp_settings_core::pipeline::{
-    EffectivePipeline, NvidiaArch, PipelineIntent, RawHardwareProbe, SystemCaps, normalize_caps, probe_install_dlls,
+    EffectivePipeline, PipelineIntent, RawHardwareProbe, SystemCaps, has_xess_fg, normalize_caps,
     resolve_pipeline, resolve_pipeline_intent,
 };
 use larp_settings_core::registry::{REGISTRY, SettingId, setting};
 use larp_settings_core::toml::{LmbDoc, LmbValue};
 
 use super::{
-    Claim, acquire_with, backup_path, env_value, hardware_probe_caps, lock_path, migrate_file, pipeline_env, pipeline_intent, release_lock,
+    Claim, acquire_with, backup_path, env_value, lock_path, migrate_file, pipeline_env, pipeline_intent, probed_caps, release_lock,
 };
 use crate::settings::contract::{dense_defaults, typed};
 use crate::settings::lmb_config::{self, LmbDocument, StartupEnv};
@@ -19,60 +19,24 @@ use crate::settings::lmb_config::{self, LmbDocument, StartupEnv};
 #[derive(Clone, Copy, Debug)]
 struct Machine {
     name: &'static str,
-    vendor: Option<u32>,
-    arch: NvidiaArch,
+    probed: bool,
     vram_mib: u32,
 }
 
-const MACHINES: [Machine; 9] = [
-    Machine { name: "rtx 50", vendor: Some(0x10DE), arch: NvidiaArch::Blackwell50, vram_mib: 32768 },
-    Machine { name: "rtx 40", vendor: Some(0x10DE), arch: NvidiaArch::Ada40, vram_mib: 16384 },
-    Machine { name: "rtx 30", vendor: Some(0x10DE), arch: NvidiaArch::Ampere30, vram_mib: 10240 },
-    Machine { name: "rtx 20", vendor: Some(0x10DE), arch: NvidiaArch::Turing20, vram_mib: 8192 },
-    Machine { name: "gtx 10", vendor: Some(0x10DE), arch: NvidiaArch::Older, vram_mib: 8192 },
-    Machine { name: "radeon", vendor: Some(0x1002), arch: NvidiaArch::None, vram_mib: 16384 },
-    Machine { name: "arc", vendor: Some(0x8086), arch: NvidiaArch::None, vram_mib: 12288 },
-    Machine { name: "other vendor", vendor: Some(0x1AF4), arch: NvidiaArch::None, vram_mib: 2048 },
-    Machine { name: "probe failed", vendor: None, arch: NvidiaArch::None, vram_mib: 0 },
+const MACHINES: [Machine; 3] = [
+    Machine { name: "radeon 16 GB", probed: true, vram_mib: 16384 },
+    Machine { name: "radeon 8 GB", probed: true, vram_mib: 8192 },
+    Machine { name: "probe failed", probed: false, vram_mib: 0 },
 ];
 
 const REFRESH: [Option<u32>; 5] = [Some(60), Some(120), Some(144), Some(240), None];
 
-const STREAMLINE: [&str; 5] = ["sl.interposer.dll", "sl.common.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll"];
-
-const SPLIT: [&str; 11] = [
-    "bin/streamline/sl.interposer.dll",
-    "bin/streamline/sl.common.dll",
-    "bin/streamline/sl.dlss_g.dll",
-    "bin/streamline/sl.reflex.dll",
-    "bin/streamline/sl.pcl.dll",
-    "bin/dlss/nvngx_dlssg.dll",
-    "bin/xess/libxess_fg.dll",
-    "bin/xess/libxell.dll",
-    "bin/mfg/winmm.dll",
-    "bin/dlssnr/fp8/nvngx_dlssnr.dll",
-    "bin/dlssnr/fp16/nvngx_dlssnr.dll",
-];
-
 fn layouts() -> Vec<(&'static str, Vec<String>)> {
-    let split = |gone: &[&str], added: &[&str]| -> Vec<String> {
-        SPLIT.iter().filter(|file| !gone.contains(file)).chain(added).map(|file| (*file).to_owned()).collect()
-    };
-    let colocated = STREAMLINE
-        .iter()
-        .map(|dll| format!("bin/{dll}"))
-        .chain(["bin/nvngx_dlssg.dll", "bin/libxess_fg.dll", "bin/libxell.dll", "bin/MFGUnlocker.dll", "bin/dlssnr/standard/nvngx_dlssnr.dll"].map(str::to_owned))
-        .collect();
-    let in_dlss = STREAMLINE.iter().map(|dll| format!("bin/dlss/{dll}")).chain(["bin/dlss/nvngx_dlssg.dll".to_owned()]).collect();
+    let files = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
     vec![
-        ("split", split(&[], &[])),
-        ("colocated", colocated),
-        ("streamline in dlss", in_dlss),
-        ("missing sl.dlss_g", split(&["bin/streamline/sl.dlss_g.dll"], &[])),
-        ("missing provider", split(&["bin/dlss/nvngx_dlssg.dll"], &[])),
-        ("missing xess_fg", split(&["bin/xess/libxess_fg.dll"], &[])),
-        ("missing sl.pcl", split(&["bin/streamline/sl.pcl.dll"], &[])),
-        ("root-level mfg", split(&["bin/mfg/winmm.dll"], &["mfg/winmm.dll"])),
+        ("split", files(&["bin/xess/libxess_fg.dll", "bin/xess/libxell.dll"])),
+        ("colocated", files(&["bin/libxess_fg.dll", "bin/libxell.dll"])),
+        ("missing xess_fg", files(&["bin/xess/libxell.dll"])),
         ("bare", Vec::new()),
     ]
 }
@@ -91,55 +55,29 @@ fn install(name: &str, files: &[String]) -> PathBuf {
     root
 }
 
-fn nvidia_gen(arch: NvidiaArch) -> Option<NvidiaGen> {
-    match arch {
-        NvidiaArch::Blackwell50 => Some(NvidiaGen::Blackwell),
-        NvidiaArch::Ada40 => Some(NvidiaGen::Ada),
-        NvidiaArch::Ampere30 => Some(NvidiaGen::Ampere),
-        NvidiaArch::Turing20 => Some(NvidiaGen::Turing),
-        NvidiaArch::Older => Some(NvidiaGen::Older),
-        NvidiaArch::None => None,
-    }
-}
-
 fn engine_caps(root: &Path, machine: Machine, hdr: Option<bool>, refresh: Option<u32>) -> SystemCaps {
-    let display = machine.vendor.map(|vendor_id| DisplayFacts {
-        vendor_id,
+    let display = machine.probed.then(|| DisplayFacts {
         dedicated_vram: u64::from(machine.vram_mib) * 1024 * 1024,
-        nvidia_gen: (vendor_id == 0x10DE).then(|| nvidia_gen(machine.arch)).flatten(),
         hdr_capable: hdr,
         vrr_capable: hdr,
     });
-    hardware_probe_caps(&root.join("bin"), display, || machine.arch, true, None, None, None, None, refresh)
+    probed_caps(&root.join("bin"), display, None, refresh)
 }
 
 fn launcher_caps(root: &Path, machine: Machine, hdr: Option<bool>, refresh: Option<u32>) -> SystemCaps {
     normalize_caps(&RawHardwareProbe {
-        vendor_id: machine.vendor,
-        nvidia_arch: (machine.vendor == Some(0x10DE)).then_some(machine.arch),
         vram_mib: machine.vram_mib,
-        hags_registry_value: Some(true),
-        is_windows_11_or_newer: false,
-        dlls: probe_install_dlls(&root.join("bin"), None, None),
+        has_xess_fg_dll: has_xess_fg(&root.join("bin"), None),
         hdr_capable: hdr,
         vrr_capable: hdr,
         refresh_hz: refresh,
     })
 }
 
-fn caps_fields(caps: &SystemCaps) -> [(&'static str, String); 14] {
+fn caps_fields(caps: &SystemCaps) -> [(&'static str, String); 5] {
     [
-        ("gpu_vendor", format!("{:?}", caps.gpu_vendor)),
-        ("nvidia_arch", format!("{:?}", caps.nvidia_arch)),
         ("vram_mib", caps.vram_mib.to_string()),
-        ("hags_enabled", caps.hags_enabled.to_string()),
-        ("has_streamline_dll", caps.has_streamline_dll.to_string()),
-        ("has_dlssg_dll", caps.has_dlssg_dll.to_string()),
-        ("has_mfg_unlocker_dll", caps.has_mfg_unlocker_dll.to_string()),
-        ("has_sm86_fg_dll", caps.has_sm86_fg_dll.to_string()),
         ("has_xess_fg_dll", caps.has_xess_fg_dll.to_string()),
-        ("has_dlss5_fp8", caps.has_dlss5_fp8.to_string()),
-        ("has_dlss5_fp16", caps.has_dlss5_fp16.to_string()),
         ("hdr_capable", caps.hdr_capable.to_string()),
         ("vrr_capable", caps.vrr_capable.to_string()),
         ("refresh_hz", format!("{:?}", caps.refresh_hz)),
@@ -166,7 +104,7 @@ fn caps_grid() -> CapsGrid {
         for machine in MACHINES {
             for refresh in REFRESH {
                 for hdr in [Some(true), Some(false)] {
-                    let hdr = machine.vendor.and(hdr);
+                    let hdr = hdr.filter(|_| machine.probed);
                     grid.cases += 1;
                     let engine = engine_caps(&root, machine, hdr, refresh);
                     let launcher = launcher_caps(&root, machine, hdr, refresh);
@@ -246,12 +184,7 @@ fn intent_grid() -> Vec<LmbDoc> {
 fn pipeline_fields(effective: &EffectivePipeline) -> Vec<(&'static str, String)> {
     vec![
         ("upscaler", format!("{:?}", effective.upscaler)),
-        ("ray_reconstruction", format!("{:?}", effective.ray_reconstruction)),
         ("frame_gen", format!("{:?}", effective.frame_gen)),
-        ("mfg_unlocker", format!("{:?}", effective.mfg_unlocker)),
-        ("sm86_fg", format!("{:?}", effective.sm86_fg)),
-        ("dlss5_nr", format!("{:?}", effective.dlss5_nr)),
-        ("latency", format!("{:?}", effective.latency)),
         ("frame_warp", format!("{:?}", effective.frame_warp)),
         ("hdr", format!("{:?}", effective.hdr)),
         ("fg_backend", format!("{:?}", effective.fg_backend)),
@@ -265,7 +198,7 @@ const PIPELINE_CONSEQUENCES: &[&str] = &[];
 fn law3_resolve_pipeline_matches_on_both_sides_except_where_a_pinned_caps_divergence_moves_it() {
     let grid = caps_grid();
     let intents: Vec<PipelineIntent> = intent_grid().iter().map(|doc| pipeline_intent(doc, &[])).collect();
-    assert!(intents.len() > 3000, "{}", intents.len());
+    assert!(intents.len() > 1000, "{}", intents.len());
     let mut seen_pairs = BTreeSet::new();
     let mut per_place: BTreeMap<(usize, &str), usize> = BTreeMap::new();
     let pairs: Vec<_> = grid
@@ -312,27 +245,19 @@ fn launcher_intent(doc: &LmbDoc, overrides: &[(String, String)]) -> PipelineInte
 }
 
 const OVERRIDE_VALUES: &[(&str, &[&str])] = &[
-    ("LARP_UPSCALER", &["dlss", "dlss-rr", "fsr", "xess", "off", "0", "false"]),
+    ("LARP_UPSCALER", &["fsr", "dittosr", "xess", "off", "0", "false", "dlss"]),
     ("LARP_HDR", &["1", "0", "on"]),
     ("LARP_VSYNC", &["1", "0"]),
-    ("LARP_MFG_UNLOCKER", &["1", "0", "on", "auto"]),
-    ("LARP_SM86_FG", &["1", "0", "on", "off"]),
-    ("LARP_SM86_FG_ENGINE", &["xess", "dlss"]),
-    ("LARP_SM86_FG_HUD", &["1", "0"]),
     ("LARP_FRAME_WARP_WITH_FG", &["1", "0"]),
-    ("LARP_DLSS_NR", &["1", "0"]),
-    ("LARP_DLSS_NR_BUILD", &["fp8", "fp16"]),
-    ("LARP_DLSS_RR", &["1", "0", "true"]),
     ("LARP_FRAME_RATE", &["0", "60", "90"]),
-    ("LARP_FG_BACKEND", &["on", "streamline", "sl", "ngx", "native", "xess", "fsr", "off"]),
+    ("LARP_FG_BACKEND", &["on", "auto", "mvfg", "xess", "fsr", "off", "streamline"]),
     ("LARP_XESS_FG", &["0", "2", "4", "off"]),
-    ("LARP_FRAME_GENERATOR", &["dlss", "fsr", "xess", "off"]),
+    ("LARP_FRAME_GENERATOR", &["fsr", "mvfg", "xess", "off", "dlss"]),
     ("LARP_FRAME_GENERATION", &["2", "3", "4", "2x", "off", "0", "1"]),
-    ("LARP_REFLEX", &["on", "boost", "2", "0", "off"]),
     ("LARP_FRAME_WARP", &["1", "0", "on", "native", "yes", "2"]),
 ];
 
-const FG_VARS: [&str; 6] = ["LARP_FG_BACKEND", "LARP_XESS_FG", "LARP_FRAME_GENERATOR", "LARP_FRAME_GENERATION", "LARP_REFLEX", "LARP_FRAME_WARP"];
+const FG_VARS: [&str; 5] = ["LARP_FG_BACKEND", "LARP_XESS_FG", "LARP_FRAME_GENERATOR", "LARP_FRAME_GENERATION", "LARP_FRAME_WARP"];
 
 fn override_sets() -> Vec<Vec<(String, String)>> {
     let values = |name: &str| OVERRIDE_VALUES.iter().find(|(var, _)| *var == name).map_or(&[][..], |(_, values)| *values);
@@ -353,7 +278,7 @@ fn override_sets() -> Vec<Vec<(String, String)>> {
 }
 
 fn base_docs() -> Vec<(&'static str, LmbDoc)> {
-    let fg_on = LmbDoc::parse("[graphics]\nupscaler = \"dlss\"\nfg_backend = \"dlss_streamline\"\nfg_multiplier = \"3x\"\nlatency_mode = \"reflex\"\n");
+    let fg_on = LmbDoc::parse("[graphics]\nupscaler = \"fsr\"\nfg_backend = \"mvfg\"\nfg_multiplier = \"3x\"\nlatency_mode = \"off\"\n");
     let fg_off = LmbDoc::parse("[graphics]\nupscaler = \"fsr\"\nfg_backend = \"off\"\nfg_multiplier = \"off\"\nlatency_mode = \"frame_warp\"\n");
     vec![("dense", dense_defaults()), ("fg on", fg_on), ("fg off", fg_off), ("sparse", LmbDoc::new())]
 }
@@ -402,7 +327,7 @@ fn law3_engine_and_launcher_overrides_build_the_same_pipeline_intent() {
             }
         }
     }
-    assert!(cases > 1000, "{cases}");
+    assert!(cases > 300, "{cases}");
     assert_eq!(unexplained, Vec::<String>::new(), "{unexplained:#?}");
     assert_eq!(fired, (0..INTENT_DIVERGENCES.len()).collect(), "a pinned intent divergence no longer happens; unpin it");
 }
@@ -466,7 +391,7 @@ fn boot_env(text: &str, caps: &SystemCaps) -> (BTreeMap<String, String>, Vec<Str
     let mut intent = pipeline_intent(&doc.canonical_doc(), &inherited);
     intent.overridden_keys.extend(overridden.iter().cloned());
     let effective = resolve_pipeline(&intent, caps);
-    for (var, value) in pipeline_env(&effective, Path::new("C:/larp-contract-missing"), None) {
+    for (var, value) in pipeline_env(&effective) {
         if !overridden.contains(var) {
             env.insert(var.to_owned(), value);
         }
@@ -487,9 +412,6 @@ fn boot_env(text: &str, caps: &SystemCaps) -> (BTreeMap<String, String>, Vec<Str
     }
     if get("LARP_XESS_FG").is_some_and(|n| n != "0") && get("LARP_FRAME_GENERATOR") != Some("xess") {
         problems.push("LARP_XESS_FG on while another generator runs".to_owned());
-    }
-    if get("LARP_FRAME_WARP") == Some("on") && get("LARP_REFLEX") == Some("off") {
-        problems.push("LARP_FRAME_WARP=on with LARP_REFLEX=off".to_owned());
     }
     (env, problems)
 }

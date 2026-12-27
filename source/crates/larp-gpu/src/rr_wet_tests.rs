@@ -705,14 +705,6 @@ fn wet_non_thin_speculative_evaluate_guides_arbitrated_at_submit() {
     );
 }
 
-#[test]
-fn coat_guides_with_pt_off_still_require_the_ordered_producer() {
-    wet_submit_order(
-        concat!(module_path!(), "::coat_guides_with_pt_off_still_require_the_ordered_producer"),
-        false,
-    );
-}
-
 fn wet_submit_order(test: &str, pt: bool) {
     crate::cardmem::isolated_gpu_test_env(
         test,
@@ -729,7 +721,7 @@ fn wet_submit_order(test: &str, pt: bool) {
             crate::pt::publish();
             assert_eq!(crate::pt::active(), pt);
             if !pt {
-                crate::upscaler::control::set_taken_for_test(Some(crate::upscaling::DLSS_RR), Some(1.0));
+                crate::upscaler::control::set_taken_for_test(Some(crate::upscaling::FSR), Some(1.0));
                 crate::gbuffer::watch(true);
                 assert!(crate::pt::reads_material());
             }
@@ -898,7 +890,6 @@ fn wet_submit_order(test: &str, pt: bool) {
                     color: 0,
                     vectors: 0,
                     exposure: 0,
-                    scene_exposure: 0,
                     output: 0,
                     near: 0.1,
                     far: 1000.0,
@@ -906,7 +897,6 @@ fn wet_submit_order(test: &str, pt: bool) {
                     frame_ms: 16.0,
                     pre_exposure: 1.0,
                     vfov_rad: 1.0,
-                    readable: [true; 4],
                 };
                 if !pt {
                     crate::pt::read_wet(|| None);

@@ -765,7 +765,6 @@ pub(crate) mod testing {
     pub(crate) fn reset() {
         *super::LAST.lock().unwrap() = None;
         super::EPOCH.store(0, super::Relaxed);
-        super::LAST_REFLEX_CAP_FPS.store(0, super::Relaxed);
         super::REFRESH.store(0, super::Relaxed);
         super::FG.store(0, super::Relaxed);
         super::ARMED.store(0, super::Relaxed);
@@ -858,41 +857,40 @@ mod tests {
         assert_eq!(resolve_cap(CapRequest::Auto, Some(Refresh { num: u32::MAX, den: 1 }), 1, p), Err(Unresolved::BaseOutOfRange));
     }
 
-    fn seen(requested: u32, confirmed: u32, reflex: bool, title_ns: u64) -> Observed {
+    fn seen(requested: u32, confirmed: u32, title_ns: u64) -> Observed {
         Observed {
             refresh: Some(Refresh::hz(240)),
             requested_generated: requested,
             confirmed_generated: confirmed,
             vendor_pacer: false,
             dynamic_target: false,
-            reflex_can_limit: reflex,
             title_interval_ns: title_ns,
         }
     }
 
     #[test]
     fn upshift_arms_the_lower_base_before_the_driver_confirms_and_holds_it_through_a_downshift() {
+        let ns = |n| Some(Duration::from_nanos(n));
         let unlimited = 1_000_000;
-        let two = plan(CapRequest::Auto, seen(1, 1, true, unlimited), 1, CapPolicy::default());
-        assert_eq!((two.effective_m, two.reflex_interval_us()), (2, 8_929));
-        let warming = plan(CapRequest::Auto, seen(2, 1, true, unlimited), 2, CapPolicy::default());
-        assert_eq!((warming.effective_m, warming.reflex_interval_us()), (3, 13_514));
-        let confirmed = plan(CapRequest::Auto, seen(2, 2, true, unlimited), 3, CapPolicy::default());
-        assert_eq!(confirmed.reflex_interval_us(), 13_514);
-        let asking_down = plan(CapRequest::Auto, seen(1, 2, true, unlimited), 4, CapPolicy::default());
-        assert_eq!(asking_down.reflex_interval_us(), 13_514);
-        let down = plan(CapRequest::Auto, seen(1, 1, true, unlimited), 5, CapPolicy::default());
-        assert_eq!(down.reflex_interval_us(), 8_929);
+        let two = plan(CapRequest::Auto, seen(1, 1, unlimited), 1, CapPolicy::default());
+        assert_eq!((two.effective_m, two.clock_override()), (2, ns(8_928_572)));
+        let warming = plan(CapRequest::Auto, seen(2, 1, unlimited), 2, CapPolicy::default());
+        assert_eq!((warming.effective_m, warming.clock_override()), (3, ns(13_513_514)));
+        let confirmed = plan(CapRequest::Auto, seen(2, 2, unlimited), 3, CapPolicy::default());
+        assert_eq!(confirmed.clock_override(), ns(13_513_514));
+        let asking_down = plan(CapRequest::Auto, seen(1, 2, unlimited), 4, CapPolicy::default());
+        assert_eq!(asking_down.clock_override(), ns(13_513_514));
+        let down = plan(CapRequest::Auto, seen(1, 1, unlimited), 5, CapPolicy::default());
+        assert_eq!(down.clock_override(), ns(8_928_572));
     }
 
     #[test]
-    fn exactly_one_owner_paces_and_reflex_and_the_clock_never_both_hold_an_interval() {
+    fn exactly_one_owner_paces_and_only_the_clock_holds_an_interval() {
         for resolved in [false, true] {
             for vendor_pacer in [false, true] {
                 for dynamic_target in [false, true] {
-                    for reflex_can_limit in [false, true] {
                         for title_interval_ns in [0, 1_000_000, 13_513_513, 13_514_000, 16_666_667] {
-                            let i = OwnerInputs { resolved, vendor_pacer, dynamic_target, reflex_can_limit, title_interval_ns, cap_interval_ns: 13_513_514 };
+                            let i = OwnerInputs { resolved, vendor_pacer, dynamic_target, title_interval_ns, cap_interval_ns: 13_513_514 };
                             let owner = choose_owner(i);
                             let p = CapPlan {
                                 epoch: 1,
@@ -902,59 +900,55 @@ mod tests {
                                 resolved: if resolved { Ok(auto(Refresh::hz(240), 3)) } else { Err(Unresolved::NoRefresh) },
                                 owner,
                             };
-                            assert!(!(p.reflex_interval_us() != 0 && p.clock_override().is_some()), "{i:?}");
+                            assert_eq!(owner == Owner::FallbackClock, p.clock_override().is_some(), "{i:?}");
                             if !resolved || vendor_pacer || dynamic_target {
                                 assert_eq!(owner, Owner::Off);
                             } else if title_interval_ns >= 13_513_514 {
                                 assert_eq!(owner, Owner::Title, "a stricter title cap stays the sole owner");
-                            } else if reflex_can_limit && title_interval_ns <= UNLIMITED_TITLE_NS {
-                                assert_eq!((owner, p.reflex_interval_us()), (Owner::Reflex, 13_514));
                             } else {
                                 assert_eq!((owner, p.clock_override()), (Owner::FallbackClock, Some(Duration::from_nanos(13_513_514))));
                             }
                         }
-                    }
                 }
             }
         }
     }
 
     #[test]
-    fn a_title_pin_or_focus_throttle_keeps_reflex_from_arming_a_second_schedule() {
-        let pinned = Observed { refresh: Some(Refresh::hz(60)), ..seen(0, 0, true, 8_333_333) };
+    fn a_title_pin_or_focus_throttle_keeps_one_schedule() {
+        let pinned = Observed { refresh: Some(Refresh::hz(60)), ..seen(0, 0, 8_333_333) };
         let p = plan(CapRequest::ShownMilliHz(60_000), pinned, 1, CapPolicy::default());
-        assert_eq!((p.owner, p.reflex_interval_us(), p.clock_override()), (Owner::FallbackClock, 0, Some(Duration::from_nanos(16_666_667))));
+        assert_eq!((p.owner, p.clock_override()), (Owner::FallbackClock, Some(Duration::from_nanos(16_666_667))));
         let unfocused = Observed { title_interval_ns: 33_333_000, ..pinned };
         let p = plan(CapRequest::ShownMilliHz(60_000), unfocused, 2, CapPolicy::default());
-        assert_eq!((p.owner, p.reflex_interval_us(), p.clock_override()), (Owner::Title, 0, None));
+        assert_eq!((p.owner, p.clock_override()), (Owner::Title, None));
         let free = Observed { title_interval_ns: 1_000_000, ..pinned };
         let p = plan(CapRequest::ShownMilliHz(60_000), free, 3, CapPolicy::default());
-        assert_eq!((p.owner, p.reflex_interval_us(), p.clock_override()), (Owner::Reflex, 16_667, None));
+        assert_eq!((p.owner, p.clock_override()), (Owner::FallbackClock, Some(Duration::from_nanos(16_666_667))));
     }
 
     #[test]
     fn fallback_clock_keeps_fractional_nanoseconds() {
-        let p = plan(CapRequest::ShownMilliHz(137_500), Observed { refresh: None, ..seen(1, 1, false, 1_000_000) }, 1, CapPolicy::default());
+        let p = plan(CapRequest::ShownMilliHz(137_500), Observed { refresh: None, ..seen(1, 1, 1_000_000) }, 1, CapPolicy::default());
         assert_eq!(p.owner, Owner::FallbackClock);
-        assert_eq!(p.reflex_interval_us(), 0);
         assert_eq!(p.clock_override(), Some(Duration::from_nanos(14_545_455)));
     }
 
     #[test]
     fn plan_lines_name_every_field() {
-        let p = plan(CapRequest::Auto, Observed { refresh: Some(Refresh::hz(144)), ..seen(1, 1, true, 1_000_000) }, 7, CapPolicy::default());
+        let p = plan(CapRequest::Auto, Observed { refresh: Some(Refresh::hz(144)), ..seen(1, 1, 1_000_000) }, 7, CapPolicy::default());
         assert_eq!(
-            plan_line("fg_boot", CapRequest::Auto, "skodar", "skodar_sl", &p),
-            "fg_boot R=144/1 generator=skodar backend=skodar_sl cap=auto requested=2x effective=2x n=1 base_cap=69 shown_cap=138 interval_us=14493 limiter=reflex reason=ok epoch=7"
+            plan_line("fg_boot", CapRequest::Auto, "fsr", "fidelityfx", &p),
+            "fg_boot R=144/1 generator=fsr backend=fidelityfx cap=auto requested=2x effective=2x n=1 base_cap=69 shown_cap=138 interval_us=14493 limiter=clock reason=ok epoch=7"
         );
-        let p = plan(CapRequest::ShownMilliHz(137_500), Observed { refresh: None, ..seen(1, 1, false, 1_000_000) }, 2, CapPolicy::default());
+        let p = plan(CapRequest::ShownMilliHz(137_500), Observed { refresh: None, ..seen(1, 1, 1_000_000) }, 2, CapPolicy::default());
         assert_eq!(
-            plan_line("fg_cap", CapRequest::ShownMilliHz(137_500), "skodar", "nvapi", &p),
-            "fg_cap R=unknown generator=skodar backend=nvapi cap=137.5 requested=2x effective=2x n=1 base_cap=68.75 shown_cap=137.5 interval_us=14546 limiter=clock reason=ok epoch=2"
+            plan_line("fg_cap", CapRequest::ShownMilliHz(137_500), "fsr", "xess", &p),
+            "fg_cap R=unknown generator=fsr backend=xess cap=137.5 requested=2x effective=2x n=1 base_cap=68.75 shown_cap=137.5 interval_us=14546 limiter=clock reason=ok epoch=2"
         );
         assert_eq!(
-            plan_line_from("fg_boot", CapRequest::Auto, ("dlss_sl", "streamline"), &plan(CapRequest::Auto, Observed { refresh: Some(Refresh::hz(60)), ..seen(0, 0, false, 1_000_000) }, 3, CapPolicy::default()), false),
-            "fg_boot R=~60/1 generator=dlss_sl backend=streamline cap=auto requested=1x effective=1x n=0 base_cap=59 shown_cap=59 interval_us=16950 limiter=clock reason=ok epoch=3"
+            plan_line_from("fg_boot", CapRequest::Auto, ("mvfg", "native"), &plan(CapRequest::Auto, Observed { refresh: Some(Refresh::hz(60)), ..seen(0, 0, 1_000_000) }, 3, CapPolicy::default()), false),
+            "fg_boot R=~60/1 generator=mvfg backend=native cap=auto requested=1x effective=1x n=0 base_cap=59 shown_cap=59 interval_us=16950 limiter=clock reason=ok epoch=3"
         );
     }
 
@@ -962,18 +956,15 @@ mod tests {
     fn refresh_plan_bumps_the_epoch_only_when_the_paced_result_or_names_change() {
         let _one = testing::TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         testing::reset();
-        let (a, changed) = refresh_plan(CapRequest::Off, seen(1, 1, true, 1_000_000), ("skodar", "skodar_sl"));
-        assert_eq!((a.epoch, changed, a.reflex_interval_us()), (1, true, 0));
-        let (b, changed) = refresh_plan(CapRequest::Off, seen(1, 1, true, 2_000_000), ("skodar", "skodar_sl"));
+        let (a, changed) = refresh_plan(CapRequest::Off, seen(1, 1, 1_000_000), ("fsr", "fidelityfx"));
+        assert_eq!((a.epoch, changed, a.clock_override()), (1, true, None));
+        let (b, changed) = refresh_plan(CapRequest::Off, seen(1, 1, 2_000_000), ("fsr", "fidelityfx"));
         assert_eq!((b.epoch, changed), (1, false));
-        let (c, changed) = refresh_plan(CapRequest::Auto, seen(1, 1, true, 1_000_000), ("skodar", "skodar_sl"));
-        assert_eq!((c.epoch, changed, c.reflex_interval_us()), (2, true, 8_929));
+        let (c, changed) = refresh_plan(CapRequest::Auto, seen(1, 1, 1_000_000), ("fsr", "fidelityfx"));
+        assert_eq!((c.epoch, changed, c.clock_override()), (2, true, Some(Duration::from_nanos(8_928_572))));
         assert_eq!(c.resolved.unwrap().base_millihz, 112_000);
-        assert_eq!(last_reflex_cap_fps(), 224);
-        let (d, changed) = refresh_plan(CapRequest::Auto, seen(1, 1, true, 1_000_000), ("skodar", "nvapi"));
+        let (d, changed) = refresh_plan(CapRequest::Auto, seen(1, 1, 1_000_000), ("fsr", "xess"));
         assert_eq!((d.epoch, changed), (3, true));
-        refresh_plan(CapRequest::Auto, seen(1, 1, false, 1_000_000), ("skodar", "nvapi"));
-        assert_eq!(last_reflex_cap_fps(), 0);
         testing::reset();
     }
 
@@ -996,7 +987,7 @@ mod tests {
     #[test]
     fn the_pacer_follows_the_accepted_count_and_holds_the_higher_while_pending() {
         let manual = CapRequest::ShownMilliHz(138_000);
-        let seen_fg = |c: FgCounts| Observed { refresh: None, requested_generated: c.requested, confirmed_generated: c.accepted, dynamic_target: c.dynamic, ..seen(0, 0, false, 1_000_000) };
+        let seen_fg = |c: FgCounts| Observed { refresh: None, requested_generated: c.requested, confirmed_generated: c.accepted, dynamic_target: c.dynamic, ..seen(0, 0, 1_000_000) };
         let base = |c: FgCounts| plan(manual, seen_fg(c), 1, CapPolicy::default()).resolved.map(|r| r.base_millihz);
         assert_eq!(base(FgCounts { requested: 2, accepted: 2, dynamic: false }), Ok(46_000));
         assert_eq!(base(FgCounts { requested: 2, accepted: 1, dynamic: false }), Ok(46_000));
@@ -1032,7 +1023,7 @@ mod tests {
         testing::reset();
         testing::drain_records();
         testing::force(Some(CapRequest::Auto));
-        let at = |m: u32| plan(CapRequest::Auto, Observed { refresh: Some(Refresh::hz(240)), ..seen(m - 1, m - 1, true, 1_000_000) }, 1, CapPolicy::default());
+        let at = |m: u32| plan(CapRequest::Auto, Observed { refresh: Some(Refresh::hz(240)), ..seen(m - 1, m - 1, 1_000_000) }, 1, CapPolicy::default());
         let three = at(3);
         let three_ns = three.resolved.unwrap().fallback_ns;
         let two_ns = at(2).resolved.unwrap().fallback_ns;
@@ -1051,7 +1042,7 @@ mod tests {
         assert_eq!(gate_upshift(2, 1), 1);
         arm(0);
         assert_eq!(gate_upshift(1, 2), 1);
-        arm(armed_generated(&plan(CapRequest::Off, seen(1, 1, true, 1_000_000), 1, CapPolicy::default()), 0));
+        arm(armed_generated(&plan(CapRequest::Off, seen(1, 1, 1_000_000), 1, CapPolicy::default()), 0));
         assert_eq!(gate_upshift(1, 2), 2);
         testing::force(Some(CapRequest::Off));
         arm(0);

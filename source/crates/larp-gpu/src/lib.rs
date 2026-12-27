@@ -373,7 +373,6 @@ fn submit_and_present_pgo_boundaries_preserve_zen5_l1i_budget() {
         (include_str!("framegen.rs"), &[
             "pub(crate) fn present(",
             "fn make_feature(",
-            "fn make_ngx(",
             "    fn run(&mut self, host:",
             "    fn pictures_for(",
             "fn give_up(",

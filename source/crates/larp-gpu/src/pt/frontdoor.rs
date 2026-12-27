@@ -148,8 +148,8 @@ const WITHOUT_RR: &str = "path tracing needs DLSS Ray Reconstruction, which is n
 const WAITS_FOR_RR: &str = "path tracing needs DLSS Ray Reconstruction running";
 const UNDER_PATH_TRACING: &str = "path tracing already traces the indirect light";
 const GI_ONLY: &str = "standalone path traced GI owns the indirect light";
-const WITHOUT_UPSCALER: &str = "standalone RTAO needs DLSS, DLAA, FSR or XeSS running";
-const GI_WITHOUT_UPSCALER: &str = "standalone path traced GI needs DLSS, DLAA, FSR or XeSS running";
+const WITHOUT_UPSCALER: &str = "standalone RTAO needs FSR or XeSS running";
+const GI_WITHOUT_UPSCALER: &str = "standalone path traced GI needs FSR or XeSS running";
 
 /// Registers the title view reader. Path tracing stays unavailable until
 /// [`publish`] reports that every hook is in place.

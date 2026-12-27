@@ -62,12 +62,6 @@ enum Mode {
     Off,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Adapter {
-    uma: bool,
-    wine: bool,
-}
-
 /// What has been placed since start: textures, those at alias-pool addresses, heap bytes, and fallbacks to committed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counts {
@@ -98,12 +92,8 @@ fn mode(value: Option<&OsStr>) -> Mode {
     }
 }
 
-fn decide(mode: Mode, adapter: Adapter) -> bool {
-    match mode {
-        Mode::On => true,
-        Mode::Off => false,
-        Mode::Auto => false,
-    }
+fn decide(mode: Mode) -> bool {
+    mode == Mode::On
 }
 
 /// Resolves `LARP_PLACED_RT` for this adapter and logs the mode, once per run.
@@ -115,14 +105,12 @@ fn active(host: &crate::host::Host) -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let mode = mode(std::env::var_os("LARP_PLACED_RT").as_deref());
-        let adapter =
-            Adapter { uma: host.is_uma(), wine: crate::host::on_wine() };
-        let on = decide(mode, adapter);
+        let on = decide(mode);
         tracing::info!(
             ?mode,
             on,
-            uma = adapter.uma,
-            wine = adapter.wine,
+            uma = host.is_uma(),
+            wine = crate::host::on_wine(),
             "placed render targets (LARP_PLACED_RT): {}",
             if on { "on" } else { "off" }
         );
@@ -849,23 +837,10 @@ mod tests {
     }
 
     #[test]
-    fn auto_is_on_only_for_discrete_nvidia_on_native_windows() {
-        let adapter = |discrete_nvidia, uma, wine| Adapter { discrete_nvidia, uma, wine };
-        let nvidia = adapter(true, false, false);
-        let others = [
-            ("amd or intel discrete", adapter(false, false, false)),
-            ("amd or intel integrated", adapter(false, true, false)),
-            ("nvidia uma", adapter(true, true, false)),
-            ("nvidia under wine", adapter(true, false, true)),
-            ("amd under wine", adapter(false, false, true)),
-        ];
-        assert!(decide(Mode::Auto, nvidia));
-        for (what, a) in others {
-            assert!(!decide(Mode::Auto, a), "{what}");
-            assert!(decide(Mode::On, a), "{what}");
-            assert!(!decide(Mode::Off, a), "{what}");
-        }
-        assert!(!decide(Mode::Off, nvidia));
+    fn auto_leaves_the_driver_s_own_placement_alone() {
+        assert!(!decide(Mode::Auto));
+        assert!(decide(Mode::On));
+        assert!(!decide(Mode::Off));
     }
 
     #[test]

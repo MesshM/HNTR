@@ -2174,10 +2174,10 @@ mod tests {
         let mut r = Rig::quiet();
         r.open_settled();
         let live = r.shell.settings().with(SettingId::RtGiUltra, value::ON);
-        let loaded = live.with(SettingId::GraphicsPreset, 1).with(SettingId::StreamlineFg, 2);
+        let loaded = live.with(SettingId::GraphicsPreset, 1).with(SettingId::FgBackend, 2);
         r.host.held = Some(loaded);
         r.shell.write(SettingId::GraphicsPreset, 1, false, r.t, &mut r.host).unwrap();
-        assert_eq!(r.shell.pending_restart().iter().collect::<Vec<_>>(), [SettingId::StreamlineFg]);
+        assert_eq!(r.shell.pending_restart().iter().collect::<Vec<_>>(), [SettingId::FgBackend]);
     }
 
     #[test]
@@ -2793,7 +2793,7 @@ mod tests {
 
     #[test]
     fn a_manual_edit_after_auto_fix_retires_the_undo_and_keeps_the_toast_honest() {
-        let boot = Rig::quiet_boot().with(SettingId::FrameGen, value::FG_2X).with(SettingId::StreamlineFg, 1);
+        let boot = Rig::quiet_boot().with(SettingId::FrameGen, value::FG_2X).with(SettingId::FgBackend, 1);
         let mut r = Rig::new(boot);
         r.key(Key::F10);
         r.key(Key::X);
@@ -3461,7 +3461,7 @@ mod tests {
 
     #[test]
     fn a_row_fixed_at_launch_is_drawn_locked_and_never_changes() {
-        let id = SettingId::StreamlineFg;
+        let id = SettingId::FgBackend;
         let actionable = |r: &Rig| {
             let row = node::ROW_BASE + id.index() as u32;
             r.shell

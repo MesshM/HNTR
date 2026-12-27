@@ -1867,10 +1867,6 @@ mod tests {
 
         let cam = GpuCamera::of_constants(&words).expect("valid GPU camera CBV");
         assert_eq!(cam.eye, pos);
-        let native = crate::upscaler::control::resolve_view(cam, [1920, 1080], [0.1, 5000.0], 1.0, true).unwrap();
-        assert_eq!(native.axes()[3], pos);
-        assert_eq!(crate::framegen::single(&native.from_world), cam.world_to_view_lh);
-        assert_eq!(native.to_clip[2][..2], [0.0; 2]);
         assert_eq!(cam.scale, [1.25, 2.222]);
         assert_eq!(cam.jitter, [0.00025, -0.0005]);
         // Camera position transforms to origin in view space.

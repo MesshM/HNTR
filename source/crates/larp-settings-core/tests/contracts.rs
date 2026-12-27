@@ -88,7 +88,7 @@ fn slash_search_obeys_surface_and_raw_visibility() {
         Tier::Standard
     );
     assert_eq!(
-        hits("/neural rendering", false, SurfaceFilter::Launcher)[0].tier(),
+        hits("/first-person fov", false, SurfaceFilter::Launcher)[0].tier(),
         Tier::Experimental
     );
     assert_eq!(

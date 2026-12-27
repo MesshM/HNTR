@@ -1096,23 +1096,19 @@ mod menu_choice_tests {
         if std::env::var_os(CHILD).is_none() {
             let result = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "run::menu_choice_tests::launcher_handoff_primes_fg_before_loading_title_settings"])
-                .env(CHILD, "1").env("LARP_REFLEX", "boost").status().unwrap();
+                .env(CHILD, "1").status().unwrap();
             assert!(result.success());
             return;
         }
         let dir = std::env::temp_dir().join(format!("larp-handoff-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let config = dir.join("lmb.toml");
-        std::fs::write(&config, "[graphics]\nupscaler = 'fsr'\nframe_generation = '2x'\nframe_generator = 'dlss'\nstreamline = 'auto'\n[ui]\nperf_overlay = 'mini'\n[overrides]\nLARP_REFLEX = 'boost'\n").unwrap();
+        std::fs::write(&config, "[graphics]\nupscaler = 'fsr'\nframe_generation = '2x'\nframe_generator = 'fsr'\n[ui]\nperf_overlay = 'mini'\n").unwrap();
         let stale = dir.join("settings.ini");
         std::fs::write(&stale, "frame_generation = off\n").unwrap();
         lmb_config::set_active_path(lmb_config::resolve_active_path(Some(&config)));
         super::menu_choices(&dir.join("title.exe"), None, None);
         assert_eq!(larp_gpu::framegen::asked_count(), 1);
-        assert!(
-            std::env::var_os("LARP_FG_BACKEND").is_none(),
-            "streamline=auto leaves LARP_FG_BACKEND unset for soft fallback"
-        );
         assert_eq!(std::env::var("LARP_PERF_OVERLAY").as_deref(), Ok("mini"));
         settings::load(stale);
         assert_eq!(larp_gpu::framegen::asked_count(), 1);
@@ -1120,9 +1116,9 @@ mod menu_choice_tests {
 
     #[test]
     fn mvfg_boot_keeps_the_native_generator_through_title_settings_load() {
-        use larp_gpu::{framegen, mfg, slfg};
+        use larp_gpu::framegen;
         use larp_hle::settings::{self, lmb_config};
-        use settings::boot::{FgBackend, GpuVendor, NvidiaArch, SystemCaps};
+        use settings::boot::{FgBackend, SystemCaps};
 
         const CHILD: &str = "LARP_TEST_MVFG_BOOT";
         let Ok(case) = std::env::var(CHILD) else {
@@ -1141,17 +1137,17 @@ mod menu_choice_tests {
 
         let (text, count, backend) = match case.as_str() {
             "canonical" => (
-                "[graphics]\nupscaler = \"dlss\"\nfg_backend = \"mvfg\"\nfg_multiplier = \"3x\"\n",
+                "[graphics]\nupscaler = \"fsr\"\nfg_backend = \"mvfg\"\nfg_multiplier = \"3x\"\n",
                 2,
                 "mvfg",
             ),
             "overrides" => (
-                "[graphics]\nupscaler = \"dlss\"\n[overrides]\nLARP_FRAME_GENERATOR = \"mvfg\"\nLARP_FRAME_GENERATION = \"2x\"\nLARP_FG_BACKEND = \"off\"\n",
+                "[graphics]\nupscaler = \"fsr\"\n[overrides]\nLARP_FRAME_GENERATOR = \"mvfg\"\nLARP_FRAME_GENERATION = \"2x\"\nLARP_FG_BACKEND = \"off\"\n",
                 1,
                 "off",
             ),
             "backend_only" => (
-                "[graphics]\nupscaler = \"dlss\"\n[overrides]\nLARP_FG_BACKEND = \"mvfg\"\nLARP_FRAME_GENERATION = \"2x\"\n",
+                "[graphics]\nupscaler = \"fsr\"\n[overrides]\nLARP_FG_BACKEND = \"mvfg\"\nLARP_FRAME_GENERATION = \"2x\"\n",
                 1,
                 "mvfg",
             ),
@@ -1162,44 +1158,21 @@ mod menu_choice_tests {
         let config = dir.join("lmb.toml");
         std::fs::write(&config, text).unwrap();
         let stale = dir.join("settings.ini");
-        std::fs::write(&stale, "frame_generation = off\nframe_generator = dlss\n").unwrap();
+        std::fs::write(&stale, "frame_generation = off\nframe_generator = fsr\n").unwrap();
         lmb_config::set_active_path(lmb_config::resolve_active_path(Some(&config)));
 
-        super::menu_choices_with_probe(&dir.join("title.exe"), None, None, |_| SystemCaps {
-            gpu_vendor: GpuVendor::Nvidia,
-            nvidia_arch: NvidiaArch::Ada40,
-            hags_enabled: true,
-            has_mfg_unlocker_dll: true,
-            has_streamline_dll: true,
-            has_dlssg_dll: true,
-            ..SystemCaps::default()
-        });
+        super::menu_choices_with_probe(&dir.join("title.exe"), None, None, |_| SystemCaps::default());
 
         assert_eq!(settings::boot::boot_effective().unwrap().fg_backend, FgBackend::Mvfg);
         assert_eq!(std::env::var("LARP_FRAME_GENERATOR").as_deref(), Ok("mvfg"));
-        assert_eq!(std::env::var("LARP_FG_BACKEND").as_deref(), Ok(backend));
         assert_eq!(framegen::chosen(), framegen::Generator::Mvfg);
         assert_eq!(framegen::asked_count(), count);
 
         settings::load(stale);
-        mfg::set_external_loaded(true);
-        assert!(!slfg::backend_streamline());
-        assert!(!framegen::dlss_generator_selected());
         assert_eq!(framegen::chosen(), framegen::Generator::Mvfg);
         assert_eq!(framegen::asked_count(), count);
         settings::boot::release_lock();
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn the_mfg_unlocker_menu_choice_passes_only_an_explicit_on_or_off() {
-        let (_, var, to) = super::MENU_VARS.into_iter().find(|(key, ..)| *key == "mfg_unlocker").unwrap();
-        assert_eq!(var, "LARP_MFG_UNLOCKER");
-        assert_eq!(to("1"), Some("1"));
-        assert_eq!(to("0"), Some("0"));
-        for auto in ["auto", "", "on", "off", "2"] {
-            assert_eq!(to(auto), None, "{auto}");
-        }
     }
 
     #[test]
@@ -1222,26 +1195,12 @@ mod menu_choice_tests {
     }
 
     #[test]
-    fn the_dlss_preset_menu_choice_passes_only_explicit_presets() {
-        let (_, var, to) = super::SHEET_VARS.into_iter().find(|(key, ..)| *key == "dlss_preset").unwrap();
-        assert_eq!(var, "LARP_DLSS_PRESET");
-        for preset in ["j", "k", "l", "m"] {
-            assert_eq!(to(preset), Some(preset));
-        }
-        assert_eq!(to(" K "), Some("k"));
-        assert_eq!(to("13"), Some("m"));
-        for unset in ["", "default", "auto", "0", "e"] {
-            assert_eq!(to(unset), None, "{unset}");
-        }
-    }
-
-    #[test]
     fn a_bench_run_keeps_its_own_hud_and_never_takes_the_saved_one() {
         assert!(menu_sets("perf_overlay", false, false));
         assert!(!menu_sets("perf_overlay", false, true), "a saved size never reaches a bench run");
         assert!(!menu_sets("perf_overlay", true, true), "an explicit LARP_PERF_OVERLAY stays as the recipe set it");
         assert!(!menu_sets("perf_overlay", true, false));
-        for key in ["hdr", "rt_ultra", "dlss_preset", "frame_warp", "dlss_nr"] {
+        for key in ["hdr", "rt_ultra", "frame_warp"] {
             assert!(menu_sets(key, false, false));
             assert!(!menu_sets(key, false, true));
             assert!(!menu_sets(key, true, true));
@@ -1324,17 +1283,11 @@ mod v070_ux_tests {
     }
 
     #[test]
-    fn ultrawide_and_dlss_preset_m_are_supported() {
+    fn ultrawide_is_supported() {
         assert!(is_native_ultrawide((2560, 1080)));
         assert!(is_native_ultrawide((3440, 1440)));
         assert!(!is_native_ultrawide((2560, 1440)));
 
-        let (_, _, normalize) = SHEET_VARS
-            .iter()
-            .find(|(key, _, _)| *key == "dlss_preset")
-            .expect("dlss_preset in SHEET_VARS");
-        assert_eq!(normalize("m"), Some("m"), "dlss_preset must allow preset M");
-        assert_eq!(normalize("k"), Some("k"));
     }
 }
 

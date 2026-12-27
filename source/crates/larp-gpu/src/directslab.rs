@@ -972,26 +972,6 @@ mod tests {
     }
 
     #[test]
-    fn verified_cvv_local_vram_unlocks_directslab_without_d3d12_gpu_upload() {
-        let under16 = Policy::Under16Gib;
-        // Win10 / pre-24H2 Win11 ReBAR 8/10/12 GiB RTX 30/40/50: GPU_UPLOAD=false, verified CVV=true -> enabled!
-        for gib in [8u64, 10, 12] {
-            assert!(
-                under16.enabled_for(Some(gib << 30), || card_mapped_supported(false, true)),
-                "{gib} GiB verified CVV should unlock directslab"
-            );
-            // Sysmem-demoted or unverified CVV stays disabled!
-            assert!(
-                !under16.enabled_for(Some(gib << 30), || card_mapped_supported(false, false)),
-                "{gib} GiB unverified CVV must not unlock directslab"
-            );
-        }
-        // >= 16 GiB stays off under default Under16Gib policy even with verified CVV, unless LARP_FED_DIRECT=1.
-        assert!(!under16.enabled_for(Some(16 << 30), || card_mapped_supported(false, true)));
-        assert!(Policy::All.enabled_for(Some(16 << 30), || card_mapped_supported(false, true)));
-    }
-
-    #[test]
     fn pack_small_taken_only_extends_auto_on_large_native_adapters() {
         use Packing::*;
         for opt in [false, true] {

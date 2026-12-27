@@ -670,13 +670,6 @@ mod tests {
         ((13.0_f64 / 12.0).powi(2) - 2.0 / n * singles + pairs / (n * n)).sqrt()
     }
 
-    fn dispersion(trained_on_halton: bool, phases: i32) -> f64 {
-        let points: Vec<_> = (0..phases as u32)
-            .map(|phase| phase_jitter(true, trained_on_halton, phase, phases).map(|v| f64::from(v) + 0.5))
-            .collect();
-        centered_discrepancy(&points)
-    }
-
     #[test]
     fn upscalers_keep_the_title_s_endless_sequence() {
         assert_eq!(phase_jitter(true, 0, 32), [0.0, 0.0]);
@@ -738,7 +731,7 @@ mod tests {
         [parameters.color, parameters.depth, parameters.vectors] = [&raw mut view; 3];
         let mut object: Object = unsafe { std::mem::zeroed() };
         let mut record = |viewport: i32| unsafe {
-            frame_of(&raw mut object, &raw mut view, &parameters, [0.0; 2], [false; 4], 0, read(viewport)).unwrap()
+            frame_of(&raw mut object, &raw mut view, &parameters, [0.0; 2], read(viewport)).unwrap()
         };
         let (even, odd) = (record(2), record(3));
         place(2, 21.0);

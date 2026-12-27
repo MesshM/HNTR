@@ -1622,34 +1622,20 @@ mod tests {
     #[test]
     fn upscaler_and_fg_classification_match_abi_ids() {
         assert_eq!(map_upscaler_id(crate::upscaling::OWN), UPSCALER_NATIVE);
-        assert_eq!(map_upscaler_id(crate::upscaling::DLSS), UPSCALER_DLSS_SR);
-        assert_eq!(map_upscaler_id(crate::upscaling::DLSS_RR), UPSCALER_DLSS_RR);
         assert_eq!(map_upscaler_id(crate::upscaling::FSR), UPSCALER_FSR);
         assert_eq!(map_upscaler_id(crate::upscaling::XESS), UPSCALER_XESS);
         assert_eq!(map_upscaler_id(crate::upscaling::DITTO), UPSCALER_DITTOSR);
 
         assert_eq!(
-            classify_fg_state(true, 4, 3, true, false, 0, 0, false, false, 0),
-            (FG_BACKEND_STREAMLINE, FG_HEALTH_ACTIVE, 4)
-        );
-        assert_eq!(
-            classify_fg_state(true, 1, 2, true, false, 0, 0, false, false, 0),
-            (FG_BACKEND_STREAMLINE, FG_HEALTH_FALLBACK, 1)
-        );
-        assert_eq!(
-            classify_fg_state(true, 1, 2, false, false, 0, 0, false, false, 0),
-            (FG_BACKEND_STREAMLINE, FG_HEALTH_PAUSED, 1)
-        );
-        assert_eq!(
-            classify_fg_state(false, 1, 0, false, true, 2, 1, true, false, 0),
+            classify_fg_state(true, 2, 1, true, false, 0),
             (FG_BACKEND_XEFG, FG_HEALTH_ACTIVE, 2)
         );
         assert_eq!(
-            classify_fg_state(false, 1, 0, false, false, 0, 0, false, true, 1),
+            classify_fg_state(false, 0, 0, false, true, 1),
             (FG_BACKEND_NATIVE, FG_HEALTH_ACTIVE, 2)
         );
         assert_eq!(
-            classify_fg_state(false, 1, 0, false, false, 0, 0, false, false, 0),
+            classify_fg_state(false, 0, 0, false, false, 0),
             (FG_BACKEND_OFF, FG_HEALTH_OFF, 1)
         );
     }

@@ -5,40 +5,10 @@ use windows::Win32::Graphics::Dxgi::{
 };
 use windows::core::{BOOL, Interface};
 
-/// NVIDIA GPU architecture generation detected from DXGI adapter description.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NvidiaGen {
-    Blackwell,
-    Ada,
-    Ampere,
-    Turing,
-    Older,
-}
-
-/// Classifies an NVIDIA DXGI adapter description into its architecture generation,
-/// preserving Turing (RTX 20) distinct from Ampere (RTX 30).
-pub fn classify_nvidia_gen(description: &str) -> NvidiaGen {
-    let upper = description.to_ascii_uppercase();
-    let has_ada = upper.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "ADA");
-    if (upper.contains("RTX 50") && !upper.contains("QUADRO")) || upper.contains("BLACKWELL") {
-        NvidiaGen::Blackwell
-    } else if has_ada || upper.contains("L40") || (upper.contains("RTX 40") && !upper.contains("QUADRO")) {
-        NvidiaGen::Ada
-    } else if upper.contains("RTX 30") || upper.contains("RTX A") {
-        NvidiaGen::Ampere
-    } else if upper.contains("RTX 20") || upper.contains("QUADRO RTX") || upper.contains("TITAN RTX") {
-        NvidiaGen::Turing
-    } else {
-        NvidiaGen::Older
-    }
-}
-
 /// What a standalone DXGI factory reports about the machine, read without creating a device.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DisplayFacts {
-    pub vendor_id: u32,
     pub dedicated_vram: u64,
-    pub nvidia_gen: Option<NvidiaGen>,
     pub hdr_capable: Option<bool>,
     pub vrr_capable: Option<bool>,
 }
@@ -46,7 +16,7 @@ pub struct DisplayFacts {
 /// The vendor and usable dedicated VRAM of the hardware adapter with the most VRAM.
 pub fn adapter_info() -> Option<(u32, u64)> {
     let factory = factory()?;
-    let (vendor, dedicated, _, _) = chosen_adapter(&factory)?;
+    let (vendor, dedicated, _) = chosen_adapter(&factory)?;
     Some((vendor, crate::cardmem::effective_dedicated_vram(dedicated)))
 }
 
@@ -54,11 +24,9 @@ pub fn adapter_info() -> Option<(u32, u64)> {
 /// before the D3D12 host exists. `None` means the probe could not confirm the capability.
 pub fn display_facts() -> Option<DisplayFacts> {
     let factory = factory()?;
-    let (vendor_id, dedicated, nvidia_gen, adapter) = chosen_adapter(&factory)?;
+    let (_, dedicated, adapter) = chosen_adapter(&factory)?;
     Some(DisplayFacts {
-        vendor_id,
         dedicated_vram: crate::cardmem::effective_dedicated_vram(dedicated),
-        nvidia_gen,
         hdr_capable: hdr_output(&adapter),
         vrr_capable: tearing(&factory),
     })
@@ -68,13 +36,9 @@ fn factory() -> Option<IDXGIFactory1> {
     unsafe { CreateDXGIFactory1().ok() }
 }
 
-fn chosen_adapter(factory: &IDXGIFactory1) -> Option<(u32, u64, Option<NvidiaGen>, IDXGIAdapter1)> {
+fn chosen_adapter(factory: &IDXGIFactory1) -> Option<(u32, u64, IDXGIAdapter1)> {
     let (desc, adapter) = preferred_adapter(factory)?;
-    let nvidia_gen = (desc.VendorId == 0x10DE).then(|| {
-        let len = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
-        classify_nvidia_gen(&String::from_utf16_lossy(&desc.Description[..len]))
-    });
-    Some((desc.VendorId, desc.DedicatedVideoMemory as u64, nvidia_gen, adapter))
+    Some((desc.VendorId, desc.DedicatedVideoMemory as u64, adapter))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

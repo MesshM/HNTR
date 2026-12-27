@@ -246,11 +246,10 @@ mod tests {
 profile = "custom"
 
 [graphics]
-upscaler = "dlss"
-ray_reconstruction = true
-fg_backend = "dlss_streamline"
+upscaler = "xess"
+fg_backend = "mvfg"
 fg_multiplier = "3x"
-latency_mode = "reflex_boost"
+latency_mode = "frame_warp"
 motion_blur = false
 tree_tessellation = true
 sharpening = 0.5
@@ -273,11 +272,10 @@ jump = { key = "space", hold = false }
     fn the_engine_view_carries_every_legacy_key_the_engine_reads() {
         let view = load(CANONICAL);
         let get = |section: &str, key: &str| view.get_str(section, key);
-        assert_eq!(get(GRAPHICS, "upscaler").as_deref(), Some("dlss-rr"));
-        assert_eq!(get(GRAPHICS, "frame_generator").as_deref(), Some("dlss"));
-        assert_eq!(get(GRAPHICS, "streamline").as_deref(), Some("on"));
+        assert_eq!(get(GRAPHICS, "upscaler").as_deref(), Some("xess"));
+        assert_eq!(get(GRAPHICS, "frame_generator").as_deref(), Some("mvfg"));
         assert_eq!(get(GRAPHICS, "frame_generation").as_deref(), Some("3x"));
-        assert_eq!(get(GRAPHICS, "reflex").as_deref(), Some("boost"));
+        assert_eq!(view.get_bool(GRAPHICS, "frame_warp"), Some(true));
         assert_eq!(view.get_bool(GRAPHICS, "tree_tessellation_enabled"), Some(true));
         assert_eq!(view.get_bool(GAME, "motion_blur"), Some(false));
         assert_eq!(get(GAME, "hdr_tonemap").as_deref(), Some("game"));
@@ -299,17 +297,15 @@ jump = { key = "space", hold = false }
     fn engine_edits_fold_back_into_canonical_keys_without_legacy_leftovers() {
         let mut view = load(CANONICAL);
         set_game_setting(&mut view, "frame_generation", "4x");
-        set_game_setting(&mut view, "reflex", "off");
-        set_game_setting(&mut view, "upscaler", "dlss");
+        set_game_setting(&mut view, "upscaler", "fsr");
         set_game_setting(&mut view, "hdr_tonemap", "renodrt");
         set_game_setting(&mut view, "motion_blur", "on");
         set_game_setting(&mut view, "tree_quality", "low");
         let saved = LmbDoc::parse(&save(&view));
         assert_eq!(text(&saved, GRAPHICS, "fg_multiplier").as_deref(), Some("4x"));
-        assert_eq!(text(&saved, GRAPHICS, "fg_backend").as_deref(), Some("dlss_streamline"));
-        assert_eq!(text(&saved, GRAPHICS, "latency_mode").as_deref(), Some("off"));
-        assert_eq!(text(&saved, GRAPHICS, "upscaler").as_deref(), Some("dlss"));
-        assert_eq!(text(&saved, GRAPHICS, "ray_reconstruction").as_deref(), Some("false"));
+        assert_eq!(text(&saved, GRAPHICS, "fg_backend").as_deref(), Some("mvfg"));
+        assert_eq!(text(&saved, GRAPHICS, "latency_mode").as_deref(), Some("frame_warp"));
+        assert_eq!(text(&saved, GRAPHICS, "upscaler").as_deref(), Some("fsr"));
         assert_eq!(text(&saved, "display", "hdr_tonemap").as_deref(), Some("renodrt"));
         assert_eq!(text(&saved, GRAPHICS, "motion_blur").as_deref(), Some("true"));
         assert_eq!(text(&saved, "raw_block", "tree_quality").as_deref(), Some("low"));
@@ -335,9 +331,9 @@ jump = { key = "space", hold = false }
     #[test]
     fn a_new_backend_choice_replaces_the_canonical_backend() {
         let mut view = load(CANONICAL);
-        view.set(GRAPHICS, "streamline", LmbValue::Str("off".to_owned()));
+        view.set(GRAPHICS, "frame_generator", LmbValue::Str("fsr".to_owned()));
         let saved = LmbDoc::parse(&save(&view));
-        assert_eq!(text(&saved, GRAPHICS, "fg_backend").as_deref(), Some("dlss_ngx"));
+        assert_eq!(text(&saved, GRAPHICS, "fg_backend").as_deref(), Some("fsr"));
         assert_eq!(text(&saved, GRAPHICS, "fg_multiplier").as_deref(), Some("3x"));
     }
 

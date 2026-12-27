@@ -1285,7 +1285,7 @@ mod tests {
     }
 
     #[test]
-    fn never_cull_is_armed_at_boot_only_for_ray_reconstruction() {
+    fn the_boot_reflection_rate_follows_only_its_variable() {
         use larp_gpu::upscaling;
         const CHILD: &str = "LARP_TEST_BOOT_FULL_RATE";
         if std::env::var_os(CHILD).is_none() {
@@ -1301,17 +1301,14 @@ mod tests {
             }
             return;
         }
-        let [stock, rr] = match std::env::var("LARP_RR_FULL_RATE").as_deref() {
-            Ok("0") => [None, None],
-            Ok("grid") => [Some(false), Some(false)],
-            _ => [None, Some(true)],
+        let stock = match std::env::var("LARP_RR_FULL_RATE").as_deref() {
+            Ok("grid") => Some(false),
+            _ => None,
         };
-        for other in [None, Some(upscaling::OWN), Some(upscaling::DLSS), Some(upscaling::FSR), Some(upscaling::DITTO), Some(upscaling::XESS)] {
+        for other in [None, Some(upscaling::OWN), Some(upscaling::FSR), Some(upscaling::DITTO), Some(upscaling::XESS)] {
             upscaling::ask_upscaler(other);
             assert_eq!(boot_full_rate(), stock, "{other:?}");
         }
-        upscaling::ask_upscaler(Some(upscaling::DLSS_RR));
-        assert_eq!(boot_full_rate(), rr);
     }
 
     #[test]
@@ -1502,227 +1499,6 @@ mod tests {
     }
 
     #[test]
-    fn each_pane_resolves_for_the_grid_its_own_row_gives_it() {
-        const HALF: [u32; 2] = [0x0E, 0x0F];
-        const FULL: [u32; 2] = [0x14, 0x16];
-        let _serial = title_guard::serial();
-        let picks = ResolvePicks::retail();
-        let base = picks.0.base;
-        unsafe {
-            for row in HALF_RATE_ROWS {
-                write(base, row + OPAQUE_GRID_SHIFT, [1u32; 3]);
-            }
-            assert!(!pick_resolves_by_pane(base), "the picks do not follow the grid yet");
-            assert_eq!(PANE_PICKS.load(Relaxed), 0);
-            assert!(pick_resolves_by_grid(base) && pick_resolves_by_pane(base));
-        }
-        for full in [[false, false], [true, false], [false, true], [true, true]] {
-            for (shift, full) in PANE_GRID_SHIFTS.into_iter().zip(full) {
-                for row in HALF_RATE_ROWS {
-                    unsafe { write(base, row + shift, u8::from(!full)) };
-                }
-            }
-            for (upscale, tier) in [(0, 0), (1, 0), (0, 1), (1, 2), (0, 3), (1, 3)] {
-                let _ = picks.passes(upscale, tier);
-                            let expected: [u32; 2] = std::array::from_fn(|pane| if full[pane] || tier == 3 { FULL } else { HALF }[pane]);
-                assert_eq!(picks.passes(upscale, tier), expected, "{full:?} tier {tier} opaque upscale {upscale}");
-            }
-        }
-        testing::forget_panes();
-    }
-
-    fn in_a_child_of_its_own() -> bool {
-        const CHILD: &str = "LARP_TEST_PANE_RATES";
-        if std::env::var_os(CHILD).is_some() {
-            return false;
-        }
-        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-        child.args(["--exact", std::thread::current().name().unwrap()]).env(CHILD, "1");
-        for cut in ["LARP_RR_GLASS_CUT", "LARP_RR_WATER_CUT"] {
-            child.env(cut, "0");
-        }
-        let output = child.output().unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
-        true
-    }
-
-    fn ray_reconstruction(on: bool) {
-        use larp_gpu::upscaling;
-        upscaling::ask_upscaler(Some(if on { upscaling::DLSS_RR } else { upscaling::OWN }));
-        assert_eq!(upscaling::rr_requested(), on);
-    }
-
-    const HALF_ROWS: [u32; 4] = [1, 1, 1, 0];
-    const FULL_ROWS: [u32; 4] = [0; 4];
-
-    #[test]
-    fn each_pane_cut_flips_its_own_rows_at_the_reset_and_gives_the_stock_bytes_back() {
-        if in_a_child_of_its_own() {
-            return;
-        }
-        use larp_gpu::rrhit::{set_glass_cut_enabled, set_water_cut_enabled};
-        let title = testing::ReflectionTitle::booted(None);
-        ray_reconstruction(true);
-        ask_reflection_rate(Some(ReflectionRate::Half)).unwrap();
-        let opaque = title.rows().0.map(|row| row[0]);
-        let shifts = |full: [bool; PANES]| full.map(|full| if full { FULL_ROWS } else { HALF_ROWS });
-        let mut running = [false; PANES];
-        assert_eq!(title.pane_shifts(), shifts(running));
-        for wanted in [[true, false], [true, true], [false, true], [false, false], [true, true], [false, false]] {
-            set_glass_cut_enabled(wanted[0]);
-            set_water_cut_enabled(wanted[1]);
-            assert_eq!(title.pane_shifts(), shifts(running), "nothing changes before the title's reset");
-            assert_eq!([0, 1].map(pane_rate_pending), [0, 1].map(|pane| wanted[pane] != running[pane]));
-            title.frame_reset();
-            assert_eq!(title.pane_shifts(), shifts(wanted));
-            assert_eq!(panes_full_rate(), wanted);
-            assert_eq!([0, 1].map(pane_rate_pending), [true; PANES], "the targets are not made yet");
-            assert_eq!([0, 1].map(pane_cut_runs), [false; PANES]);
-            panes_recreated(wanted);
-            assert_eq!([0, 1].map(pane_rate_pending), [false; PANES]);
-            assert_eq!([0, 1].map(pane_cut_runs), wanted);
-            assert_eq!(title.rows().0.map(|row| row[0]), opaque, "the opaque rate is its own");
-            assert_eq!(reflection_rate(), ReflectionRate::Half);
-            running = wanted;
-        }
-        ray_reconstruction(false);
-    }
-
-    #[test]
-    fn the_opaque_rate_leaves_the_panes_alone() {
-        if in_a_child_of_its_own() {
-            return;
-        }
-        let title = testing::ReflectionTitle::booted(None);
-        ray_reconstruction(true);
-        larp_gpu::rrhit::set_water_cut_enabled(true);
-        for rate in [ReflectionRate::Full, ReflectionRate::Half, ReflectionRate::Grid, ReflectionRate::Half] {
-            ask_reflection_rate(Some(rate)).unwrap();
-            title.recreates();
-            assert_eq!(title.pane_shifts(), [HALF_ROWS, FULL_ROWS], "{rate:?}");
-            assert_eq!(reflection_rate(), rate);
-        }
-        ray_reconstruction(false);
-    }
-
-    #[test]
-    fn panes_take_the_full_rate_only_under_ray_reconstruction_in_both_boot_orders() {
-        if in_a_child_of_its_own() {
-            return;
-        }
-        for rr_first in [true, false] {
-            let title = testing::ReflectionTitle::booted(None);
-            larp_gpu::rrhit::set_glass_cut_enabled(true);
-            for rr in [rr_first, !rr_first, rr_first, !rr_first] {
-                ray_reconstruction(rr);
-                title.recreates();
-                assert_eq!(title.pane_shifts(), [if rr { FULL_ROWS } else { HALF_ROWS }, HALF_ROWS], "RR first {rr_first}, RR {rr}");
-                assert!(pane_cut_runs(0) && !pane_rate_pending(0));
-            }
-        }
-        ray_reconstruction(false);
-    }
-
-    #[test]
-    fn a_pane_whose_targets_do_not_match_is_not_acknowledged() {
-        if in_a_child_of_its_own() {
-            return;
-        }
-        let title = testing::ReflectionTitle::booted(None);
-        ray_reconstruction(true);
-        larp_gpu::rrhit::set_glass_cut_enabled(true);
-        title.frame_reset();
-        panes_recreated([false; PANES]);
-        assert!(!pane_rate_pending(0) && !pane_cut_runs(0));
-        ray_reconstruction(false);
-    }
-
-    #[test]
-    fn a_pane_seen_whole_after_its_recreation_runs_only_while_its_full_rate_is_taken() {
-        if in_a_child_of_its_own() {
-            return;
-        }
-        let title = testing::ReflectionTitle::booted(None);
-        ray_reconstruction(true);
-        larp_gpu::rrhit::set_glass_cut_enabled(true);
-        pane_seen_whole(0);
-        assert!(!pane_cut_runs(0), "the reset has not taken the rate");
-        title.frame_reset();
-        pane_seen_whole(0);
-        assert!(!pane_cut_runs(0) && pane_rate_pending(0), "a resolve of the old targets proves nothing");
-        panes_recreated([false; PANES]);
-        assert_eq!(panes_short_of_full_rate(), [true, false]);
-        pane_seen_whole(1);
-        assert_eq!([0, 1].map(pane_cut_runs), [false; PANES]);
-        pane_seen_whole(0);
-        assert_eq!([0, 1].map(pane_cut_runs), [true, false]);
-        assert_eq!(panes_short_of_full_rate(), [false; PANES]);
-        larp_gpu::rrhit::set_glass_cut_enabled(false);
-        title.recreates();
-        pane_seen_whole(0);
-        larp_gpu::rrhit::set_glass_cut_enabled(true);
-        assert!(!pane_cut_runs(0) && pane_rate_pending(0));
-        ray_reconstruction(false);
-    }
-
-    #[test]
-    fn pane_rates_are_refused_on_an_image_that_is_not_retail() {
-        if in_a_child_of_its_own() {
-            return;
-        }
-        let _serial = title_guard::serial();
-        ray_reconstruction(true);
-        let rows: Vec<(usize, u8)> = PANE_GRID_SHIFTS
-            .into_iter()
-            .flat_map(|shift| HALF_RATE_ROWS.map(|row| (row + shift, 2)).into_iter().chain([(Q3 + shift, 1)]))
-            .collect();
-        let code = GRID_SHIFT_READS.into_iter().flat_map(|(at, code)| (0..code.len()).map(move |i| (at + i, !code[i])));
-        for (at, other) in rows.into_iter().chain(code) {
-            let mock = title_guard::Guarded::new(0x0880_0000);
-            let base = mock.base;
-            unsafe {
-                testing::retail_grid_shifts(base);
-                assert!(stock_panes(base).is_some());
-                write(base, at, other);
-                BASE.store(base, Relaxed);
-                assert!(pick_resolves_by_grid(base));
-                observe_pane_recreation();
-                arm_pane_rates(base, true, true, true);
-                larp_gpu::rrhit::set_glass_cut_enabled(true);
-                larp_gpu::rrhit::set_water_cut_enabled(true);
-                let before = PANE_GRID_SHIFTS.map(|shift| HALF_RATE_ROWS.map(|row| read::<u32>(base, row + shift)));
-                on_sr_reset(std::ptr::null_mut());
-                assert_eq!(PANE_GRID_SHIFTS.map(|shift| HALF_RATE_ROWS.map(|row| read::<u32>(base, row + shift))), before);
-                assert_eq!(read::<[u8; 7]>(base, ALPHA_RESOLVE_PICK), compare_global_byte(ALPHA_RESOLVE_PICK, GI_TIER, FULL_GRID_TIER));
-            }
-            assert!(!pane_rate_pending(0) && !pane_cut_runs(0), "{at:#x}");
-            testing::forget_panes();
-            BASE.store(0, Relaxed);
-        }
-        ray_reconstruction(false);
-    }
-
-    #[test]
-    fn pane_rates_need_every_hook() {
-        let _serial = title_guard::serial();
-        for missing in 0..4 {
-            let mock = title_guard::Guarded::new(0x0880_0000);
-            let [observed, reset, destroy, by_grid] = std::array::from_fn(|hook| hook != missing);
-            unsafe {
-                testing::retail_grid_shifts(mock.base);
-                assert!(pick_resolves_by_grid(mock.base));
-                if observed {
-                    observe_pane_recreation();
-                }
-                arm_pane_rates(mock.base, reset, destroy, by_grid);
-            }
-            assert!(!PANES_ARMED.load(Relaxed) && PANE_PICKS.load(Relaxed) == 0, "{missing}");
-            testing::forget_panes();
-        }
-    }
-
-    #[test]
     fn the_resolve_picks_are_left_alone_on_code_that_is_not_retail() {
         let _serial = title_guard::serial();
         let picks = ResolvePicks::retail();
@@ -1880,27 +1656,10 @@ pub(crate) mod testing {
                 write(base, row + OPAQUE_GRID_SHIFT, [1u32; 3]);
             }
             write(base, super::Q3 + OPAQUE_GRID_SHIFT, [0u32; 3]);
-            for (at, code) in GRID_SHIFT_READS {
-                std::ptr::copy_nonoverlapping(code.as_ptr(), (base + at) as *mut u8, code.len());
-            }
             for site in [ALPHA_RESOLVE_PICK, WATER_RESOLVE_PICK] {
                 write(base, site, compare_global_byte(site, SR_UPSCALE, 0));
             }
         }
-    }
-
-    pub(crate) fn forget_panes() {
-        *STOCK_PANES.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        PANES_ARMED.store(false, Release);
-        PANES_OBSERVED.store(false, Release);
-        PANE_PICKS.store(0, Release);
-        PANE_RATES_ASKED.store(0, Release);
-        for (full, grid) in PANES_FULL_RATE.iter().zip(&PANE_GRIDS) {
-            full.store(false, Release);
-            grid.store(PaneGrid::Half as u8, Release);
-        }
-        larp_gpu::rrhit::set_glass_cut_enabled(false);
-        larp_gpu::rrhit::set_water_cut_enabled(false);
     }
 
     pub(crate) struct ReflectionTitle {
@@ -1934,8 +1693,6 @@ pub(crate) mod testing {
                 BASE.store(mock.base, Relaxed);
                 assert!(pick_resolves_by_grid(mock.base));
                 arm_full_rate(mock.base, asked, true, true);
-                observe_pane_recreation();
-                arm_pane_rates(mock.base, true, true, true);
             }
             Self { mock, _serial: serial }
         }
@@ -1946,14 +1703,6 @@ pub(crate) mod testing {
 
         pub(crate) fn recreates(&self) {
             self.frame_reset();
-            let row = [HALF_RATE_ROWS[0], HALF_RATE_ROWS[1], HALF_RATE_ROWS[2], super::Q3]
-                [unsafe { read::<i32>(self.mock.base, GI_TIER) } as usize];
-            panes_recreated(PANE_GRID_SHIFTS.map(|shift| unsafe { read::<u8>(self.mock.base, row + shift) } == 0));
-        }
-
-        pub(crate) fn pane_shifts(&self) -> [[u32; 4]; PANES] {
-            let [low, medium, high] = HALF_RATE_ROWS;
-            PANE_GRID_SHIFTS.map(|shift| [low, medium, high, super::Q3].map(|row| unsafe { read(self.mock.base, row + shift) }))
         }
 
         pub(crate) fn tile_lists(&self) -> [[u64; 3]; 4] {
@@ -1981,7 +1730,6 @@ pub(crate) mod testing {
     impl Drop for ReflectionTitle {
         fn drop(&mut self) {
             *STOCK_ROWS.lock().unwrap_or_else(|e| e.into_inner()) = None;
-            forget_panes();
             ASKED_RATE.store(0, Release);
             RUNNING_RATE.store(0, Release);
             FULL_RATE.store(false, Relaxed);

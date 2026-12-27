@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use larp_game::settings::{BLOCK_SIZE, SETTINGS, Target};
-use larp_settings_core::pipeline::{GpuVendor, NvidiaArch, PipelineIntent, SystemCaps, resolve_pipeline};
+use larp_settings_core::pipeline::{PipelineIntent, SystemCaps, resolve_pipeline};
 use larp_settings_core::registry::{Backend, BlockKind, Kind, RAW_BLOCK_REGISTRY, REGISTRY, RawBlockDef, SettingDef, Surface};
 use larp_settings_core::toml::{LmbDoc, LmbValue, parse_tolerant_bool};
 
@@ -12,17 +12,8 @@ use super::{Opt, State, boot, file, state, store};
 pub(super) type Observation = BTreeMap<String, String>;
 
 pub(super) const ALL_CAPS: SystemCaps = SystemCaps {
-    gpu_vendor: GpuVendor::Nvidia,
-    nvidia_arch: NvidiaArch::Blackwell50,
-    vram_mib: 32768,
-    hags_enabled: true,
-    has_streamline_dll: true,
-    has_dlssg_dll: true,
-    has_mfg_unlocker_dll: true,
-    has_sm86_fg_dll: true,
+    vram_mib: 16384,
     has_xess_fg_dll: true,
-    has_dlss5_fp8: true,
-    has_dlss5_fp16: true,
     hdr_capable: true,
     vrr_capable: true,
     refresh_hz: Some(240),
@@ -32,20 +23,9 @@ pub(super) const LAUNCHER_UI_ONLY: &[&str] = &["updates.check_on_startup", "upda
 /// Genuine metadata/preset-selector rows: selecting one in F10 stamps the preset's
 /// quality keys, whereas on boot the individual quality keys drive engine state.
 pub(super) const METADATA_SELECTOR_ROWS: &[&str] = &["meta.profile"];
-pub(super) const VALUES_WITHOUT_A_RUNTIME_EFFECT: &[&str] = &["graphics.shader_replace=on", "graphics.sm86_fg_hud=true"];
+pub(super) const VALUES_WITHOUT_A_RUNTIME_EFFECT: &[&str] = &["graphics.shader_replace=on"];
 
-const NR_ON: &[(&str, &str, &str)] = &[("graphics", "dlss_nr", "true")];
-
-const SM86_AT_SIX: &[(&str, &str, &str)] = &[("graphics", "sm86_fg", "on"), ("graphics", "fg_multiplier", "6x")];
-
-const PREREQUISITES: &[(&str, &[(&str, &str, &str)])] = &[
-    ("sm86_fg_engine", SM86_AT_SIX),
-    ("dlss_nr_intensity", NR_ON),
-    ("dlss_nr_structure", NR_ON),
-    ("dlss_nr_tone", NR_ON),
-    ("dlss_nr_skin", NR_ON),
-    ("dlss_nr_build", NR_ON),
-];
+const PREREQUISITES: &[(&str, &[(&str, &str, &str)])] = &[];
 
 pub(super) fn typed(def: &SettingDef, text: &str) -> Option<LmbValue> {
     match def.kind {
@@ -193,7 +173,6 @@ pub(super) fn observe(text: &str) -> Observation {
     seen.insert("plan auto_vrr".into(), plan.auto_vrr.to_string());
     seen.insert("plan stream_budget_mb".into(), format!("{:?}", plan.stream_budget_mb));
     seen.insert("plan card_budget_mb".into(), format!("{:?}", plan.card_budget_mb));
-    seen.insert("plan skodar_at_start".into(), plan.skodar_at_start.to_string());
     let games = lmb_config::read_game_settings(&doc);
     seen.extend(games.iter().map(|(key, value)| (format!("game {key}"), value.clone())));
     seen.extend(lmb_config::read_menu_values(&doc).into_iter().map(|(key, value)| (format!("menu {key}"), value)));
@@ -206,7 +185,7 @@ pub(super) fn observe(text: &str) -> Observation {
     }
     let effective = resolve_pipeline(&PipelineIntent::from_lmb(&canonical), &ALL_CAPS);
     seen.insert("pipeline".into(), effective.format_boot_receipt());
-    let pipeline_env = boot::pipeline_env(&effective, Path::new("C:/larp-contract-missing"), None);
+    let pipeline_env = boot::pipeline_env(&effective);
     seen.extend(pipeline_env.iter().map(|(var, value)| (format!("pipeline {var}"), value.clone())));
     seen.extend(applied(&games, &pipeline_env));
     seen.insert("load depth_of_field".into(), format!("{:?}", doc.get_bool("graphics", "depth_of_field")));
