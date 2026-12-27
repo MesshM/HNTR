@@ -1166,9 +1166,10 @@ impl Recording {
         self.done.load(Acquire)
     }
 
-    /// Marks it as one a submission waits for, with its place if it had none.
-    fn require(&self) {
-        if self.submitted_at.load(Relaxed) == 0 {
+    /// Marks it as one a submission waits for; with [`Pick::Oldest`], which
+    /// alone reads it, gives it its place if it had none.
+    fn require(&self, pick: Pick) {
+        if pick == Pick::Oldest && self.submitted_at.load(Relaxed) == 0 {
             let place = SUBMITTED.fetch_add(1, Relaxed) + 1;
             let _ = self.submitted_at.compare_exchange(0, place, Relaxed, Relaxed);
         }
@@ -1861,7 +1862,7 @@ pub(crate) fn submitted(lists: &[This], graphics: bool) -> Vec<This> {
                 && !r.done()
             {
                 priority.get_or_insert_with(Submission::begin);
-                r.require();
+                r.require(pick);
             }
         }
     }
@@ -1875,7 +1876,7 @@ pub(crate) fn submitted(lists: &[This], graphics: bool) -> Vec<This> {
         let mut front = locked_front(l);
         if prioritize && let Some(r) = &front.recording && !r.done() {
             priority.get_or_insert_with(Submission::begin);
-            r.require();
+            r.require(pick);
         }
         front.close();
         front.submitted = true;
@@ -3780,7 +3781,7 @@ mod pick_tests {
         // ready queue the other way round.
         let (small, big, compute) = (recording(0, 10), recording(0, 1000), recording(2, 1));
         for rec in [&small, &big, &compute] {
-            rec.require();
+            rec.require(Pick::Oldest);
         }
         let unrequired = recording(0, 5000);
         let order = |pick: Pick| {
@@ -3798,19 +3799,29 @@ mod pick_tests {
     #[test]
     fn a_recording_keeps_the_place_it_was_first_given() {
         let (first, second) = (recording(0, 1), recording(0, 1));
-        first.require();
-        second.require();
+        first.require(Pick::Oldest);
+        second.require(Pick::Oldest);
         let place = first.submitted_at.load(Relaxed);
-        first.require();
+        first.require(Pick::Oldest);
         assert_eq!(first.submitted_at.load(Relaxed), place);
         assert!(second.submitted_at.load(Relaxed) > place);
+    }
+
+    #[test]
+    fn without_oldest_first_no_place_is_given() {
+        for pick in [Pick::Largest, Pick::Queued] {
+            let rec = recording(0, 1);
+            rec.require(pick);
+            assert!(rec.required.load(Acquire));
+            assert_eq!(rec.submitted_at.load(Relaxed), 0, "{pick:?}");
+        }
     }
 
     #[test]
     fn oldest_first_sorts_what_a_submission_waits_for_by_its_place() {
         let (small, big, compute) = (recording(0, 10), recording(0, 1000), recording(2, 1));
         for rec in [&small, &big, &compute] {
-            rec.require();
+            rec.require(Pick::Oldest);
         }
         let queue = Mutex::new(ReadyQueue::new());
         let mut pending = vec![small.clone(), big.clone(), compute.clone()];
