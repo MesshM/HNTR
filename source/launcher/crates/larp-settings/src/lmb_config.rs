@@ -22,10 +22,8 @@ pub const CANONICAL_GAME_KEYS: &[&str] = &[
     "resolution",
     "upscaler",
     "upscaler_mode",
-    "rr_mode",
     "frame_generator",
     "frame_generation",
-    "reflex",
     "frame_rate",
     "vram_limit",
     "depth_of_field",
@@ -68,7 +66,6 @@ pub fn normalize_upscaler_mode(raw: &str) -> String {
     }
 }
 
-pub const RR_RT_BLEND_RETIRED: &str = "off";
 
 pub fn normalize_ui_half(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
@@ -209,24 +206,13 @@ fn default_sharpen_mode() -> String {
 pub struct GraphicsConfig {
     pub upscaler: String,
     pub upscaler_mode: String,
-    pub rr_mode: String,
-    pub dlss_preset: String,
     #[serde(default = "default_sharpen_mode")]
     pub sharpen_mode: String,
     pub frame_generator: String,
     pub frame_generation: String,
-    pub streamline: String,
-    pub mfg_unlocker: String,
     pub xess_fg: String,
-    pub reflex: String,
     pub frame_warp: String,
     pub frame_warp_with_fg: bool,
-    pub dlss_nr: bool,
-    pub dlss_nr_build: String,
-    pub dlss_nr_intensity: u32,
-    pub dlss_nr_structure: u32,
-    pub dlss_nr_tone: u32,
-    pub dlss_nr_skin: u32,
     pub rt_ultra: String,
     pub rt_gi_ultra: bool,
     pub depth_of_field: bool,
@@ -236,7 +222,6 @@ pub struct GraphicsConfig {
     pub movies: String,
     pub tree_tessellation_enabled: bool,
     pub hair_tile_shadows: bool,
-    pub rr_rt_blend: String,
     pub aniso_16: bool,
     pub weather_fix: bool,
     #[serde(default = "default_true")]
@@ -258,25 +243,14 @@ pub struct GraphicsConfig {
 impl Default for GraphicsConfig {
     fn default() -> Self {
         Self {
-            upscaler: "dlss".into(),
+            upscaler: "fsr".into(),
             upscaler_mode: "quality".into(),
-            rr_mode: "default".into(),
-            dlss_preset: "default".into(),
             sharpen_mode: default_sharpen_mode(),
-            frame_generator: "dlss".into(),
+            frame_generator: "auto".into(),
             frame_generation: "off".into(),
-            streamline: "auto".into(),
-            mfg_unlocker: "auto".into(),
             xess_fg: "auto".into(),
-            reflex: "on".into(),
             frame_warp: "off".into(),
             frame_warp_with_fg: false,
-            dlss_nr: false,
-            dlss_nr_build: "auto".into(),
-            dlss_nr_intensity: 100,
-            dlss_nr_structure: 50,
-            dlss_nr_tone: 50,
-            dlss_nr_skin: 50,
             rt_ultra: "off".into(),
             rt_gi_ultra: false,
             depth_of_field: true,
@@ -286,7 +260,6 @@ impl Default for GraphicsConfig {
             movies: "off".into(),
             tree_tessellation_enabled: false,
             hair_tile_shadows: true,
-            rr_rt_blend: RR_RT_BLEND_RETIRED.into(),
             aniso_16: true,
             weather_fix: true,
             rain_fix: true,
@@ -761,23 +734,12 @@ impl LmbConfig {
         out.section("graphics");
         write_str(out, "upscaler", &copy.graphics.upscaler);
         write_str(out, "upscaler_mode", &copy.graphics.upscaler_mode);
-        write_str(out, "rr_mode", &copy.graphics.rr_mode);
-        write_str(out, "dlss_preset", &copy.graphics.dlss_preset);
         write_str(out, "sharpen_mode", &copy.graphics.sharpen_mode);
         write_str(out, "frame_generator", &copy.graphics.frame_generator);
         write_str(out, "frame_generation", &copy.graphics.frame_generation);
-        write_str(out, "streamline", &copy.graphics.streamline);
-        write_str(out, "mfg_unlocker", &copy.graphics.mfg_unlocker);
         write_str(out, "xess_fg", &copy.graphics.xess_fg);
-        write_str(out, "reflex", &copy.graphics.reflex);
         write_str(out, "frame_warp", &copy.graphics.frame_warp);
         write_bool(out, "frame_warp_with_fg", copy.graphics.frame_warp_with_fg);
-        write_bool(out, "dlss_nr", copy.graphics.dlss_nr);
-        write_str(out, "dlss_nr_build", &copy.graphics.dlss_nr_build);
-        write_u32(out, "dlss_nr_intensity", copy.graphics.dlss_nr_intensity);
-        write_u32(out, "dlss_nr_structure", copy.graphics.dlss_nr_structure);
-        write_u32(out, "dlss_nr_tone", copy.graphics.dlss_nr_tone);
-        write_u32(out, "dlss_nr_skin", copy.graphics.dlss_nr_skin);
         write_str(out, "rt_ultra", &copy.graphics.rt_ultra);
         write_bool(out, "rt_gi_ultra", copy.graphics.rt_gi_ultra);
         write_bool(out, "depth_of_field", copy.graphics.depth_of_field);
@@ -791,7 +753,6 @@ impl LmbConfig {
             copy.graphics.tree_tessellation_enabled,
         );
         write_bool(out, "hair_tile_shadows", copy.graphics.hair_tile_shadows);
-        write_str(out, "rr_rt_blend", &copy.graphics.rr_rt_blend);
         write_bool(out, "aniso_16", copy.graphics.aniso_16);
         write_bool(out, "weather_fix", copy.graphics.weather_fix);
         write_bool(out, "rain_fix", copy.graphics.rain_fix);
@@ -955,19 +916,7 @@ impl LmbConfig {
         const HELPFUL_OVERRIDES: &[(&str, &str)] = &[
             (
                 "LARP_TEXTURE_BIAS",
-                "# RR FLICKER: texture bias defaults to the NVIDIA DLSS curve (auto). Uncomment for the softer Nyquist curve:\n# LARP_TEXTURE_BIAS = \"nyquist\"\n",
-            ),
-            (
-                "LARP_DLSS_RR_PRESET",
-                "# LARP_DLSS_RR_PRESET = \"d\"       # try \"d\" or \"e\" if default RR model shimmers\n",
-            ),
-            (
-                "LARP_RR_HIT_DISTANCE",
-                "# LARP_RR_HIT_DISTANCE = \"0\"      # disables reflection hit-distance guide for RR\n",
-            ),
-            (
-                "LARP_DLSS_JITTER_32",
-                "# LARP_DLSS_JITTER_32 = \"0\"       # disables 32-phase jitter if distant lights shimmer\n",
+                "# Texture bias defaults to the upscaler guide curve (auto). Uncomment for the softer Nyquist curve:\n# LARP_TEXTURE_BIAS = \"nyquist\"\n",
             ),
             (
                 "LARP_OVERLAY_LEGACY",
@@ -1350,9 +1299,6 @@ impl LmbConfig {
         if self.graphics.frame_warp != previous.graphics.frame_warp {
             changes.push(format!("frame_warp -> {}", self.graphics.frame_warp));
         }
-        if self.graphics.dlss_nr != previous.graphics.dlss_nr {
-            changes.push(format!("dlss_nr -> {}", self.graphics.dlss_nr));
-        }
         if self.controls.preset != previous.controls.preset {
             changes.push(format!("controls -> {}", self.controls.preset));
         }
@@ -1528,12 +1474,13 @@ impl LmbConfig {
                 }
             },
             "graphics" => match lower_key.as_str() {
-                "upscaler" => self.graphics.upscaler = as_string(&val).to_ascii_lowercase(),
+                "upscaler" => {
+                    let v = as_string(&val).to_ascii_lowercase();
+                    self.graphics.upscaler = if v.starts_with("dlss") { "fsr".into() } else { v };
+                }
                 "upscaler_mode" => {
                     self.graphics.upscaler_mode = normalize_upscaler_mode(&as_string(&val))
                 }
-                "rr_mode" => self.graphics.rr_mode = as_string(&val).to_ascii_lowercase(),
-                "dlss_preset" => self.graphics.dlss_preset = as_string(&val).to_ascii_lowercase(),
                 "sharpen_mode" => {
                     let mode = as_string(&val).trim().to_ascii_lowercase();
                     if matches!(mode.as_str(), "nis" | "cas") {
@@ -1542,47 +1489,23 @@ impl LmbConfig {
                 }
                 "frame_generator" => {
                     let v = as_string(&val).to_ascii_lowercase();
-                    self.graphics.frame_generator = if v == "skodar" { "dlss".into() } else { v };
+                    self.graphics.frame_generator = match v.as_str() {
+                        "skodar" | "dlss" => "auto".into(),
+                        _ => v,
+                    };
                 }
+                // NVIDIA-only settings of older files.
+                "rr_mode" | "rr_rt_blend" | "dlss_preset" | "streamline" | "mfg_unlocker"
+                | "reflex" | "dlss_nr" | "dlss_nr_build" | "dlss_nr_intensity"
+                | "dlss_nr_structure" | "dlss_nr_tone" | "dlss_nr_skin" => {}
                 "frame_generation" => {
                     self.graphics.frame_generation = as_string(&val).to_ascii_lowercase()
                 }
-                "streamline" => self.graphics.streamline = as_string(&val).to_ascii_lowercase(),
-                "mfg_unlocker" => self.graphics.mfg_unlocker = as_string(&val).to_ascii_lowercase(),
                 "xess_fg" => self.graphics.xess_fg = as_string(&val).to_ascii_lowercase(),
-                "reflex" => self.graphics.reflex = as_string(&val).to_ascii_lowercase(),
                 "frame_warp" => self.graphics.frame_warp = as_string(&val).to_ascii_lowercase(),
                 "frame_warp_with_fg" => {
                     if let Some(b) = as_bool(&val) {
                         self.graphics.frame_warp_with_fg = b;
-                    }
-                }
-                "dlss_nr" => {
-                    if let Some(b) = as_bool(&val) {
-                        self.graphics.dlss_nr = b;
-                    }
-                }
-                "dlss_nr_build" => {
-                    self.graphics.dlss_nr_build = as_string(&val).to_ascii_lowercase()
-                }
-                "dlss_nr_intensity" => {
-                    if let Some(n) = as_u32(&val) {
-                        self.graphics.dlss_nr_intensity = n;
-                    }
-                }
-                "dlss_nr_structure" => {
-                    if let Some(n) = as_u32(&val) {
-                        self.graphics.dlss_nr_structure = n;
-                    }
-                }
-                "dlss_nr_tone" => {
-                    if let Some(n) = as_u32(&val) {
-                        self.graphics.dlss_nr_tone = n;
-                    }
-                }
-                "dlss_nr_skin" => {
-                    if let Some(n) = as_u32(&val) {
-                        self.graphics.dlss_nr_skin = n;
                     }
                 }
                 "rt_ultra" => self.graphics.rt_ultra = as_string(&val).to_ascii_lowercase(),
@@ -1618,7 +1541,6 @@ impl LmbConfig {
                         self.graphics.hair_tile_shadows = b;
                     }
                 }
-                "rr_rt_blend" => self.graphics.rr_rt_blend = RR_RT_BLEND_RETIRED.into(),
                 "aniso_16" => {
                     if let Some(b) = as_bool(&val) {
                         self.graphics.aniso_16 = b;
@@ -3284,7 +3206,7 @@ future_ui_flag = \"keep\"\n";
         let out = cfg.serialize();
         assert!(out.contains("rr_rt_blend = \"off\""));
         assert!(out.contains(
-            "# RR FLICKER: texture bias defaults to the NVIDIA DLSS curve (auto). Uncomment for the softer Nyquist curve:\n# LARP_TEXTURE_BIAS = \"nyquist\"\n"
+            "# Texture bias defaults to the upscaler guide curve (auto). Uncomment for the softer Nyquist curve:\n# LARP_TEXTURE_BIAS = \"nyquist\"\n"
         ));
         assert!(!out.contains("# LARP_TEXTURE_BIAS = \"nvidia\""));
         assert!(out.contains("# LARP_DLSS_RR_PRESET = \"d\""));

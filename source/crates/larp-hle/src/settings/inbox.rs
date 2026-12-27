@@ -2989,7 +2989,7 @@ bad_line_without_equals
         assert_eq!(REGISTRY.len(), 99);
         assert_eq!(live_count, 62);
         assert_eq!(reset_count, 16);
-        assert_eq!(restart_count, 19);
+        assert_eq!(restart_count, 21);
 
         for def in REGISTRY {
             let full = format!("{}.{}", def.section, def.key);

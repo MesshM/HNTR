@@ -16,6 +16,7 @@ const SECTIONS: &[&str] = &[
     "controls.bindings",
     "ui",
     "launcher",
+    "addons",
     "updates",
     "mods",
     "achievements",
@@ -83,32 +84,16 @@ impl LmbConfig {
             }
         }
         let intent = PipelineIntent::from_lmb(&doc);
-        if intent.ray_reconstruction && cfg.graphics.upscaler == "dlss" {
-            cfg.graphics.upscaler = "dlss-rr".into();
-        }
         cfg.graphics.frame_generation = intent.fg_multiplier.as_str().into();
-        let (generator, streamline) = match intent.fg_backend {
-            FgBackend::Auto => ("dlss", "auto"),
-            FgBackend::Off => ("off", "auto"),
-            FgBackend::DlssStreamline => ("dlss", "on"),
-            FgBackend::DlssNgx => ("dlss", "off"),
-            FgBackend::Fsr => ("fsr", "auto"),
-            FgBackend::Xess => ("xess", "auto"),
-            FgBackend::Mvfg => ("mvfg", "auto"),
-        };
-        cfg.graphics.frame_generator = generator.into();
-        cfg.graphics.streamline = streamline.into();
+        cfg.graphics.frame_generator = intent.fg_backend.as_str().into();
         if intent.fg_backend == FgBackend::Xess {
             cfg.graphics.xess_fg = intent.fg_multiplier.as_str().into();
         }
-        let (reflex, warp) = match intent.latency_mode {
-            LatencyMode::Off => ("off", "off"),
-            LatencyMode::Reflex => ("on", "off"),
-            LatencyMode::ReflexBoost => ("boost", "off"),
-            LatencyMode::FrameWarp => ("on", "on"),
-        };
-        cfg.graphics.reflex = reflex.into();
-        cfg.graphics.frame_warp = warp.into();
+        cfg.graphics.frame_warp = match intent.latency_mode {
+            LatencyMode::Off => "off",
+            LatencyMode::FrameWarp => "on",
+        }
+        .into();
 
         // These values are still read by legacy launcher services and reports.
         for def in REGISTRY.iter().filter(|def| {

@@ -5,7 +5,7 @@
 //! settings (`[launcher] allow_custom_binary`, path overrides).
 
 use crate::lmb_config::{
-    CANONICAL_GAME_KEYS, LmbConfig, RR_RT_BLEND_RETIRED, TomlValue, normalize_ui_half,
+    CANONICAL_GAME_KEYS, LmbConfig, TomlValue, normalize_ui_half,
     normalize_upscaler_mode,
 };
 use anyhow::{Result, bail};
@@ -72,19 +72,6 @@ fn parse_ini_bool(raw: &str) -> Option<bool> {
         "1" | "on" | "true" | "yes" => Some(true),
         "0" | "off" | "false" | "no" => Some(false),
         _ => None,
-    }
-}
-
-fn parse_nr_pct(raw: &str) -> Option<u32> {
-    let trimmed = raw.trim().trim_end_matches('%');
-    let v = trimmed.parse::<f32>().ok()?;
-    if !(0.0..=100.0).contains(&v) {
-        return None;
-    }
-    if v <= 1.0 && raw.contains('.') && !raw.ends_with('%') {
-        Some((v * 100.0).round() as u32)
-    } else {
-        Some(v.round() as u32)
     }
 }
 
@@ -223,10 +210,6 @@ fn import_ini_preset(target: &mut LmbConfig, text: &str) -> Result<PresetImportR
                         applied += 1;
                     }
                 }
-                "rr_rt_blend" => {
-                    next.graphics.rr_rt_blend = RR_RT_BLEND_RETIRED.into();
-                    applied += 1;
-                }
                 "ui_half" => {
                     next.graphics.ui_half = normalize_ui_half(&lv);
                     applied += 1;
@@ -334,20 +317,8 @@ fn import_ini_preset(target: &mut LmbConfig, text: &str) -> Result<PresetImportR
                         applied += 1;
                     }
                 }
-                "dlss_preset" => {
-                    next.graphics.dlss_preset = lv;
-                    applied += 1;
-                }
-                "streamline" => {
-                    next.graphics.streamline = lv;
-                    applied += 1;
-                }
                 "frame_warp" => {
                     next.graphics.frame_warp = lv;
-                    applied += 1;
-                }
-                "mfg_unlocker" => {
-                    next.graphics.mfg_unlocker = lv;
                     applied += 1;
                 }
                 "xess_fg" => {
@@ -357,40 +328,6 @@ fn import_ini_preset(target: &mut LmbConfig, text: &str) -> Result<PresetImportR
                 "shader_replace" => {
                     next.graphics.shader_replace = lv;
                     applied += 1;
-                }
-                "dlss_nr" => {
-                    if let Some(b) = parse_ini_bool(&lv) {
-                        next.graphics.dlss_nr = b;
-                        applied += 1;
-                    }
-                }
-                "dlss_nr_build" => {
-                    next.graphics.dlss_nr_build = lv;
-                    applied += 1;
-                }
-                "dlss_nr_intensity" => {
-                    if let Some(n) = parse_nr_pct(&lv) {
-                        next.graphics.dlss_nr_intensity = n;
-                        applied += 1;
-                    }
-                }
-                "dlss_nr_structure" => {
-                    if let Some(n) = parse_nr_pct(&lv) {
-                        next.graphics.dlss_nr_structure = n;
-                        applied += 1;
-                    }
-                }
-                "dlss_nr_tone" => {
-                    if let Some(n) = parse_nr_pct(&lv) {
-                        next.graphics.dlss_nr_tone = n;
-                        applied += 1;
-                    }
-                }
-                "dlss_nr_skin" => {
-                    if let Some(n) = parse_nr_pct(&lv) {
-                        next.graphics.dlss_nr_skin = n;
-                        applied += 1;
-                    }
                 }
                 _ => {
                     skipped += 1;
@@ -417,20 +354,12 @@ fn import_ini_preset(target: &mut LmbConfig, text: &str) -> Result<PresetImportR
                 next.graphics.upscaler_mode = normalize_upscaler_mode(&gv);
                 applied += 1;
             }
-            "rr_mode" => {
-                next.graphics.rr_mode = gv;
-                applied += 1;
-            }
             "frame_generator" => {
-                next.graphics.frame_generator = if gv == "skodar" { "dlss".into() } else { gv };
+                next.graphics.frame_generator = if matches!(gv.as_str(), "skodar" | "dlss") { "auto".into() } else { gv };
                 applied += 1;
             }
             "frame_generation" => {
                 next.graphics.frame_generation = gv;
-                applied += 1;
-            }
-            "reflex" => {
-                next.graphics.reflex = gv;
                 applied += 1;
             }
             "frame_rate" => {
