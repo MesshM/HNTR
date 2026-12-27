@@ -412,7 +412,12 @@ struct Pins {
     bink: Pin,
 }
 
-const HAL_SHA: &str = "66b97a85d0c9a94ba7425bc1725d70452f388ab5f7b114b9e2599e7c243782bb";
+/// The HAL the image is bound to. The linker changes its hash, so a local build
+/// names its own (`scripts/compilar-hntr.ps1`); every other check stays the same.
+const HAL_SHA: &str = match option_env!("HNTR_HAL_SHA") {
+    Some(sha) => sha,
+    None => "66b97a85d0c9a94ba7425bc1725d70452f388ab5f7b114b9e2599e7c243782bb",
+};
 static CURRENT_PINS: Pins = Pins {
     readonly: Pin {
         bake_thunks: "5c83781aaea81cde93fb261321f08404ae5c058c8c1a3c062dac470977c904bd",

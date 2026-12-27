@@ -1,0 +1,78 @@
+<#
+Compila HNTR y lo instala en una carpeta. Los archivos intermedios van a su carpeta build,
+que se borra al terminar. -Conservar la deja, para que la próxima compilación sea más rápida.
+  pwsh -File scripts\compilar-hntr.ps1 -Destino C:\Games\HNTR [-Juego 'C:\...\game']
+Conserva partidas, ajustes, mods y texturas. DirectStorage, SDL3, D3D12Core, FSR y XeSS
+no están en el repositorio: deben estar ya en el destino.
+#>
+param([Parameter(Mandatory)][string]$Destino, [string]$Juego, [string]$Cpu = 'znver3', [int]$Hilos = 12, [switch]$Conservar)
+$ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+$fuente = Split-Path $PSScriptRoot
+New-Item -ItemType Directory -Force $Destino | Out-Null
+$Destino = (Resolve-Path $Destino).Path; $build = Join-Path $Destino 'build'; $tools = Join-Path $Destino 'tools'
+if (Get-Process larp, HNTR -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Destino\*" }) { throw 'Cierra HNTR y el juego antes de compilar.' }
+New-Item -ItemType Directory -Force $build, $tools | Out-Null
+
+function Compilar($Carpeta, $Salida, [string[]]$Extra, $Flags) {
+    $env:CARGO_TARGET_DIR = Join-Path $build $Salida; $env:RUSTFLAGS = $Flags
+    Push-Location $Carpeta
+    try { cargo build --release --locked -j $Hilos @Extra } finally { Pop-Location; $env:RUSTFLAGS = $null; $env:CARGO_TARGET_DIR = $null }
+}
+
+# libdeflate de NVIDIA, en la versión que usa DirectStorage 1.3.
+$baker = Join-Path $build 'src\larp-baker'; $commit = '8ba9502fb30d2bf728592d121f0d402e40c8cb05'
+if (-not (Test-Path "$baker\vendor\libdeflate\lib")) {
+    New-Item -ItemType Directory -Force (Split-Path $baker) | Out-Null
+    Copy-Item "$fuente\tools\larp-baker" (Split-Path $baker) -Recurse -Force
+    New-Item -ItemType Directory -Force "$baker\vendor\libdeflate" | Out-Null
+    git -C "$baker\vendor\libdeflate" init -q
+    git -C "$baker\vendor\libdeflate" fetch -q --depth 1 https://github.com/NVIDIA/libdeflate $commit
+    git -C "$baker\vendor\libdeflate" checkout -q $commit
+}
+
+$zen = "-C target-cpu=$Cpu"
+Compilar $fuente 'motor' @('-p', 'larp', '-p', 'larp-shader-baker') $zen
+Compilar $baker 'baker' @() ''
+Compilar "$fuente\tools\scarlett-gut" 'gut' @() ''
+
+$gut = "$build\gut\release\scarlett-gut.exe"; $manifiestos = "$fuente\tools\scarlett-gut\manifests"
+$recomp = "$fuente\crates\larp-recomp\manifests"
+$json = 'cut10_runtime_entry_detours', 'cut10c_calls', 'cut10c_fixed', 'm6_2_readbacks_detours', 'sga_157_detours' | ForEach-Object { "$manifiestos\$_.json" }
+$json += 'm6_1_ring_rmw_detours', 'm6_1b_escaped_rmw_detours' | ForEach-Object { "$recomp\$_.json" }
+Copy-Item $json $tools -Force
+
+# La HAL sale del mismo plan de parches que aplica el conversor.
+if (-not $Juego) { $Juego = (Get-Content "$Destino\larp-game-dir.txt" -Raw).Trim() }
+$titulo = 'game_scarlett_master.exe', 'scarlett.exe' | ForEach-Object { Join-Path $Juego $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $titulo) { throw "No encuentro el juego en $Juego" }
+$plan = "$build\plan.json"
+Push-Location $tools
+try {
+    & $gut patch $titulo "$build\plan.exe" --tls-mode keep-index0 --plan-out $plan --detours sga_157_detours.json --entry-shim --bake-subrender-arrays `
+        --byte-patches cut10c_fixed.json --rehost-http --rehost-bink --extra-detours cut10_runtime_entry_detours.json --extra-detours m6_1_ring_rmw_detours.json `
+        --extra-detours m6_1b_escaped_rmw_detours.json --extra-detours m6_2_readbacks_detours.json --call-redirects cut10c_calls.json | Out-Null
+} finally { Pop-Location }
+Remove-Item "$build\plan.exe"
+$env:NVI_EXTRA_PLAN = $plan
+Compilar "$fuente\tools\larp-hal" 'hal' @('--features', 'full-sga157') ''
+$env:NVI_EXTRA_PLAN = $null
+$hal = "$build\hal\release\larp_hal.dll"
+$env:HNTR_HAL_SHA = (Get-FileHash $hal -Algorithm SHA256).Hash.ToLower()
+Compilar "$fuente\tools\larp-convert" 'convert' @() ''
+$env:HNTR_HAL_SHA = $null
+
+Push-Location "$fuente\launcher-hntr"
+try { pnpm install --frozen-lockfile; pnpm build } finally { Pop-Location }
+Compilar "$fuente\launcher-hntr\src-tauri" 'lanzador' @() ''
+
+Copy-Item $hal, $gut, "$build\convert\release\larp-convert.exe", "$build\baker\release\larp-baker.exe", "$build\motor\release\larp-shader-baker.exe", "$build\motor\release\larp_runtime.dll" $tools -Force
+Copy-Item "$build\lanzador\release\HNTR.exe" $Destino -Force
+Copy-Item "$fuente\packaging\shader_tune_table.json", "$fuente\LICENSE" $Destino -Force
+
+# Convierte el juego y prepara lo que haya cambiado. Las texturas ya hechas se conservan.
+$registro = "$build\preparar.log"
+$p = Start-Process "$Destino\HNTR.exe" -ArgumentList '--preparar', "`"$Juego`"" -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $registro -RedirectStandardError "$registro.err"
+Get-Content $registro, "$registro.err"
+if ($p.ExitCode) { throw "La preparación falló ($($p.ExitCode))." }
+if (-not $Conservar) { Remove-Item $build -Recurse -Force }
+"HNTR instalado en $Destino"

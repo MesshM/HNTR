@@ -55,3 +55,7 @@ cargo build --locked --release --target x86_64-pc-windows-msvc -p larp-launcher
 ## Third-party notices
 
 See [`LICENSE`](LICENSE) for the `GPL-3.0-or-later` license text and [`packaging/frontier-launcher/THIRD-PARTY.txt`](packaging/frontier-launcher/THIRD-PARTY.txt) for unmodified redistributable runtime libraries, statically linked open-source libraries (`libdeflate` 1.27 under `MIT`, `libopus` 1.5.2 under `BSD-3-Clause`) and `RenoDX` (`MIT`, Carlos Lopez / `clshortfuse` and contributors).
+
+## Lanzador de HNTR
+
+El diseño de `launcher-hntr` (estilos, iconos, fondo y tipografía Outfit, con licencia OFL en `launcher-hntr/src/fonts`) viene del lanzador de Vodka Continued, de skuza y colaboradores, con licencia GPL-3.0-or-later.

@@ -1,0 +1,4 @@
+nodeLinker: hoisted
+# El postinstall de esbuild (lo usa Vite) comprueba su ejecutable.
+allowBuilds:
+  esbuild: true

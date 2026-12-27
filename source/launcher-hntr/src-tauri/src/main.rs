@@ -1,0 +1,364 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+//! Lanzador de HNTR. La carpeta del propio programa es la instalación: ajustes,
+//! partidas, caché, registros y datos de la ventana viven en ella, nunca en AppData.
+
+mod ajustes;
+mod preparar;
+
+use anyhow::{Context, Result, ensure};
+use larp_launcher::{discover, launch, mods, native_setup, saves, store};
+use serde::Serialize;
+use std::{
+    fs,
+    io::{Read, Seek, SeekFrom},
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+pub(crate) struct App {
+    pub root: PathBuf,
+    hardware: Mutex<Option<discover::Hardware>>,
+    pub jugando: AtomicBool,
+    pub preparando: AtomicBool,
+    pub cancelar: Arc<AtomicBool>,
+    guardar: Mutex<()>,
+}
+
+pub(crate) type Salida<T> = std::result::Result<T, String>;
+
+pub(crate) fn texto(error: anyhow::Error) -> String {
+    format!("{error:#}")
+}
+
+impl App {
+    fn hardware(&self) -> discover::Hardware {
+        self.hardware.lock().unwrap().get_or_insert_with(discover::hardware).clone()
+    }
+
+    fn title_id(&self) -> String {
+        discover::title_id(&self.root, native_setup::recorded_source(&self.root).as_deref())
+    }
+
+    /// Partidas, mods y ajustes no se tocan mientras el juego los usa.
+    fn libre(&self) -> Result<()> {
+        ensure!(!self.jugando.load(Ordering::SeqCst), "Cierra el juego antes de hacer este cambio.");
+        ensure!(!self.preparando.load(Ordering::SeqCst), "Espera a que termine la preparación.");
+        Ok(())
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Inicio {
+    raiz: PathBuf,
+    juego: Option<PathBuf>,
+    listo: bool,
+    detalle: String,
+    grafica: Option<String>,
+    vram_mib: Option<usize>,
+    ram_mib: u64,
+    monitores: Vec<(String, String)>,
+    jugando: bool,
+    preparando: bool,
+    version: &'static str,
+}
+
+#[tauri::command(async)]
+fn inicio(app: State<'_, App>) -> Inicio {
+    let hw = app.hardware();
+    let (listo, detalle) = match native_setup::setup_status(&app.root) {
+        native_setup::SetupStatus::Ready => {
+            match native_setup::recorded_source(&app.root)
+                .context("Falta la carpeta del juego")
+                .and_then(|dir| native_setup::require_texture_bake(&app.root, &dir))
+            {
+                Ok(_) => (true, String::new()),
+                Err(error) => (false, texto(error)),
+            }
+        }
+        native_setup::SetupStatus::NotStarted => (false, String::new()),
+        native_setup::SetupStatus::Incomplete { .. } => (false, "La preparación quedó a medias.".into()),
+        native_setup::SetupStatus::NeedsRepair { reason } => (false, reason),
+    };
+    Inicio {
+        juego: native_setup::recorded_source(&app.root),
+        listo,
+        detalle,
+        grafica: hw.gpu.clone(),
+        vram_mib: hw.dedicated_mib,
+        ram_mib: hw.ram_mib,
+        monitores: std::iter::once(("primary".to_owned(), "Principal".to_owned()))
+            .chain(hw.monitors.iter().enumerate().map(|(i, m)| ((i + 1).to_string(), m.display_label())))
+            .collect(),
+        jugando: app.jugando.load(Ordering::SeqCst),
+        preparando: app.preparando.load(Ordering::SeqCst),
+        version: env!("CARGO_PKG_VERSION"),
+        raiz: app.root.clone(),
+    }
+}
+
+#[tauri::command(async)]
+fn leer_ajustes(app: State<'_, App>) -> Salida<Vec<ajustes::Ajuste>> {
+    let _guard = app.guardar.lock().unwrap();
+    Ok(ajustes::lista(&store::load_lmb(&app.root).map_err(texto)?))
+}
+
+#[tauri::command(async)]
+fn cambiar_ajuste(app: State<'_, App>, id: String, valor: String) -> Salida<Vec<ajustes::Ajuste>> {
+    let _guard = app.guardar.lock().unwrap();
+    (|| {
+        app.libre()?;
+        let mut cfg = store::load_lmb(&app.root)?;
+        ajustes::cambiar(&mut cfg, &id, &valor)?;
+        store::save_lmb(&app.root, &cfg, &format!("HNTR: {id}"))?;
+        Ok(ajustes::lista(&store::load_lmb(&app.root)?))
+    })()
+    .map_err(texto)
+}
+
+#[derive(Clone, Serialize)]
+struct Fin {
+    codigo: Option<i32>,
+    error: Option<String>,
+    segundos: u64,
+}
+
+#[tauri::command(async)]
+fn jugar(handle: AppHandle, app: State<'_, App>) -> Salida<()> {
+    app.libre().map_err(texto)?;
+    if app.jugando.swap(true, Ordering::SeqCst) {
+        return Err("El juego ya está abierto.".into());
+    }
+    let hechos = serde_json::to_string(&app.hardware()).map_err(|e| e.to_string());
+    let hechos = hechos.inspect_err(|_| app.jugando.store(false, Ordering::SeqCst))?;
+    std::thread::spawn(move || {
+        let app = handle.state::<App>();
+        let inicio = Instant::now();
+        let fin = std::panic::catch_unwind(|| launch::play(&app.root, Some(&hechos)))
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("El lanzador falló al abrir el juego.")));
+        if let Err(error) = &fin {
+            let _ = launch::log_failure(&app.root, &format!("{error:#}"));
+        }
+        app.jugando.store(false, Ordering::SeqCst);
+        let _ = handle.emit(
+            "fin",
+            Fin {
+                codigo: fin.as_ref().ok().copied(),
+                error: fin.err().map(texto),
+                segundos: inicio.elapsed().as_secs(),
+            },
+        );
+    });
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn progreso(app: State<'_, App>) -> Option<serde_json::Value> {
+    let datos = fs::read(app.root.join("logs/prewarm-progress.json")).ok()?;
+    serde_json::from_slice(&datos).ok()
+}
+
+#[derive(Serialize)]
+struct Copia {
+    id: String,
+    fecha: u64,
+    bytes: u64,
+}
+
+fn segundos(path: &Path) -> u64 {
+    path.metadata()
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs())
+}
+
+#[tauri::command(async)]
+fn copias(app: State<'_, App>) -> Salida<Vec<Copia>> {
+    let lista = saves::list_backups(&app.root, &app.title_id()).map_err(texto)?;
+    let mut lista: Vec<_> = lista
+        .into_iter()
+        .filter_map(|dir| {
+            Some(Copia {
+                id: dir.file_name()?.to_str()?.to_owned(),
+                fecha: segundos(&dir),
+                bytes: mods::measure_path(&dir).0,
+            })
+        })
+        .collect();
+    lista.sort_by_key(|copia| std::cmp::Reverse(copia.fecha));
+    Ok(lista)
+}
+
+#[tauri::command(async)]
+fn crear_copia(app: State<'_, App>) -> Salida<bool> {
+    app.libre()
+        .and_then(|()| saves::backup_saves_now(&app.root, &app.title_id()))
+        .map(|dir| dir.is_some())
+        .map_err(texto)
+}
+
+#[tauri::command(async)]
+fn restaurar_copia(app: State<'_, App>, id: String) -> Salida<()> {
+    (|| {
+        app.libre()?;
+        // Solo una copia de la lista: el nombre nunca se usa como ruta.
+        let dir = saves::list_backups(&app.root, &app.title_id())?
+            .into_iter()
+            .find(|dir| dir.file_name().is_some_and(|name| name == id.as_str()))
+            .context("Esa copia ya no existe.")?;
+        saves::restore_backup(&app.root, &app.title_id(), &dir)?;
+        Ok(())
+    })()
+    .map_err(texto)
+}
+
+#[derive(Serialize)]
+struct Mod {
+    id: String,
+    nombre: String,
+    detalle: String,
+    activo: bool,
+    fijo: bool,
+}
+
+fn inventario(app: &App) -> Result<mods::ModInventory> {
+    Ok(mods::inventory::scan(&app.root, &store::load_lmb(&app.root)?, None))
+}
+
+#[tauri::command(async)]
+fn lista_mods(app: State<'_, App>) -> Salida<Vec<Mod>> {
+    Ok(inventario(&app)
+        .map_err(texto)?
+        .mods
+        .into_iter()
+        .map(|m| Mod {
+            detalle: [m.loader, m.display_dir].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · "),
+            id: m.id,
+            nombre: m.name,
+            activo: m.enabled,
+            fijo: m.protected,
+        })
+        .collect())
+}
+
+#[tauri::command(async)]
+fn alternar_mod(app: State<'_, App>, id: String) -> Salida<()> {
+    (|| {
+        app.libre()?;
+        let lista = inventario(&app)?;
+        let entrada = lista.mods.iter().find(|m| m.id == id).context("Ese mod ya no está.")?;
+        ensure!(!entrada.protected, "Ese archivo es parte de HNTR.");
+        mods::inventory::toggle_mod(&app.root, entrada)?;
+        Ok(())
+    })()
+    .map_err(texto)
+}
+
+#[tauri::command(async)]
+fn instalar_mods(app: State<'_, App>, rutas: Vec<PathBuf>) -> Salida<()> {
+    (|| {
+        app.libre()?;
+        mods::router::import_paths(&app.root, &rutas, &store::load_lmb(&app.root)?)?;
+        Ok(())
+    })()
+    .map_err(texto)
+}
+
+#[tauri::command(async)]
+fn abrir_carpeta(app: State<'_, App>, cual: String) -> Salida<()> {
+    let dir = match cual.as_str() {
+        "raiz" => app.root.clone(),
+        "partidas" => app.root.join("data").join(app.title_id()),
+        "mods" => mods::ensure_mods_dirs(&app.root).map_err(texto)?,
+        "registros" => app.root.join("logs"),
+        _ => return Err("Carpeta desconocida".into()),
+    };
+    if !dir.is_dir() {
+        return Err("Esa carpeta aún no existe.".into());
+    }
+    std::process::Command::new("explorer").arg(dir).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// El final del registro más reciente.
+#[tauri::command(async)]
+fn registro(app: State<'_, App>) -> Salida<String> {
+    const MAX: u64 = 96 << 10;
+    let ultimo = fs::read_dir(app.root.join("logs"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|x| ["log", "err", "out"].iter().any(|y| x == *y)))
+        .max_by_key(|p| segundos(p));
+    let Some(path) = ultimo else { return Ok(String::new()) };
+    let leer = || -> std::io::Result<String> {
+        let mut file = fs::File::open(&path)?;
+        let largo = file.metadata()?.len();
+        file.seek(SeekFrom::Start(largo.saturating_sub(MAX)))?;
+        let mut datos = Vec::new();
+        file.take(MAX).read_to_end(&mut datos)?;
+        Ok(String::from_utf8_lossy(&datos).into_owned())
+    };
+    Ok(format!("{}\n\n{}", path.display(), leer().map_err(|e| e.to_string())?))
+}
+
+fn raiz() -> Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    let dir = exe.parent().context("Carpeta del lanzador")?;
+    larp_launcher::resolved_root(dir)
+}
+
+fn main() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--hardware-json") {
+        println!("{}", serde_json::to_string(&discover::hardware())?);
+        return Ok(());
+    }
+    let root = raiz()?;
+    if std::env::args().nth(1).as_deref() == Some("--preparar") {
+        return preparar::sin_ventana(&root, std::env::args().nth(2).map(PathBuf::from));
+    }
+    // SAFETY: aún no hay más hilos.
+    unsafe { std::env::set_var("LARP_CACHE_DIR", root.join("cache").join("juego")) };
+    let ventana = root.join("cache").join("lanzador");
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .manage(App {
+            root,
+            hardware: Mutex::new(None),
+            jugando: AtomicBool::new(false),
+            preparando: AtomicBool::new(false),
+            cancelar: Arc::new(AtomicBool::new(false)),
+            guardar: Mutex::new(()),
+        })
+        .invoke_handler(tauri::generate_handler![
+            inicio, leer_ajustes, cambiar_ajuste, jugar, progreso, copias, crear_copia, restaurar_copia,
+            lista_mods, alternar_mod, instalar_mods, abrir_carpeta, registro,
+            preparar::preparar, preparar::cancelar_preparacion
+        ])
+        .setup(move |app| {
+            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+                .title("HNTR")
+                .decorations(false)
+                .inner_size(1040.0, 700.0)
+                .min_inner_size(820.0, 560.0)
+                .center()
+                .background_color(tauri::window::Color(0x2a, 0x0f, 0x45, 0xff))
+                .data_directory(ventana.clone())
+                .build()?;
+            Ok(())
+        })
+        .run(tauri::generate_context!())?;
+    Ok(())
+}
