@@ -22854,30 +22854,6 @@ const BUFFERS: u32 = 2;
 /// (matching AMER v5.2.5).
 const NATIVE_FG_BUFFERS: u32 = 3;
 
-/// A variable that takes 1 or 2; anything else is as unset.
-pub(crate) fn one_or_two(raw: Option<&str>) -> Option<u32> {
-    match raw.map(str::trim) {
-        Some("1") => Some(1),
-        Some("2") => Some(2),
-        _ => None,
-    }
-}
-
-/// `LARP_MAX_FRAME_LATENCY=1|2`: the swap chain's maximum frame latency, in
-/// place of the one that follows from its buffers. With it, frame generation's
-/// presents wait on the latency object too ([`FrameLatency::take_turn`]), which
-/// without it they never do.
-fn asked_latency() -> Option<u32> {
-    static ASKED: OnceLock<Option<u32>> = OnceLock::new();
-    *ASKED.get_or_init(|| {
-        let asked = one_or_two(std::env::var("LARP_MAX_FRAME_LATENCY").ok().as_deref());
-        if let Some(frames) = asked {
-            tracing::info!(frames, "swap chain: maximum frame latency asked for (LARP_MAX_FRAME_LATENCY)");
-        }
-        asked
-    })
-}
-
 fn native_buffer_count(frame_generation: bool, frame_warp: bool, asked: u32) -> u32 {
     if frame_generation || frame_warp {
         NATIVE_FG_BUFFERS
@@ -23393,113 +23369,19 @@ impl Drop for Presenter {
     }
 }
 
-/// A swap chain's latency object: DXGI hands it one count back for each
-/// Present it retires, so it is waited on once before each Present.
-pub(crate) struct FrameLatency {
-    handle: HANDLE,
-    /// Kept only with `LARP_MAX_FRAME_LATENCY`, where both the title's thread
-    /// and the pacer present.
-    turns: Mutex<Turns>,
-}
-
-// SAFETY: a waitable handle, which any thread may wait on.
-unsafe impl Send for FrameLatency {}
-// SAFETY: as above; the rest is behind a lock.
-unsafe impl Sync for FrameLatency {}
-
-/// The longest one Present waits for its turn.
-const TURN_LIMIT_MS: u32 = 50;
-/// Waits timed out in a row after which the object is no longer waited on:
-/// one is a hitch, a count that never comes back would cost every Present.
-const TURN_GIVE_UP: u32 = 3;
-
-/// The counts taken from a latency object against the Presents made. A count
-/// is never dropped: one taken for a Present that was not made serves the
-/// next, so the waits cannot run ahead of what DXGI hands back.
-#[derive(Default, Debug)]
-struct Turns {
-    /// Counts taken and not yet used by a Present.
-    held: u32,
-    /// This Present has had its wait, timed out or not.
-    tried: bool,
-    /// Waits timed out in a row.
-    failed: u32,
-}
-
-impl Turns {
-    fn wants_wait(&self) -> bool {
-        self.held == 0 && !self.tried && self.failed < TURN_GIVE_UP
-    }
-
-    /// Notes a wait's end; true when this one makes it give up.
-    fn waited(&mut self, got: bool) -> bool {
-        self.tried = true;
-        if got {
-            self.held += 1;
-            self.failed = 0;
-            false
-        } else {
-            self.failed += 1;
-            self.failed == TURN_GIVE_UP
-        }
-    }
-
-    /// Notes a Present; `taken` when DXGI queued it and so will hand a count
-    /// back.
-    fn presented(&mut self, taken: bool) {
-        self.tried = false;
-        if taken {
-            self.held = self.held.saturating_sub(1);
-        }
-    }
-}
-
-impl FrameLatency {
-    /// Takes `handle`, to close with the last holder.
-    fn new(handle: HANDLE) -> Self {
-        Self { handle, turns: Mutex::new(Turns::default()) }
-    }
-
-    fn turns(&self) -> std::sync::MutexGuard<'_, Turns> {
-        self.turns.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Whether the next Present has a wait to make.
-    pub(crate) fn wants_wait(&self) -> bool {
-        self.turns().wants_wait()
-    }
-
-    /// Before a Present, on the thread that makes it: waits until DXGI has
-    /// room for it, at most [`TURN_LIMIT_MS`], once per Present.
-    pub(crate) fn take_turn(&self) {
-        if !self.wants_wait() {
-            return;
-        }
-        // SAFETY: our latency object, open while we are.
-        let got = unsafe { WaitForSingleObject(self.handle, TURN_LIMIT_MS) } == windows::Win32::Foundation::WAIT_OBJECT_0;
-        if self.turns().waited(got) {
-            tracing::warn!("swap-chain latency wait failed or timed out {TURN_GIVE_UP} times in a row; no longer waited for");
-        }
-    }
-
-    /// After a Present: what it returned.
-    pub(crate) fn used(&self, result: windows::core::HRESULT) {
-        // Only a plain success is sure to be queued, and so to hand a count back.
-        self.turns().presented(result.0 == 0);
-    }
-}
+struct FrameLatency(HANDLE);
 
 impl Drop for FrameLatency {
     fn drop(&mut self) {
-        // SAFETY: this object owns the handle returned by DXGI.
-        let _ = unsafe { windows::Win32::Foundation::CloseHandle(self.handle) };
+        // SAFETY: this presenter owns the handle returned by DXGI.
+        let _ = unsafe { windows::Win32::Foundation::CloseHandle(self.0) };
     }
 }
 
 struct Presenter {
     swap_chain: IDXGISwapChain3,
     creation_flags: DXGI_SWAP_CHAIN_FLAG,
-    latency: Option<std::sync::Arc<FrameLatency>>,
+    latency: Option<FrameLatency>,
     display_revision: u64,
     requested_space: DXGI_COLOR_SPACE_TYPE,
     /// Dedicated present queue bound to THIS swap chain instance (`None` when
@@ -25802,7 +25684,6 @@ impl Host {
                 shots.now,
                 (shots.bundle_gen, shots.bundle_slot),
                 frame,
-                asked_latency().and(p.latency.clone()),
             )
         {
             if crate::mini_pix::active() {
@@ -25842,13 +25723,8 @@ impl Host {
         unsafe {
             // One bounded wait per plain native present, before taking a back buffer.
             // Never wait for a proxy or a generated frame. Retire a failed handle.
-            // With LARP_MAX_FRAME_LATENCY the counts are shared with frame
-            // generation's presents, and kept by the object itself.
-            let latency = if xefg || asked_latency().is_none() { None } else { p.latency.clone() };
-            if let Some(latency) = &latency {
-                latency.take_turn();
-            } else if !xefg && let Some(wait) = &p.latency
-                && WaitForSingleObject(wait.handle, 100) != windows::Win32::Foundation::WAIT_OBJECT_0
+            if !xefg && let Some(wait) = &p.latency
+                && WaitForSingleObject(wait.0, 100) != windows::Win32::Foundation::WAIT_OBJECT_0
             {
                 p.latency = None;
                 tracing::warn!("native swap-chain latency wait failed or timed out");
@@ -26153,9 +26029,6 @@ impl Host {
                             p.swap_chain.Present(sync_interval, flags)
                         });
                         presented(hr);
-                        if let Some(latency) = &latency {
-                            latency.used(hr);
-                        }
                         turn.presented();
                     } else {
                         crate::pacing::unpaced!(warn, "presents: skipping Present after failed staging->backbuffer copy on PresentQueue");
@@ -26170,9 +26043,6 @@ impl Host {
                         p.swap_chain.Present(sync_interval, flags)
                     });
                     presented(hr);
-                    if let Some(latency) = &latency {
-                        latency.used(hr);
-                    }
                 }
                 crate::overlay::ingame::plain_presented(xefg);
                 if flown != 0 {
@@ -26294,11 +26164,11 @@ impl Host {
                 if native_desc.Flags != desc.Flags {
                     // Keep both buffers available on a double-buffered native chain.
                     let count = native_desc.BufferCount;
-                    let maximum = asked_latency().unwrap_or(if count == 2 { 2 } else { count.saturating_sub(1).max(1) });
+                    let maximum = if count == 2 { 2 } else { count.saturating_sub(1).max(1) };
                     if chain.SetMaximumFrameLatency(maximum).is_ok() {
                         let handle = chain.GetFrameLatencyWaitableObject();
                         if !handle.is_invalid() {
-                            latency = Some(std::sync::Arc::new(FrameLatency::new(handle)));
+                            latency = Some(FrameLatency(handle));
                         }
                     }
                 }
@@ -32723,177 +32593,5 @@ mod real_compute_queue_host_tests {
         assert_ne!(compute_read & D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, D3D12_RESOURCE_STATE_COMMON);
         assert_eq!(compute_read & D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
         assert_eq!(compute_read & D3D12_RESOURCE_STATE_INDEX_BUFFER, D3D12_RESOURCE_STATE_COMMON);
-    }
-}
-
-#[cfg(test)]
-mod latency_tests {
-    use super::{TURN_GIVE_UP, Turns, one_or_two};
-
-    #[test]
-    fn only_one_and_two_are_taken() {
-        assert_eq!(one_or_two(Some("1")), Some(1));
-        assert_eq!(one_or_two(Some(" 2 ")), Some(2));
-        for raw in [None, Some(""), Some("0"), Some("3"), Some("on")] {
-            assert_eq!(one_or_two(raw), None, "{raw:?}");
-        }
-    }
-
-    #[test]
-    fn each_present_waits_once_and_a_count_is_never_dropped() {
-        let mut turns = Turns::default();
-        assert!(turns.wants_wait());
-        turns.waited(true);
-        assert!(!turns.wants_wait());
-        turns.presented(true);
-        assert_eq!(turns.held, 0);
-        // Not queued (occluded, an error): the count serves the next Present.
-        turns.waited(true);
-        turns.presented(false);
-        assert_eq!(turns.held, 1);
-        assert!(!turns.wants_wait());
-        // Both threads waited: both counts are kept.
-        turns.waited(true);
-        assert_eq!(turns.held, 2);
-        turns.presented(true);
-        turns.presented(true);
-        assert_eq!(turns.held, 0);
-    }
-
-    #[test]
-    fn it_gives_up_only_after_time_outs_in_a_row() {
-        let mut turns = Turns::default();
-        for _ in 0..TURN_GIVE_UP - 1 {
-            assert!(!turns.waited(false));
-            // The Present goes ahead; this one does not wait again.
-            assert!(!turns.wants_wait());
-            turns.presented(true);
-        }
-        turns.waited(true);
-        turns.presented(true);
-        for n in 1..=TURN_GIVE_UP {
-            assert_eq!(turns.waited(false), n == TURN_GIVE_UP);
-            turns.presented(true);
-        }
-        assert!(!turns.wants_wait());
-        assert_eq!(turns.held, 0);
-    }
-
-    /// The accounting against DXGI itself: one count back per Present queued,
-    /// so no wait times out and the object ends where it started. A small
-    /// window shows for a moment.
-    #[test]
-    #[ignore = "requires a hardware D3D12 adapter and a desktop"]
-    fn d3d12_dxgi_hands_one_count_back_for_each_present_on_hardware() {
-        use super::{FrameLatency, TURN_LIMIT_MS};
-        use windows::Win32::Foundation::{HWND, WAIT_OBJECT_0};
-        use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
-        use windows::Win32::Graphics::Direct3D12::*;
-        use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
-        use windows::Win32::Graphics::Dxgi::*;
-        use windows::Win32::System::Threading::WaitForSingleObject;
-        use windows::Win32::UI::WindowsAndMessaging::*;
-        use windows::core::{Interface, w};
-
-        // SAFETY: plain object creation for a window and swap chain of this
-        // test's own, on this thread.
-        unsafe {
-            let mut device: Option<ID3D12Device> = None;
-            D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device).expect("D3D12 device");
-            let device = device.expect("device");
-            let queue: ID3D12CommandQueue = device
-                .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
-                    Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
-                    ..Default::default()
-                })
-                .expect("queue");
-            let factory: IDXGIFactory2 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).expect("factory");
-            let mut tearing = windows::core::BOOL(0);
-            let _ = factory.cast::<IDXGIFactory5>().expect("factory 5").CheckFeatureSupport(
-                DXGI_FEATURE_PRESENT_ALLOW_TEARING,
-                std::ptr::from_mut(&mut tearing).cast(),
-                std::mem::size_of::<windows::core::BOOL>() as u32,
-            );
-            let window: HWND = CreateWindowExW(
-                WINDOW_EX_STYLE(0),
-                w!("STATIC"),
-                w!("latency test"),
-                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                0,
-                0,
-                320,
-                240,
-                None,
-                None,
-                None,
-                None,
-            )
-            .expect("window");
-            let mut flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0;
-            if tearing.as_bool() {
-                flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING.0;
-            }
-            for (maximum, present_flags) in [
-                (1, DXGI_PRESENT(0)),
-                (2, DXGI_PRESENT(0)),
-                (1, DXGI_PRESENT_ALLOW_TEARING),
-                (2, DXGI_PRESENT_ALLOW_TEARING),
-            ] {
-                if present_flags == DXGI_PRESENT_ALLOW_TEARING && !tearing.as_bool() {
-                    continue;
-                }
-                let chain: IDXGISwapChain3 = factory
-                    .CreateSwapChainForHwnd(
-                        &queue,
-                        window,
-                        &DXGI_SWAP_CHAIN_DESC1 {
-                            Width: 320,
-                            Height: 240,
-                            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                            BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                            BufferCount: 3,
-                            SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
-                            Flags: flags as u32,
-                            ..Default::default()
-                        },
-                        None,
-                        None,
-                    )
-                    .expect("swap chain")
-                    .cast()
-                    .expect("IDXGISwapChain3");
-                chain.SetMaximumFrameLatency(maximum).expect("maximum latency");
-                let handle = chain.GetFrameLatencyWaitableObject();
-                assert!(!handle.is_invalid());
-                let latency = FrameLatency::new(handle);
-                let (mut queued, mut longest) = (0, std::time::Duration::ZERO);
-                // Two presents back to back, then a pause: frame generation's
-                // shape at its worst.
-                for n in 0..240 {
-                    let started = std::time::Instant::now();
-                    latency.take_turn();
-                    longest = longest.max(started.elapsed());
-                    assert_eq!(latency.turns().failed, 0, "wait {n} timed out (maximum {maximum}, {present_flags:?})");
-                    let hr = chain.Present(0, present_flags);
-                    assert!(hr.is_ok(), "{hr:?}");
-                    queued += i32::from(hr.0 == 0);
-                    latency.used(hr);
-                    if n % 2 == 1 {
-                        std::thread::sleep(std::time::Duration::from_millis(5));
-                    }
-                }
-                std::thread::sleep(std::time::Duration::from_millis(200));
-                let mut left = latency.turns().held;
-                while left <= 2 * maximum && WaitForSingleObject(handle, TURN_LIMIT_MS) == WAIT_OBJECT_0 {
-                    left += 1;
-                }
-                println!(
-                    "maximum {maximum}, {present_flags:?}: {queued} of 240 queued, longest wait {longest:?}, {left} counts left"
-                );
-                assert_eq!(left, maximum, "a count for each present queued, no more and no less");
-            }
-            let _ = DestroyWindow(window);
-        }
     }
 }
