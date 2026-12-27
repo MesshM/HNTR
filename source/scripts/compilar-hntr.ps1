@@ -1,5 +1,5 @@
 <#
-Compila HNTR y lo instala en una carpeta. Los archivos intermedios van a su carpeta build,
+Compila HNTR y lo instala en una carpeta. Los archivos intermedios van a build\instalar,
 que se borra al terminar. -Conservar la deja, para que la próxima compilación sea más rápida.
   pwsh -File scripts\compilar-hntr.ps1 -Destino C:\Games\HNTR [-Juego 'C:\...\game']
 Conserva partidas, ajustes, mods y texturas. DirectStorage, SDL3, D3D12Core, FSR y XeSS
@@ -9,7 +9,7 @@ param([Parameter(Mandatory)][string]$Destino, [string]$Juego, [string]$Cpu = 'zn
 $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
 $fuente = Split-Path $PSScriptRoot
 New-Item -ItemType Directory -Force $Destino | Out-Null
-$Destino = (Resolve-Path $Destino).Path; $build = Join-Path $Destino 'build'; $tools = Join-Path $Destino 'tools'
+$Destino = (Resolve-Path $Destino).Path; $build = Join-Path $Destino 'build\instalar'; $tools = Join-Path $Destino 'tools'
 if (Get-Process larp, HNTR -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Destino\*" }) { throw 'Cierra HNTR y el juego antes de compilar.' }
 New-Item -ItemType Directory -Force $build, $tools | Out-Null
 

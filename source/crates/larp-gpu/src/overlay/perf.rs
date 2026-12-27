@@ -17,6 +17,9 @@ use larp_overlay::meter::{FrameRing, History, frame_generation};
 use larp_overlay::perf::{Full, Pipelines};
 use larp_overlay::{PerfView, Pool, Vram};
 
+/// La versión de HNTR que enseña el contador; igual que la del lanzador.
+const HNTR_VERSION: &str = "1.0.0";
+
 mod system;
 
 /// The counter's size: off, simple (the rates, the frame time and the 1 %
@@ -323,7 +326,7 @@ fn work() {
 fn view(frames: &History, size: Size) -> PerfView {
     let rate = frames.rate();
     PerfView {
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: HNTR_VERSION.into(),
         fps: rate.map(|r| r.fps as f32),
         frame_ms: rate.map(|r| r.frame_ms),
         frames_ms: frames.graph(),
