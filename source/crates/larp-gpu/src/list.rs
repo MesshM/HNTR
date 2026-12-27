@@ -2416,7 +2416,7 @@ static IDLE: std::sync::Mutex<[IdlePool; 2]> = std::sync::Mutex::new([IdlePool::
 /// of those is an allocation of the graphics kernel's own, mapped into the
 /// card's address space and unmapped again (one run, native Windows, at
 /// 128: 45 host lists made a frame, 250 allocations a second, the card
-/// running packets 8% of the time; under vkd3d-proton they are pieces of
+/// running packets 8% of the time; under a layered D3D12 host they are pieces of
 /// larger allocations and 7 lists a frame were made).
 const IDLE_MOST: (usize, u64) = (1024, 256 << 20);
 

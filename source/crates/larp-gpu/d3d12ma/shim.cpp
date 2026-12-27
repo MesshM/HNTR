@@ -231,7 +231,7 @@ static const UINT64 SMALL_MOST = 128 << 10;
 // at the default alignment): `desc` then names that alignment, as the placed texture's description
 // must. Not for a target (the host allows those only the default) nor a texture of several samples.
 // A host that cannot place on 4 KiB answers with the default alignment, with a size made larger so
-// that it can align the texture itself (vkd3d-proton, where the driver wants more), or with no
+// that it can align the texture itself (a layered D3D12 host, where the driver wants more), or with no
 // size: each leaves `desc` as it was.
 static bool on_4k(ID3D12Device* device, D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_ALLOCATION_INFO* whole) {
     if (whole->SizeInBytes > SMALL_MOST || desc->Alignment != 0 || desc->SampleDesc.Count != 1 ||

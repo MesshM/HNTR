@@ -1492,8 +1492,7 @@ pub(crate) fn stages_link_compatible(producer_dxil: &[u8], consumer_dxil: &[u8])
     true
 }
 
-/// vkd3d-proton's hash of a shader (`vkd3d_shader_hash`, FNV-1 over the
-/// bytes): the name of its dumps (`VKD3D_SHADER_DUMP_PATH`).
+/// FNV-1 over a shader's bytes, a short name for it in the log.
 fn fnv1(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| h.wrapping_mul(0x0000_0100_0000_01b3) ^ u64::from(b))
 }
@@ -1733,7 +1732,7 @@ fn apply_file<'a>(hash: &str, stage: &str, host: &mut HostShader, file: &'a File
         file = %code.path.display(),
         size = code.bytes.len(),
         blake3 = %&blake3::hash(&code.bytes).to_hex()[..16],
-        vkd3d_hash = format_args!("{:016x}", fnv1(&code.bytes)),
+        fnv1 = format_args!("{:016x}", fnv1(&code.bytes)),
         digest = if code.digest_set { "set (the file's did not match)" } else { "kept" },
         structure_views = %views_text(&file.views),
         heap_structures = file.heap,

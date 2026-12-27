@@ -8018,7 +8018,7 @@ fn regenerate_job_instances(
             };
             if desc.SourceAccelerationStructureData != 0 {
                 // Regenerating an in-place TLAS update can change instance active/inactive state,
-                // which D3D12/Vulkan forbids for PERFORM_UPDATE; strip it instead.
+                // which D3D12 forbids for PERFORM_UPDATE; strip it instead.
                 strip_jobs.insert(*k);
                 continue;
             }
@@ -8986,8 +8986,7 @@ thread_local! {
 /// Checks whether an existing structure `(top, updatable, build_flags, geom_sig)` can legally be
 /// updated in place with `PERFORM_UPDATE` (`flags` and `geom_sig`).
 ///
-/// D3D12 and Vulkan (`VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR`, including
-/// `VUID-vkCmdBuildAccelerationStructuresKHR-primitiveCount-03769`) require the non-update build
+/// D3D12 requires the non-update build
 /// flags, level, geometry count/types/flags/formats/counts, transform presence, and primitive or
 /// instance counts to match the original build.
 #[inline]

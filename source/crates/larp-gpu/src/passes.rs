@@ -1,15 +1,15 @@
 //! What ends the host's render passes, counted (diagnostics).
 //!
-//! vkd3d-proton records a list's draws into a Vulkan render pass that it
+//! A layered D3D12 host records a list's draws into a render pass that it
 //! opens at the first draw and ends when a later call needs it ended: a
 //! barrier, a compute dispatch, a change of targets, a copy. An ended pass
 //! is begun again at the next draw. This module watches every call the
 //! process makes on a host command list (it replaces entries of the host
 //! list's method table, so no call site is missed, the layer's or anyone
-//! else's), keeps the state vkd3d-proton keeps (a pass open, suspended or
+//! else's), keeps the state a layered D3D12 host keeps (a pass open, suspended or
 //! not) by its rules, and counts per frame what ended the passes.
 //!
-//! The rules are the ones read in vkd3d-proton's `command.c`
+//! The rules are the ones read in a layered D3D12 host's `command.c`
 //! (`d3d12_command_list_end_current_render_pass`; its argument says whether
 //! the pass is ended or only suspended):
 //!
@@ -25,7 +25,7 @@
 //!
 //! Not modelled: a pipeline whose depth layout differs from the open
 //! pass's ends it too (`d3d12_command_list_update_graphics_pipeline`);
-//! targets are compared by descriptor handle, vkd3d-proton compares the
+//! targets are compared by descriptor handle, a layered D3D12 host compares the
 //! views behind them; a clear through another descriptor of a bound
 //! image.
 
@@ -125,7 +125,7 @@ static TRANSITIONS: Mutex<Option<HashMap<(i32, i32, i32, bool), (u64, u64)>>> = 
 /// Direct compute dispatches by their group counts.
 static GROUPS: Mutex<Option<HashMap<(u32, u32, u32), u64>>> = Mutex::new(None);
 
-/// A list's pass, as vkd3d-proton holds it.
+/// A list's pass, as a layered D3D12 host holds it.
 #[derive(Default, Clone, Copy)]
 struct Pass {
     list: usize,
@@ -488,7 +488,7 @@ fn forget(list: *mut c_void) {
     with(list, |pass| *pass = Pass { list: list as usize, ..Default::default() });
 }
 
-/// vkd3d-proton's `d3d12_command_list_barrier_is_noop`: every global and
+/// A layered D3D12 host's `d3d12_command_list_barrier_is_noop`: every global and
 /// buffer entry's SyncBefore is NONE, and there is no texture group.
 ///
 /// # Safety
@@ -528,7 +528,7 @@ unsafe fn no_op(count: u32, groups: *const D3D12_BARRIER_GROUP) -> bool {
 }
 
 /// Counts the calls on `list` and on every host list sharing its method
-/// table (all of them, under vkd3d-proton): the table's entries for the
+/// table (all of them, under a layered D3D12 host): the table's entries for the
 /// calls above are replaced where the table is, so the host still knows its
 /// lists by the table's address.
 pub(crate) fn watch(list: &ID3D12GraphicsCommandList) {
@@ -548,7 +548,7 @@ pub(crate) fn watch(list: &ID3D12GraphicsCommandList) {
         return;
     }
     // The table must be the newest interface's too (it is one table in
-    // vkd3d-proton), or the entries past the first interface are not there.
+    // a layered D3D12 host), or the entries past the first interface are not there.
     if list.cast::<ID3D12GraphicsCommandList7>().map(|l| l.as_raw() != list.as_raw()).unwrap_or(true) {
         tracing::debug!("render passes: the host list's newest interface is another object, they are not counted");
         TABLE.store(usize::MAX, Relaxed);
@@ -608,7 +608,7 @@ pub(crate) fn report(frames: f64) {
     let (draws, opened, resumed) = (take(&DRAWS), take(&OPENED), take(&RESUMED));
     let by_draws: Vec<f64> = BY_DRAWS.iter().map(take).collect();
     tracing::debug!(
-        "  render passes on the host (vkd3d-proton's rules, from every call on a host list): {draws:.0} draws in \
+        "  render passes on the host (a layered D3D12 host's rules, from every call on a host list): {draws:.0} draws in \
          {opened:.0} passes a frame, {:.1} draws a pass; passes of 1 draw {:.0}, of 2 to 3 {:.0}, of 4 to 15 {:.0}, \
          of 16 to 63 {:.0}, of 64 and more {:.0}; begun again after a suspension {resumed:.0}; target sets naming \
          the bound targets (no end) {:.0}; no-op Barrier calls {:.0}; indirect executions of a signature not ours \

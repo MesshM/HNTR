@@ -117,7 +117,6 @@ pub(crate) fn in_child_with(test: &str, flags: &[(&str, &str)]) -> Option<String
         .env("LARP_SHADER_REPLACE", "0")
         .env("LARP_ASYNC_RESIDENT", "0")
         .env("LARP_D3D12_DRED", "1")
-        .env("VKD3D_SHADER_MODEL", "6_6")
         .envs(flags.iter().copied())
         .output()
         .unwrap();

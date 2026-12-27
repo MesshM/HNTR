@@ -1479,10 +1479,10 @@ impl Module {
 
     /// Gives every loop one latch ([`Self::split_shared_latches`],
     /// [`Self::unify_latches`]) and changes nothing else: no value is
-    /// rerouted or left undefined. dxil-spirv's structurizer (vkd3d-proton
-    /// v3.1-83 and later) converts programs with several returns and loops
+    /// rerouted or left undefined. A layered D3D12 host's structurizer
+    /// converts programs with several returns and loops
     /// of several exits as they are, but never finishes on a header with two
-    /// back edges. Its legacy structurizer, in older vkd3d-proton builds, got
+    /// back edges. Its legacy structurizer, in older builds, got
     /// loops leaving both to a return and to the code after them wrong, and
     /// the NVIDIA Linux driver crashed compiling what it made of them; the
     /// module is not reshaped for those builds.
@@ -1500,7 +1500,7 @@ impl Module {
     /// A block that branches back to two loop headers (the inner loop's,
     /// and the outer's: "continue the outer loop" from inside the inner one)
     /// gets a latch block of its own for the outer loop, so each loop has
-    /// one. dxil-spirv's structurizer never finished on a compute program
+    /// one. Such a host's structurizer never finished on a compute program
     /// with such a block. Returns whether any latch was split.
     fn split_shared_latches(&mut self, rpo: &[usize], idom: &[usize]) -> bool {
         let mut changed = false;
@@ -1542,7 +1542,7 @@ impl Module {
 
     /// A loop header reached by two or more back edges ("continue" from
     /// two places) gets one latch block they all go through, as DXC's loops
-    /// have (LLVM's loop-simplify). dxil-spirv's structurizer never finished
+    /// have (LLVM's loop-simplify). Such a host's structurizer never finished
     /// on compute programs with such a header (the title's
     /// irradiance cache shading).
     fn unify_latches(&mut self, rpo: &[usize], preds: &[Vec<usize>], idom: &[usize]) {

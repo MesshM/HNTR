@@ -135,7 +135,7 @@ fn integer_format(f: DXGI_FORMAT) -> bool {
 /// The title's blend state as the host takes it: blending off on integer
 /// render targets. The console ignores blending there, and titles leave it
 /// on (the world sets it on an `R8_UINT` target), but D3D12 does not allow
-/// it: vkd3d-proton refuses such a pipeline with `E_INVALIDARG` ("using
+/// it: a layered D3D12 host refuses such a pipeline with `E_INVALIDARG` ("using
 /// integer format is not supported"), and its draws are lost. With one
 /// description for every target, each target gets its own copy so the
 /// others keep theirs.
@@ -3873,7 +3873,6 @@ mod tests {
                 .env(CASE, "1")
                 .env("LARP_PC_BINDLESS", "cut1")
                 .env("LARP_SHADER_REPLACE", "0")
-                .env("VKD3D_SHADER_MODEL", "6_6")
                 .output()
                 .unwrap();
             let stdout = String::from_utf8_lossy(&output.stdout);

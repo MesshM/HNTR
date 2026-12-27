@@ -43,14 +43,9 @@
 //! that was waited for at once, which lands nothing.
 //!
 //! The copy queue's lists take none. Its timestamps are a query heap of
-//! their own kind, and under vkd3d-proton the copy queue is the card's
-//! transfer-only queue family where it has one (`device.c`,
-//! `VKD3D_QUEUE_FAMILY_TRANSFER`), while the runtime resets and reads a
-//! timestamp heap with `vkCmdResetQueryPool` and
-//! `vkCmdCopyQueryPoolResults` in the list's own command buffer
-//! (`command.c`, `d3d12_command_list_EndQuery`, `_ResolveQueryData`),
-//! commands Vulkan allows on graphics and compute queues only. With them
-//! on the copy queue's lists the card stopped at the third frame on the
+//! their own kind, and under a layered D3D12 host the copy queue may be a
+//! transfer-only queue, which cannot reset or read a timestamp heap. With
+//! timestamps on the copy queue's lists the card stopped at the third frame on the
 //! NVIDIA driver. What the copy queue costs the host queues is in the time
 //! their submissions stand behind a wait for it ([`behind`]).
 //!
@@ -59,10 +54,10 @@
 //! the frame line is followed by the heaviest forty. Dispatches go under
 //! their program, and with the sums on so do draws, under their pipeline's
 //! programs (not their set of targets, the profiler's coarser zones): a
-//! timestamp wherever the draws change pipeline. Under vkd3d-proton that
+//! timestamp wherever the draws change pipeline. Under a layered D3D12 host that
 //! does not end its render pass: a timestamp whose index the list has not
 //! used yet is written inside the open pass, its reset moved to the list's
-//! start (`d3d12_command_list_EndQuery`). A stretch runs to the
+//! start. A stretch runs to the
 //! next mark, so it holds what the title recorded after the work it is
 //! named for (clears, copies, barriers) and the layer's own work there.
 //! The layer's upscaler is the exception: a mark behind it

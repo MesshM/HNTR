@@ -19,7 +19,7 @@
 //! refused the one it had, and the first draw with it makes it again from
 //! that blob, in milliseconds, on the thread that asks ([`claim`]). Kept
 //! alive, each of the 95,000 held its own cache of the driver's code and
-//! its SPIR-V in the host's memory for the whole run (11.7 GB resident in
+//! its code in the host's memory for the whole run (11.7 GB resident in
 //! one run, the size of the blobs on disk), for the few thousand a
 //! session draws with. Set `keep_graphics_pipelines = on` or
 //! `LARP_KEEP_GRAPHICS_PIPELINES=1` to retain those pipelines through first use.
@@ -3023,8 +3023,8 @@ fn active_workers(pool: usize, steady: usize, play_cap: usize, presented: u64, h
 
 /// The pipeline workers' stack size, if not the default (2 MiB).
 ///
-/// The host driver compiles on these threads: under Wine, vkd3d-proton's
-/// DXIL to SPIR-V translation recurses deep enough to pass 2 MiB on some of
+/// The host driver compiles on these threads: under Wine, a layered D3D12 host's
+/// shader translation recurses deep enough to pass 2 MiB on some of
 /// the title's programs.
 /// `LARP_WORKER_STACK_MB=<n>` sets it (`0`: the default); unset, 64 MiB
 /// under Wine, the default elsewhere. Reserved, not committed: it costs

@@ -119,13 +119,6 @@ mod tests {
         ("LARP_FED_DIRECT", Some("0")),
         ("LARP_BUFOBJ_DIRTY_UPLOAD", Some("0")),
     ];
-    const NO_GPU_UPLOAD_HEAP: &[(&str, Option<&str>)] = &[
-        ("LARP_REBAR_UPLOADED", Some("1")),
-        ("LARP_FED_DIRECT", Some("0")),
-        ("LARP_BUFOBJ_DIRTY_UPLOAD", Some("0")),
-        ("VKD3D_CONFIG", Some("no_gpu_upload_heap")),
-    ];
-
     fn payload() -> Vec<u8> {
         (0..2049).map(|i| (i % 251) as u8).collect()
     }
@@ -539,24 +532,6 @@ mod tests {
             || {
                 assert!(crate::host::host().expect("D3D12 host").native_gpu_upload());
                 assert!(!crate::perf_flags::rebar_uploaded());
-                first_use_stages_the_whole_object(&payload());
-            },
-        );
-    }
-
-    #[test]
-    #[ignore = "requires vkd3d-proton, whose VKD3D_CONFIG hides the GPU_UPLOAD heap"]
-    fn adapter_without_gpu_upload_heap_keeps_the_staged_first_upload() {
-        crate::cardmem::isolated_gpu_test_env(
-            concat!(
-                module_path!(),
-                "::adapter_without_gpu_upload_heap_keeps_the_staged_first_upload"
-            ),
-            Some("32768"),
-            NO_GPU_UPLOAD_HEAP,
-            || {
-                assert!(!crate::host::host().expect("D3D12 host").native_gpu_upload());
-                assert!(crate::perf_flags::rebar_uploaded());
                 first_use_stages_the_whole_object(&payload());
             },
         );

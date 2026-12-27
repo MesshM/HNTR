@@ -901,7 +901,7 @@ mod tests {
             sample.replace("1111111122222222", "11111111"),
             sample.replace("PureOnly", "GuaranteedReads"),
             sample.replace("134", "153"),
-            sample.replace("D3D12", "Vulkan"),
+            sample.replace("D3D12", "OpenGL"),
             sample.replacen("11111111111111111111", "22222222222222222222", 1),
         ] {
             let v = parse_tune_json(&invalid).unwrap().lookup(key).unwrap();

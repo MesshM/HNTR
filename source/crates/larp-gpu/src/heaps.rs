@@ -5,7 +5,7 @@
 //! Microsoft's runtime (`crate::made`): made and freed every frame by the
 //! hundred, they keep the card at paging work. A placed buffer is a piece of
 //! a heap that stays: making one maps nothing, and letting it go gives its
-//! piece back for the next. vkd3d-proton cuts its buffers so by itself.
+//! piece back for the next. a layered D3D12 host cuts its buffers so by itself.
 //!
 //! A piece is whole multiples of 64 KiB, the alignment D3D12 places a
 //! buffer on; it is given back when the host destroys the buffer, by a

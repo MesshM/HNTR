@@ -317,7 +317,7 @@ fn export_w6g_hot_120_dxil_sweep() {
                         continue;
                     }
                 };
-                // Deduplicate byte-identical profiles per shader to avoid redundant Vulkan compiles.
+                // Deduplicate byte-identical profiles per shader to avoid redundant compiles.
                 let mut seen: HashMap<Vec<u8>, String> = HashMap::new();
                 let mut local_rows = Vec::new();
                 for &prof in CANDIDATE_PROFILES {

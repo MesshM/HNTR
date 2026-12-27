@@ -610,7 +610,7 @@ mod tests {
         assert!(can_launch_cross_submit(true, 1, 2, false, false, false, false));
     }
 
-    /// Real D3D12/DXR cross-submission overlap proof on Wine/vkd3d-proton and GB202:
+    /// Real D3D12/DXR cross-submission overlap proof on Wine/a layered D3D12 host and GB202:
     /// - Submission 1: solo dynamic BLAS batch (`is_async_blas = true`) with NO trailing work
     ///   in the same `ExecuteCommandLists` (previously `Reject::EmptyWindow`) launches on
     ///   `D3D12_COMMAND_LIST_TYPE_COMPUTE` without stalling `GRAPHICS` (`t4_pending_active == true`).

@@ -56,7 +56,7 @@
 //! # Where this comes from
 //!
 //! The node formats, the descriptor bits and the tests are those of the
-//! public software emulation of this instruction in the open-source Vulkan
+//! public software emulation of this instruction in the open-source
 //! driver for this GPU family (box test and sorting network as there; the
 //! triangle test is the watertight one it uses, Woop, Benthin and Wald,
 //! JCGT 2013), and agree with what the title's own structure

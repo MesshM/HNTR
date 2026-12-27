@@ -207,10 +207,8 @@ impl Shader {
     ///
     /// Such a shader takes a host wave to hold a wave-aligned run of the
     /// group's flat thread indices (`Lower::thread_id`). D3D12 drivers form
-    /// waves that way. Vulkan promises full subgroups only to a compute
-    /// shader whose group width is a multiple of the subgroup size, and
-    /// vkd3d-proton asks for them only then (`state.c`: `cs_workgroup_size[0]
-    /// % subgroup_size_alignment`); otherwise the lanes of a wave are the
+    /// waves that way. A layered D3D12 host promises full waves only to a compute
+    /// shader whose group width is a multiple of the wave size; otherwise the lanes of a wave are the
     /// driver's choice, two threads can take the same place in the group,
     /// and the title's ray-tracing programs, which keep a stack per thread
     /// in shared memory, never finish (seen
@@ -474,7 +472,7 @@ impl Shader {
         // Offsets the title computes from data wrap to near 2^32 (a record
         // before the first, `(x - 1) * stride`); the console reads zeros
         // there and so does a host that bounds the access, but NVIDIA's
-        // card under vkd3d-proton adds such an offset to the buffer's
+        // card under a layered D3D12 host adds such an offset to the buffer's
         // address without bounding it: an MMU fault on memory that is no
         // buffer's, a submission that never ends, and the title's watchdog
         // (its breadcrumbs named a different program every run; the base
@@ -2096,7 +2094,7 @@ impl Shader {
         {
             self.m.break_loop_guard_aborts();
         }
-        // dxil-spirv's structurizer (vkd3d-proton v3.1-83 and later) takes
+        // a layered D3D12 host's structurizer takes
         // the module as the lowering made it, once every loop has one latch.
         self.m.single_latches();
         self.m.verify_after("final");

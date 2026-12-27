@@ -2257,11 +2257,6 @@ pub fn wait_until_all_made() {
     make::wait_until_all_made();
 }
 
-/// Before the host device is made (`blobs::prepare_host`).
-pub(crate) fn prepare_host() {
-    blobs::prepare_host();
-}
-
 /// At the end of a run: the pipelines' blobs still queued are written
 /// (`blobs::end`), the title's creations the lists on disk lack
 /// (`created::save`), and the shader translation packfile is flushed

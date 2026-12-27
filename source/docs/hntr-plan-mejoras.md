@@ -2,7 +2,9 @@
 
 Equipo: RX 9060 XT 16 GB (RDNA 4), Ryzen 7 5700X, Windows 11, 2560×1440 HDR, FSR Calidad (≈1712×960), generación FSR ×2, trazado de rayos activado.
 
-Meta: 35 FPS base estables sin perder calidad. Punto de partida, medido con la versión anterior (VODKA r6): media 33–35 FPS y 1 % más lento 23–27. **La base nueva aún no se ha medido**, así que el paso 0 fija la referencia real.
+Meta: 35 FPS base estables sin perder calidad. Punto de partida, medido con la versión anterior (VODKA r6): media 33–35 FPS y 1 % más lento 23–27. Referencia de la base nueva (27-12-2026, DirectX 12, `fast-drive`, provisional porque había otros programas trabajando): media 38,5–39,2 FPS y 1 % más lento 27,5–29,1, salvo una pasada a 150 km/h alterada que dio 37,6 y 22,8.
+
+HNTR usa solo DirectX 12.
 
 Fuentes: informes de Codex y Antigravity sobre el código 0.9.1 (26-12-2026). Lo marcado «estimado» no está medido. Los números de línea de los informes son de antes de quitar NVIDIA.
 
@@ -18,12 +20,12 @@ Fuentes: informes de Codex y Antigravity sobre el código 0.9.1 (26-12-2026). Lo
 
 | # | Mejora | Qué se espera | Se descarta si |
 |---|---|---|---|
-| 0 | Medir la base nueva | Referencia | — |
+| 0 | Medir la base nueva | Hecho el 27-12-2026 (provisional) | — |
 | 1 | Anti-Lag 2 (DX12) | Menos retraso: 20–40 ms (estimado) | Mejora < 2 ms, o el 1 % lento baja más de 2 % |
 | 2 | Cola de presentación más corta | Hasta un cuadro menos de retraso | El 1 % lento baja > 1,5 FPS sin ganar 10 ms |
 | 3 | PGO y Zen 3 regrabados | Ya dio +2,7 % de media y ≈ +10 % en el 1 % lento | No mejora el 1 % lento en un recorrido distinto |
 | 4 | Menos espera del hilo que traduce | 1–3 ms (estimado) | Gana < 0,5 ms |
-| 5 | Subidas por cuadro agrupadas | +1,5 FPS en los peores momentos en la r6 (Vulkan) | Empeora escenas tranquilas |
+| 5 | Subidas por cuadro agrupadas | +1,5 FPS en los peores momentos en la r6 | Empeora escenas tranquilas |
 | 6 | FSR Ray Regeneration | Reflejos más limpios; no da FPS | Cuesta > 0,5 ms netos o deja más estelas que el filtro del juego |
 | 7 | Auditoría de FSR: jitter, exposición, máscaras | Menos parpadeo sin coste | Sin mejora visible o con coste |
 | 8 | Descriptores, barreras y BLAS | Menos tirones | Ver detalle |
@@ -38,7 +40,6 @@ Fuentes: informes de Codex y Antigravity sobre el código 0.9.1 (26-12-2026). Lo
 - Un solo dueño del límite de FPS: el del motor o el de Anti-Lag, no los dos.
 - Ajuste en F10 y en el lanzador: apagado / activado.
 - Prueba propia: monitor de AMD (`Alt+Mayús+L`), la cola debe quedar entre 1 y 2 cuadros.
-- Vulkan: existe `VK_AMD_anti_lag`, pero vkd3d-proton no lo conecta. Queda para cuando se decida portar Vulkan.
 
 ## 2. Presentación y ritmo de cuadros
 
@@ -69,4 +70,4 @@ Fuentes: informes de Codex y Antigravity sobre el código 0.9.1 (26-12-2026). Lo
 
 ## Descartado por ahora
 
-Más hilos de traducción sin medir dependencias, desactivar SMT, prioridades altas permanentes, bajar más la resolución, cola asíncrona dedicada a la generación (ya se probó), quitar los semáforos de vkd3d-proton (colgó la gráfica) y reescrituras con SER u OMM, que RDNA 4 no acelera en hardware.
+Más hilos de traducción sin medir dependencias, desactivar SMT, prioridades altas permanentes, bajar más la resolución, cola asíncrona dedicada a la generación (ya se probó) y reescrituras con SER u OMM, que RDNA 4 no acelera en hardware.

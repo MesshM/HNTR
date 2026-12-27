@@ -4861,7 +4861,7 @@ struct Had {
 /// and root parameter, as the binds sent them under the root signature set
 /// there ([`State::host_roots`]): a bind sends an argument only if it is
 /// another than the list has. A list keeps its root arguments from draw to
-/// draw while the root signature stays, and vkd3d-proton does not compare
+/// draw while the root signature stays, and a layered D3D12 host does not compare
 /// them: every set marks its parameter dirty, and the next draw sends the
 /// driver what is dirty (the constants, the tables' offsets, the root
 /// descriptors), equal or not.

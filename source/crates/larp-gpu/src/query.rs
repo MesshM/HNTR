@@ -5,7 +5,7 @@
 //! title Begin or End the host query open on the host list is ended, and if
 //! title queries are still open a new one is begun, so at most one host
 //! occlusion query is active at a time although the title nests them
-//! (Vulkan forbids two active queries of one type). Each segment's count is
+//! (a host may forbid two active queries of one type). Each segment's count is
 //! added to every title query that was open for it when the list has run;
 //! the title's `ResolveQueryData` stores the answers into its buffer when
 //! the resolving list has run (`crate::list` `resolve_queries`).

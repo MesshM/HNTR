@@ -1008,7 +1008,7 @@ impl Ingame {
                         // The idle above also covers a draw whose original signal failed.
                         retired.retain(|old| old.gpu.queue != d.gpu.queue);
                     }
-                    // vkd3d-proton can hit Xid 31 if the last bound heap is released here.
+                    // A layered D3D12 host can hit Xid 31 if the last bound heap is released here.
                     // Keep it until a known replacement has drained on the same queue.
                     retired.push(d);
                 }

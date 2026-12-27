@@ -502,15 +502,10 @@ fn corrupt_or_refused_blob_is_repaired_once_and_other_scope_stays_warm() {
 fn wine_preserves_existing_blob_paths_and_reads() {
     let scratch = Scratch::new();
     let driver = Driver::default();
-    let build = "0123456789abcdef";
-    for (pix, vkd3d, folder) in [
-        (false, None, "blobs"),
-        (false, Some(build), "blobs-0123456789abcdef"),
-        (true, Some(build), "blobs-pix"),
-    ] {
+    for (pix, folder) in [(false, "blobs"), (true, "blobs-pix")] {
         let legacy = scratch.0.join(folder);
         write(&legacy, PSO, BLOB_A, false);
-        let store = Store::new(&scratch.0, Scope::Wine { pix, vkd3d });
+        let store = Store::new(&scratch.0, Scope::Wine { pix });
         assert_eq!(store.entries.as_deref(), Some(legacy.as_path()));
         assert!(driver.request(&store, BLOB_A, true));
         driver.assert_calls(&[]);

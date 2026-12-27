@@ -269,10 +269,10 @@ pub(crate) fn tier(device: &ID3D12Device) -> i32 {
     // capture with reserved buffers stopped the card in a structure build (NVIDIA Nsight
     // Graphics 2026.4 under Proton; whether the mappings are why is not shown).
     // `LARP_WINE_NO_SPARSE` (on by default under Wine; `=0` turns it off): no reserved
-    // buffers. A session on an RTX 5070 Ti (driver 620.73, Proton + vkd3d) ended with the
+    // buffers. A session on an RTX 5070 Ti (driver 620.73, Proton) ended with the
     // whole PC down, the kernel saying `intermapRegisterDmaMapping: Failed to insert new
     // mapping node` and `gpu_vaspace.c:1846/4155` asserts: the GPU virtual address space
-    // map/unmap paths that vkd3d's sparse binding (UpdateTileMappings -> vkQueueBindSparse)
+    // map/unmap paths that sparse binding (UpdateTileMappings)
     // drives at every chunk map/unmap. Whole buffers take no such path.
     let no_sparse = match std::env::var("LARP_WINE_NO_SPARSE") {
         Ok(v) => v != "0",

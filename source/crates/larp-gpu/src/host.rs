@@ -1236,7 +1236,7 @@ pub(crate) fn note_texture(what: &'static str, texture: &ID3D12Resource) {
 
 /// What a noted host object was, logged when the host destroys the object:
 /// kept as private data of the object, which the host releases when it
-/// destroys it, after it gave back the object's memory (vkd3d-proton
+/// destroys it, after it gave back the object's memory (a layered D3D12 host
 /// `d3d12_resource_destroy`, as D3D12 does). A minimal COM object: its first
 /// field is the table of `IUnknown`'s three methods.
 #[repr(C)]
@@ -2554,11 +2554,9 @@ pub(crate) fn disable_thread_power_throttling() {}
 /// the command, on a D3D12 that has the layer).
 pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
     let mut text = what.to_string();
-    let mut removed = false;
     if let Some(host) = host() {
         // SAFETY: a plain query.
         if let Err(e) = unsafe { host.device.GetDeviceRemovedReason() } {
-            removed = true;
             text.push_str(&format!("; device removed: {e}"));
             // A copy/upload/view thread can discover the removal before a
             // submitting thread does. Collect DRED here too, or that first
@@ -2571,22 +2569,12 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         match host.log_messages() {
             Some(first) => text.push_str(&format!("; debug layer: {first}")),
             None if host.messages.is_none() => text.push_str(
-                "; no debug layer messages (LARP_D3D12_DEBUG=1, where the D3D12 has the layer; \
-                 vkd3d-proton has none, and reports a fault in its own log with VKD3D_CONFIG=fault and \
-                 VKD3D_DEBUG=err)",
+                "; no debug layer messages (LARP_D3D12_DEBUG=1, where the D3D12 has the layer)",
             ),
             None => {}
         }
     }
     tracing::error!("{text}");
-    // vkd3d-proton marks the device removed before it writes its fault
-    // report (up to 5 s to see the loss, 1 s for the driver's report: its
-    // `device.c`, `d3d12_device_report_fault`); ending the process at once
-    // would cut the report off.
-    if removed && let Some(config) = vkd3d_reports_faults() {
-        tracing::error!("device removal: the process ends in 6 s, after vkd3d-proton's fault report (VKD3D_CONFIG={config})");
-        std::thread::sleep(std::time::Duration::from_secs(6));
-    }
     match ON_FAILURE.get() {
         Some(report) => report(&text),
         None => std::process::abort(),
@@ -2617,18 +2605,6 @@ fn failure_text_detects_existing_dred_report() {
         assert!(has_dred_report(report), "{report}");
     }
     assert!(!has_dred_report("host GPU device removed after a submission"));
-}
-
-/// `VKD3D_CONFIG`, if it asks vkd3d-proton for its fault report or its
-/// breadcrumbs (`fault`, `breadcrumbs`, `breadcrumbs_sync`,
-/// `breadcrumbs_trace`: whole names between commas or semicolons, as it
-/// reads them).
-fn vkd3d_reports_faults() -> Option<String> {
-    let config = std::env::var("VKD3D_CONFIG").ok()?;
-    config
-        .split([',', ';'])
-        .any(|o| o == "fault" || o == "breadcrumbs" || o == "breadcrumbs_sync" || o == "breadcrumbs_trace")
-        .then_some(config)
 }
 
 /// The host GPU, created on first use; `None` without one (a run then
@@ -2780,9 +2756,7 @@ fn developer_mode_enabled() -> bool {
 
 fn create() -> windows::core::Result<Host> {
     log_startup_commit("before device initialization");
-    // Before the device: vkd3d-proton reads its options when it is made.
-    crate::pipeline::prepare_host();
-    // And PIX's capture libraries hook its making.
+    // Before the device: PIX's capture libraries hook its making.
     crate::pix::load();
     crate::perf_flags::log_crown_cpu_flags();
     // SAFETY: plain D3D12 object creation with valid descriptions.
@@ -5277,14 +5251,12 @@ fn scratch_spare_cap(dedicated: u64) -> u64 {
 /// rectangles, replay tables) is in the card's memory, mapped for the CPU
 /// to write, where the host has such heaps.
 ///
-/// Upload memory is where vkd3d-proton chooses: in the card's memory
+/// Upload memory is where a layered D3D12 host chooses: in the card's memory
 /// through the large BAR, within a budget of a sixteenth of the card, as
 /// long as nothing was ever made in a GPU upload heap; from the first such
 /// buffer on (the walks' page directory, `crate::memory`, or windows with
 /// [`crate::shadow`]'s mapped windows) every upload buffer made is in the
-/// PC's memory ("UPLOAD_HEAP memory will not use ReBar memory because the
-/// game has allocated memory from the GPU_UPLOAD_HEAP in the past",
-/// `libs/vkd3d/memory.c`), and every draw's constants are read over the
+/// PC's memory, and every draw's constants are read over the
 /// bus. A buffer asked for in a GPU upload heap is in the card's memory
 /// whatever was made before. The CPU only writes scratch memory (fills at
 /// submission, tables when recording); nothing reads it back.
@@ -6552,7 +6524,7 @@ pub(crate) fn root_param_descriptor(
 }
 
 /// Serializes and creates a root signature from `params` without relying on
-/// HLSL `[RootSignature(...)]`, which Wine's `vkd3d-shader` drops.
+/// HLSL `[RootSignature(...)]`, which Wine's shader compiler drops.
 pub(crate) fn root_signature_from_params(
     device: &ID3D12Device,
     params: &[D3D12_ROOT_PARAMETER],
@@ -6628,7 +6600,7 @@ pub(crate) fn card_fetch_root_signature(device: &ID3D12Device) -> windows::core:
 /// [`card_compare_root_signature`]'s, a group's hashes summed by its first
 /// thread from shared memory, no atomics there: the author's
 /// `ByteAddressBuffer`/`Load4` form and embedded root signature are not
-/// taken by Wine's own compiler (vkd3d-shader, `D3DCOMPILER_DLL=`); under Wine
+/// taken by Wine's own compiler (`D3DCOMPILER_DLL=`); under Wine
 /// Microsoft's is loaded. Whether Wine's takes the shared memory and
 /// the group barrier is not checked. A compile failure turns copies in the
 /// card's memory off (`make_card_work`).
@@ -14796,7 +14768,7 @@ impl Host {
         }
         // SAFETY: a plain query.
         if unsafe { self.device.GetDeviceRemovedReason() }.is_err() {
-            // A removed device's fences read as reached (vkd3d-proton
+            // A removed device's fences read as reached (a layered D3D12 host
             // with its fault report and breadcrumbs off), so these are
             // every flight the line held, the ones the card finished
             // before the fault among them: which one it stood in is
@@ -17484,7 +17456,7 @@ impl Host {
                                 let notes = run.notes.lock().unwrap_or_else(|e| e.into_inner());
                                 tracing::warn!("  unfinished list {n}: {} commands, pipelines {pipelines:?}", notes.len());
                                 // (all of them: the one the card stopped in may be the
-                                // list's first, as vkd3d-proton's breadcrumbs showed)
+                                // list's first, as a layered D3D12 host's breadcrumbs showed)
                                 for note in notes.iter().take(400) {
                                     tracing::warn!("  unfinished list {n} command: {}", note.0.chars().take(6000).collect::<String>());
                                 }
@@ -17611,7 +17583,7 @@ impl Host {
     /// lists that never started, the pipelines they bind).
     fn removal_report(&self, runs: &[&HostList], stopped: &mut Vec<String>) -> String {
         let Ok(dred) = self.device.cast::<ID3D12DeviceRemovedExtendedData1>() else {
-            // vkd3d-proton has only the settings, as stubs: no data.
+            // A layered D3D12 host has only the settings, as stubs: no data.
             return if dred_on() { "; no device-removed data from this D3D12".to_owned() } else { String::new() };
         };
         let mut text = String::new();
@@ -20799,7 +20771,7 @@ impl HostList {
     ///
     /// The buffer is lent, not counted (no AddRef, and no Release when the
     /// caller is done: a count every recording thread's binds changed
-    /// under vkd3d-proton). The list holds it until it is reset or released
+    /// under a layered D3D12 host). The list holds it until it is reset or released
     /// (`HostList::clear`: its chunks given back, its uploads let go), and
     /// that is done only with the list closed after its submissions ran,
     /// never while a recording call holds the list: within the caller's
@@ -22455,10 +22427,9 @@ fn unfinished_flights() {
 }
 
 /// Diagnostics: the rest of a wait for the card that already took long, in
-/// 1 s slices; a removed host device ends the run here. With vkd3d-proton's
-/// fault report or breadcrumbs on (`VKD3D_CONFIG=fault`, `breadcrumbs`) a
-/// removed device's fences stay where they were (its `command.c`,
-/// `d3d12_device_removed_unblocks_fences`), so the wait would never end.
+/// 1 s slices; a removed host device ends the run here. On a layered
+/// D3D12 host a removed device's fences can stay where they were, so the
+/// wait would never end.
 #[cfg(feature = "diagnostics")]
 fn wait_long(event: HANDLE, what: &str) {
     loop {

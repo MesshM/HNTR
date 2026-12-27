@@ -1555,7 +1555,7 @@ pub(crate) const FULL: Global = Global { sync: [SYNC_ALL, SYNC_ALL], access: [AC
 impl Global {
     /// Whether what follows it reads indirect arguments behind it: SyncAfter
     /// covers execute-indirect and AccessAfter names indirect arguments or
-    /// any access (the test vkd3d-proton makes,
+    /// any access (the test a layered D3D12 host makes,
     /// `d3d12_barrier_invalidates_indirect_arguments`).
     pub(crate) fn orders_indirect(&self) -> bool {
         self.sync[1] & (SYNC_ALL | SYNC_EXECUTE_INDIRECT) != 0
@@ -1956,7 +1956,7 @@ impl Read {
     /// the clamp's read of the record, a compute shader's (`crate::indirect`)
     /// that stands between them and the fetch: SyncAfter EXECUTE_INDIRECT gets
     /// COMPUTE_SHADING, AccessAfter INDIRECT_ARGUMENT gets SHADER_RESOURCE.
-    /// (vkd3d-proton's mapping of the two has both already; D3D12 does not
+    /// (a layered D3D12 host's mapping of the two has both already; D3D12 does not
     /// promise it.)
     fn widen(&mut self) {
         for g in &mut self.kept {
@@ -2348,7 +2348,7 @@ impl Wait {
     /// what follows reads, to the access that follows.
     ///
     /// A global barrier whose access before is any (COMMON) has any after:
-    /// D3D12 refuses another (the list does not close; vkd3d-proton takes
+    /// D3D12 refuses another (the list does not close; a layered D3D12 host takes
     /// it), so such a wait names what follows by its sync.
     fn global(self) -> Global {
         let scoped = crate::perf_flags::deep_barriers();

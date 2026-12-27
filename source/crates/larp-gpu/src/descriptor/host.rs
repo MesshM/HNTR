@@ -1154,7 +1154,7 @@ impl HostHeap {
             // count: shaders that pick a sampler by an index they compute
             // clamp it to 2,047 (`larp_shader::emit::Shader::heap_handle`),
             // and an index past a smaller heap read what the host had after
-            // it. Under vkd3d-proton that stopped the card (an MMU fault in
+            // it. Under a layered D3D12 host that stopped the card (an MMU fault in
             // the draw of PS_DecorationBlend, whose title heap has 128
             // samplers; its breadcrumbs named the draw). The slots past the
             // title's hold a plain sampler.
@@ -5908,7 +5908,7 @@ fn buffer_uav_over(
 /// view), `unordered` which of the two it is. The console takes a view of
 /// a mip its texture does not have; the host makes a view of memory that
 /// is not the texture's, and a shader that reads or writes through it
-/// stops the card (under vkd3d-proton an MMU fault and a submission that
+/// stops the card (under a layered D3D12 host an MMU fault and a submission that
 /// never ends; breadcrumbs named a dispatch of CS_MinMaxDilate5x5 with
 /// seven unordered access views of two 128x512 textures).
 fn in_texture_desc(d: &D3D12_RESOURCE_DESC, words: &[u32; 10], at: usize, unordered: bool) -> bool {

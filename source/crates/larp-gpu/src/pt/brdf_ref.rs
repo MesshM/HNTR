@@ -324,7 +324,7 @@ pub(crate) fn exhaustive_direct_sum_f64(
     sum
 }
 
-/// Runs `pt_brdf_test.dxil` on the D3D12 host (works on both native GPU and Wine+vkd3d-proton!)
+/// Runs `pt_brdf_test.dxil` on the D3D12 host (works on both native GPU and Wine+a layered D3D12 host!)
 /// and returns `out_quads` uint4 readback words.
 fn run_brdf_gpu_test(
     params: BrdfTestParams,

@@ -42,7 +42,7 @@ use windows::core::{Interface, s};
 use crate::host::{FastMap, HostList, host};
 
 // Written for both compilers `D3DCompile` may be: Microsoft's and, under
-// Wine, vkd3d-shader's, which lacks `ByteAddressBuffer`/`RWByteAddressBuffer`
+// Wine, its shader compiler's, which lacks `ByteAddressBuffer`/`RWByteAddressBuffer`
 // methods, `[allow_uav_condition]`, and embedded `[RootSignature(...)]`.
 // Root SRVs/UAVs take structured word buffers identically.
 const SOURCE: &str = r#"
@@ -394,13 +394,6 @@ fn clamp() -> Option<&'static Clamp> {
         .as_ref()
 }
 
-/// The clamp's pipeline: one of our own that any run can make, for what
-/// the host says of itself in a pipeline's cached blob
-/// (`crate::pipeline::blobs`).
-pub(crate) fn own_pipeline() -> Option<&'static ID3D12PipelineState> {
-    clamp().map(|c| &c.pso)
-}
-
 fn make() -> windows::core::Result<Clamp> {
     let device = &host().ok_or_else(windows::core::Error::empty)?.device;
     make_for(device)
@@ -659,7 +652,7 @@ pub(crate) fn expand_rect_mesh(
 /// cost when `LARP_ZERO_GS_RECT=off`) and touches no budget UAV, so pre-pass
 /// command lists incur zero `budget()` setup/readback overhead.
 ///
-/// Written for both Microsoft `D3DCompile` and Wine `vkd3d-shader`.
+/// Written for both Microsoft `D3DCompile` and Wine's shader compiler.
 const RECT_BATCH_SOURCE: &str = r#"
 cbuffer RectBatch : register(b0) {
     uint entry_count;

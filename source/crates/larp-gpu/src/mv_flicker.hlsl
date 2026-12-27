@@ -84,7 +84,7 @@ RWTexture2D<float2> outMv        : register(u2);
 
 SamplerState linearClamp : register(s0);
 
-// IEEE-754 exact checks immune to fast-math optimizations in FXC/vkd3d-shader.
+// IEEE-754 exact checks immune to fast-math optimizations in FXC.
 bool is_nan_f(float x)
 {
     uint u = asuint(x);
