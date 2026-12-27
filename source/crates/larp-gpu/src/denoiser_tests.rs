@@ -15,7 +15,21 @@ thread_local! {
     static THRESHOLD: std::cell::Cell<f32> = const { std::cell::Cell::new(SAME_SURFACE) };
     static FARTHEST: std::cell::Cell<f32> = const { std::cell::Cell::new(15.0) };
     static STEPS: std::cell::Cell<[f32; 3]> = const { std::cell::Cell::new([0.0, STEP, 0.002]) };
+    /// What the light is multiplied by, in the title's units.
+    static UNITS: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+    /// The share of texels with no ray of their own, and what they are given.
+    static HOLES: std::cell::Cell<(f32, Hole)> = const { std::cell::Cell::new((0.0, Hole::Nearest)) };
+    /// The share of the light that comes in one ray of 200.
+    static GLINTS: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
     static CONTRAST: std::cell::Cell<f32> = const { std::cell::Cell::new(0.4) };
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Hole {
+    /// The ray of the texel beside it, as the resolve does.
+    Nearest,
+    /// No light, as if that were what a ray had seen.
+    Dark,
 }
 
 const SIZE: [u32; 2] = [640, 360];
@@ -81,7 +95,7 @@ fn site(view: &View, x: u32, y: u32) -> Option<Site> {
 fn light(site: &Site) -> [f32; 3] {
     let [u, v] = site.place.map(|v| (v * 0.6).sin());
     let c = 0.6 + CONTRAST.get() * u * v;
-    [c, 0.8 * c + 0.1, 0.5]
+    [c, 0.8 * c + 0.1, 0.5].map(|c| c * UNITS.get())
 }
 
 fn pack(c: [f32; 3]) -> u32 {
@@ -150,14 +164,29 @@ impl Scene {
         let to_prev = now.clip_to_clip_of(&before);
         let sites: Vec<_> = texels().map(|(x, y)| site(&now, x, y)).collect();
         let words = |words: Vec<u32>| words.into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>();
+        let (holes, hole) = HOLES.get();
+        let ray = |x, y| {
+            let glint = if noise(x, y, 7001 + frame) < 0.005 { 200.0 } else { 0.0 };
+            -(1.0 - 0.9999 * noise(x, y, 91 + frame)).ln() * (1.0 - GLINTS.get()) + glint * GLINTS.get()
+        };
+        let blind = |x, y| noise(x, y, 4001 + frame) < holes;
         card.fill(&self.reflections, WRITE, &words(texels().zip(&sites).map(|((x, y), site)| {
-            let ray = -(1.0 - 0.9999 * noise(x, y, 91 + frame)).ln();
             if unseen(x, y) {
                 return pack(UNSEEN);
             }
-            site.as_ref().map_or(0, |site| pack(light(site).map(|c| c * ray)))
+            let from = match hole {
+                _ if !blind(x, y) => Some((x, y)),
+                Hole::Dark => None,
+                Hole::Nearest => [(0, 1), (2, 1), (1, 0), (1, 2), (0, 0), (2, 0), (0, 2), (2, 2)]
+                    .map(|(i, j)| ((x + i).saturating_sub(1), (y + j).saturating_sub(1)))
+                    .into_iter()
+                    .find(|&(x, y)| !blind(x, y)),
+            };
+            site.as_ref().map_or(0, |site| pack(light(site).map(|c| c * from.map_or(0.0, |(x, y)| ray(x, y)))))
         }).collect()));
-        card.fill(&self.metres, READ, &words(sites.iter().map(|site| site.as_ref().map_or(0, |site| site.hit.to_bits())).collect()));
+        card.fill(&self.metres, READ, &words(texels().zip(&sites).map(|((x, y), site)| {
+            if unseen(x, y) { 3f32.to_bits() } else { site.as_ref().map_or(0, |site| site.hit.to_bits()) }
+        }).collect()));
         let raw = |metres: f32| now.to_clip[2][2] + now.to_clip[3][2] / f64::from(metres);
         card.fill(&self.depth, READ, &floats(sites.iter().map(|site| site.as_ref().map_or(0.0, |site| raw(site.metres) as f32))));
         let normals = sites.iter().flat_map(|site| title_normal(site.as_ref().map_or([0.0, 0.0, 1.0], |site| site.normal), ROUGH.get()));
@@ -282,6 +311,14 @@ fn the_setting_is_off_unless_it_is_asked_for() {
 }
 
 #[test]
+fn only_a_runtime_that_takes_our_descriptions_is_used() {
+    assert!(["FSR Ray Regeneration - 1.2.1", "1.2.1", "1.2.4"].into_iter().all(takes_ours));
+    for other in ["FSR Ray Regeneration - 1.2.0", "1.1.0", "1.3.0", "2.2.1", "1.2", "FSR Ray Regeneration", ""] {
+        assert!(!takes_ours(other), "{other:?}");
+    }
+}
+
+#[test]
 fn without_amd_s_file_the_title_goes_on_denoising() {
     let folder = std::env::temp_dir().join(format!("larp-no-denoiser-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
@@ -315,6 +352,31 @@ fn the_runtime_is_given_a_right_handed_view_and_its_projection() {
     let determinant = r[0][0] * (r[1][1] * r[2][2] - r[1][2] * r[2][1]) - r[0][1] * (r[1][0] * r[2][2] - r[1][2] * r[2][0])
         + r[0][2] * (r[1][0] * r[2][1] - r[1][1] * r[2][0]);
     assert!((determinant - 1.0).abs() < 1e-5);
+}
+
+/// Why the resolve bounds no ray for AMD's and gives a texel with none the one beside it, whole.
+#[test]
+#[ignore = "needs AMD's runtime in LARP_FSR_PATH"]
+fn raw_rays_keep_their_light_and_a_hole_takes_none_of_it_on_the_card() {
+    let card = Card::new();
+    let scene = Scene::new(&card);
+    // A light the same everywhere: the error is what is lost of it, or the noise that is left.
+    CONTRAST.set(0.0);
+    let run = |name: &str| {
+        let [before, after] = denoised(&card, &scene, RIGHT_HANDED, Box::new(|_| {})).map(|errors| errors.map(|error| error / f64::from(UNITS.get())));
+        eprintln!("{name}: ground {:.4} -> {:.4}, car {:.4} -> {:.4}", before[0], after[0], before[1], after[1]);
+        after[0].max(after[1])
+    };
+    GLINTS.set(0.1);
+    assert!(run("a tenth of the light in one ray of 200") < 0.04);
+    GLINTS.set(0.0);
+    HOLES.set((0.25, Hole::Nearest));
+    assert!(run("a quarter with the ray beside it") < 0.03);
+    HOLES.set((0.25, Hole::Dark));
+    assert!(run("a quarter dark") > 0.1);
+    HOLES.set((0.0, Hole::Nearest));
+    UNITS.set(1000.0);
+    assert!(run("a thousand times the light") < 0.05);
 }
 
 /// Writes AMD's debug view of each way of moving, as raw halves, to `LARP_TEST_OUT`.

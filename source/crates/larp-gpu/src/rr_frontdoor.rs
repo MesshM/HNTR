@@ -35,6 +35,16 @@ fn resolve_options(guided: bool, exposure_knee: bool) -> u32 {
     (u32::from(guided) * GUIDED) | (u32::from(!exposure_knee) * SKIP_KNEE)
 }
 
+/// `LARP_RAY_REGENERATION_RAW`: AMD's denoiser gets the rays as they are, unless it says no.
+fn raw_asked(value: Option<&str>) -> bool {
+    value.is_none_or(|value| !matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+}
+
+fn raw_rays() -> u32 {
+    static ON: OnceLock<bool> = OnceLock::new();
+    u32::from(*ON.get_or_init(|| raw_asked(std::env::var("LARP_RAY_REGENERATION_RAW").ok().as_deref()))) * RAW
+}
+
 static REFRESH: OnceLock<unsafe fn() -> bool> = OnceLock::new();
 
 /// # Safety
@@ -1236,6 +1246,9 @@ Ray ray_at(int2 q) {
     Ray ray;
     ray.direction_word = word;
     ray.owner = q * int(stride) + (stride == 2u ? offset : int2(0,0));
+    // A light too bright for its format is infinite there. It is still light, and AMD's gets it as the
+    // brightest there is: a hole in its place shows as a black dot.
+    if ((options & 8u) != 0u && !any((asuint(rgb) & 0x7fffffffu) > 0x7f800000u)) rgb = min(rgb, 65408.0);
     ray.usable = all(q >= 0) && all(q < int2(grid)) && all(ray.owner < int2(size))
         && word != 0xffffffffu && (word & 0x20000000u) == 0u
         && isfinite(raw) && raw != 0.0 && all(isfinite(rgb));
@@ -1391,6 +1404,18 @@ bool reconstruct(int2 p, int2 q, Site here, bool guided, bool outer, float e,
     return true;
 }
 
+// The nearest ray of the same surface, as it came: `AROUND` goes from near to far.
+bool nearest_ray(int2 p, Site here, inout Ray result) {
+    [loop] for (uint i = 0u; i < 24u; ++i) {
+        Ray ray = ray_at(p + AROUND[i]);
+        if (!ray.usable || !ray_traced(ray.owner)) continue;
+        if (!same_surface(here, neighbor_at(ray.owner), ray.owner - p)) continue;
+        result = ray;
+        return true;
+    }
+    return false;
+}
+
 [RootSignature(RS)]
 [numthreads(8,8,1)]
 void resolve(uint3 id : SV_DispatchThreadID) {
@@ -1408,7 +1433,14 @@ void resolve(uint3 id : SV_DispatchThreadID) {
     [branch] if (traced) {
         float e = exposure[uint2(0,0)];
         bool found = false;
-        [branch] if (isfinite(e) && e > 0.0) {
+        [branch] if ((options & 8u) != 0u) {
+            // For AMD's denoiser: one ray, not weighed, bounded nor mixed with others.
+            found = owned;
+            [branch] if (!found && guided) {
+                Site site = site_at(int2(p));
+                if (site.solid) found = nearest_ray(int2(p), site, ray);
+            }
+        } else if (isfinite(e) && e > 0.0) {
             Site site = (Site)0;
             [branch] if (guided) site = site_at(int2(p));
             bool same = guided && site.solid;
@@ -1423,7 +1455,7 @@ void resolve(uint3 id : SV_DispatchThreadID) {
             }
         }
         [branch] if (found) {
-            current[p] = pack_rgb((options & 2u) != 0u ? ray.rgb : knee(ray.rgb, e));
+            current[p] = pack_rgb((options & 10u) != 0u ? ray.rgb : knee(ray.rgb, e));
         } else {
             current[p] = (options & 4u) != 0u ? pack_rgb(0.0) : previous[p];
             ray = (Ray)0;
@@ -1548,6 +1580,10 @@ const GUIDED: u32 = 1;
 const SKIP_KNEE: u32 = 2;
 /// A texel with no ray is left dark: what the history has there is another place's.
 const NO_HISTORY: u32 = 4;
+/// The rays as the title traced them, one to a texel, for a denoiser that is made for their noise: AMD's
+/// asks for that (`denoising.md`, 5.1) and its sample bounds none. Without it the rays are bounded by
+/// those around them, compressed over the exposed white and mended with the history.
+const RAW: u32 = 8;
 const CAPTURE_VIEW: usize = RESOLVE_READS + 2;
 
 const _: () = assert!(CAPTURE_VIEW + 1 == MARKER && MARKER < HEAP_SIZE);
@@ -2554,6 +2590,11 @@ fn record<const N: usize, const R: usize, const W: usize>(
             // SAFETY: the open list the resolve was just recorded on, whose state is set again below.
             let recorded = inputs.ok_or_else(|| "an input is missing".to_owned()).and_then(|inputs| unsafe { frame.record(list.list(), &inputs) });
             refused = recorded.is_err();
+            if refused {
+                // The title's passes write over what was resolved, on this same list and in the same state,
+                // the mirror too: they may not begin before those writes are done.
+                unsafe { list.list().ResourceBarrier(&[crate::denoiser::settled()]) };
+            }
         }
         pairs.emit(list, 1);
     });
@@ -2637,7 +2678,7 @@ fn resolve(command: usize, r: OpaqueResolve) -> ResultOf<()> {
         write(current, r.size, uint)?,
     ];
     let mut words = [0; 20];
-    let options = resolve_options(false, exposure_knee_enabled());
+    let options = resolve_options(false, exposure_knee_enabled()) | raw_rays();
     words[..6].copy_from_slice(&[r.size[0], r.size[1], r.grid[0], r.grid[1], rate, options]);
     words[6..].copy_from_slice(&camera_words);
     let capture = capture_target(device, r.size)?;
@@ -4069,7 +4110,7 @@ mod tests {
             let result = job.and_then(|job| {
                 let denoise = Denoise { job, specular: specular.clone(), coat: None, vectors: vectors.clone() };
                 let mut words = [0; 20];
-                words[..6].copy_from_slice(&[SIZE[0], SIZE[1], SIZE[0], SIZE[1], 1, SKIP_KNEE]);
+                words[..6].copy_from_slice(&[SIZE[0], SIZE[1], SIZE[0], SIZE[1], 1, RAW]);
                 words[6..8].copy_from_slice(&[depth_bias([0.15, 10000.0]), view.to_clip[3][2] as f32].map(f32::to_bits));
                 for (axis, words) in words[8..].chunks_exact_mut(4).enumerate() {
                     let by = [view.to_clip[0][0], view.to_clip[1][1], 1.0][axis];
@@ -4137,6 +4178,13 @@ mod tests {
             }
         }
         let (mean, left) = spread(last.as_ref().unwrap());
+        // Beside the texels that keep the history, whose light AMD's is never given.
+        let near = |x: usize, y: usize| x < 24 && y < 24 && !blind(x as u32, y as u32);
+        let most = |image: &[Vec<u32>]| {
+            image.iter().enumerate().flat_map(|(y, row)| row.iter().enumerate().filter(move |&(x, _)| near(x, y)).map(|(_, &word)| red(word))).fold(0., f64::max)
+        };
+        assert!(most(last.as_ref().unwrap()) < 2.0 * f64::from(LIGHT), "{}", most(last.as_ref().unwrap()));
+        assert_eq!(last.as_ref().unwrap()[0][0], BEFORE);
         eprintln!("mean {mean:.4} of {LIGHT}, spread {left:.4} of 0.577");
         assert!((mean / f64::from(LIGHT) - 1.0).abs() < 0.03 && left < 0.03);
 
@@ -4443,6 +4491,9 @@ void test_guard() {
     fn small_float(v: f32, mantissa: u32) -> u32 {
         if v < 2f32.powi(-14) {
             return 0;
+        }
+        if !v.is_finite() {
+            return (31 << mantissa) | u32::from(v.is_nan());
         }
         let bits = v.to_bits();
         (((bits >> 23) - 112) << mantissa) | ((bits >> (23 - mantissa)) & ((1 << mantissa) - 1))
@@ -4862,6 +4913,44 @@ void test_guard() {
         for texture in [stencil, mirror, current, previous] {
             crate::resource::release_paging_test_texture(texture);
         }
+    }
+
+    #[test]
+    fn amd_s_denoiser_gets_the_rays_as_the_title_traced_them_on_d3d12() {
+        let cells = [[ROUGH; 7]; 5];
+        let traced = |radiance, metres| Some(Shot { radiance, metres, owner: owner_word([0, 0]) });
+        let seen = |cells, shot: &dyn Fn([usize; 2]) -> Option<Shot>, exposure| {
+            resolve_seen(cells, 1, shot, exposure, resolve_options(true, true) | RAW, Some([[1; 7]; 5]), 0.001)
+        };
+        // Every ray its own light, whatever is around it and whatever the exposure.
+        let own = |[x, y]: [usize; 2]| match [x, y] {
+            LONE_AT => [4096., 3072., 2048.],
+            _ => [0.25 * (x + 1) as f32, 0.5, 0.125 * (y + 1) as f32],
+        };
+        for exposure in [0.002, 1., 20., 0., f32::NAN] {
+            let got = seen(cells, &|at| traced(own(at), 3.), exposure);
+            let want: [[u32; 7]; 5] = std::array::from_fn(|y| std::array::from_fn(|x| pack(own([x, y]))));
+            assert_eq!(got.rgb, want, "exposure {exposure}");
+            assert_eq!(got.metres, [[3.; 7]; 5]);
+            assert_eq!(got.fallbacks, 0);
+        }
+        // Too bright for the format of the rays is as bright as can be; what is no number is no ray.
+        for (light, want) in [(f32::INFINITY, [65408.; 3]), (f32::NAN, own([2, 2]))] {
+            let got = seen(cells, &|at| traced(if at == LONE_AT { [light; 3] } else { own(at) }, 3.), 1.);
+            assert_eq!(got.rgb[LONE_AT[1]][LONE_AT[0]], pack(want), "{light}");
+        }
+        // No ray: the nearest one of the same surface, whole and with its length. One of another surface
+        // is none, nor is the history a ray: it stays where it is with no length, which says so.
+        let mut edge = cells;
+        edge.iter_mut().for_each(|row| row[5..].iter_mut().for_each(|cell| cell.normal = SIDEWAYS));
+        let got = seen(edge, &|[x, y]| (x < 3).then(|| traced(own([x, y]), 3. + x as f32)).flatten(), 1.);
+        for y in 0..5 {
+            assert_eq!(got.rgb[y][3..5], [pack(own([2, y])); 2]);
+            assert_eq!(got.metres[y], [3., 4., 5., 5., 5., 0., 0.]);
+            assert_eq!(got.rgb[y][5..], [SENTINELS[1]; 2]);
+        }
+        assert_eq!(got.fallbacks, 10);
+        assert!([None, Some(""), Some("1")].into_iter().all(raw_asked) && !raw_asked(Some(" Off ")));
     }
 
     #[test]
