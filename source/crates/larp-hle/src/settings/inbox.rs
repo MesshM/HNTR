@@ -1986,6 +1986,20 @@ fn apply_live_or_reset_setting(
                 SettingResult::ok(key, raw, ApplyStatus::Now, Some(n.to_string()))
             }
         }
+        CoreId::AntiLag2 => {
+            if let Err(err) = check_ui_lock(s, UiSettingId::AntiLag2, def) {
+                return SettingResult::bad(key, raw, err);
+            }
+            let on = match parse_bool_checked(&lower, key, raw) {
+                Ok(b) => b,
+                Err(res) => return res,
+            };
+            larp_gpu::antilag::set(on);
+            if let Err(err) = apply_kept_cache_and_persist(s, "anti_lag_2", if on { "1" } else { "0" }, persist) {
+                return SettingResult::bad(key, raw, err);
+            }
+            SettingResult::ok(key, raw, ApplyStatus::Now, Some(bool_str(on)))
+        }
         CoreId::Vsync => {
             if let Err(err) = check_ui_lock(s, UiSettingId::Vsync, def) {
                 return SettingResult::bad(key, raw, err);

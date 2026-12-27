@@ -333,17 +333,24 @@ fn say_refused(hr: HRESULT) {
     SAID.call_once(|| tracing::warn!(?hr, "Anti-Lag 2: the driver refused an update (said once)"));
 }
 
+/// XeSS frame generation runs, or Intel's swap chain still presents after it was turned off.
+fn xefg() -> bool {
+    crate::xefg::on() || crate::xefg::presents()
+}
+
 /// The title's frame is submitted and about to be presented.
 pub(crate) fn end_of_frame() {
     // With the option off, and the driver not on, this is all it costs.
     if !wanted() && GIVEN.load(Relaxed) != MODE_ON {
         MARKING.store(false, Relaxed);
+        // Turned on again, it waits for a tick of the game's.
+        LAST_TICK.store(0, Relaxed);
         return;
     }
     let images = SINCE_TICK.fetch_add(1, Relaxed).saturating_add(1);
     let last = LAST_TICK.load(Relaxed);
     let quiet = (last != 0).then(|| Duration::from_millis(now_ms().saturating_sub(last)));
-    let off = off_reason(wanted(), crate::xefg::on(), images, quiet);
+    let off = off_reason(wanted(), xefg(), images, quiet);
     // The interface is made at the first image that turns it on.
     let interface = if off.is_none() { api() } else { API.get().and_then(|made| made.as_ref().ok()) };
     let marked = interface.is_some_and(|api| {
@@ -354,7 +361,12 @@ pub(crate) fn end_of_frame() {
                 Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
                 Err(TryLockError::WouldBlock) => return None,
             };
-            Some(api.update(Some(&mut ApiDataV1::mode(mode))))
+            let hr = api.update(Some(&mut ApiDataV1::mode(mode)));
+            if hr == S_OK {
+                // Before the lock goes: a tick looks at it once it has it.
+                GIVEN.store(mode, Relaxed);
+            }
+            Some(hr)
         })
     });
     MARKING.store(marked, Relaxed);
@@ -381,11 +393,15 @@ pub(crate) fn tick_start() {
     }
     SINCE_TICK.store(0, Relaxed);
     LAST_TICK.store(now_ms(), Relaxed);
-    if !on || !wanted() || crate::xefg::on() {
+    if !on || !wanted() || xefg() {
         return;
     }
     let Some(api) = API.get().and_then(|made| made.as_ref().ok()) else { return };
     let _one = GIVING.lock().unwrap_or_else(PoisonError::into_inner);
+    // The presenting thread may have given "off" meanwhile.
+    if GIVEN.load(Relaxed) != MODE_ON {
+        return;
+    }
     // `Update` accepts either answer to the waiting call.
     let hr = api.update(None);
     if hr != S_OK && hr != S_FALSE {
