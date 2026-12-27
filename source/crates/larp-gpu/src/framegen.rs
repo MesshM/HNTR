@@ -1566,7 +1566,7 @@ impl View {
         mul(&mul(&self.from_clip, &mul(&to_world, &from_world)), &other.to_clip)
     }
 
-    fn continues(&self, earlier: &View) -> bool {
+    pub(crate) fn continues(&self, earlier: &View) -> bool {
         let moved: f64 = (0..3).map(|i| (self.to_world[3][i] - earlier.to_world[3][i]).powi(2)).sum();
         let turned: f64 = (0..3).map(|i| self.to_world[2][i] * earlier.to_world[2][i]).sum();
         let zoomed = self.to_clip[1][1] / earlier.to_clip[1][1];
