@@ -13,15 +13,13 @@
 //! the light that arrives and not the surface's colour, which its lighting multiplies later: that is
 //! the demodulated radiance the denoiser asks for, so nothing is divided before or multiplied after.
 //!
-//! The runtime's context records in the order the card will run, one frame after another, while lists
-//! are translated by several threads: each frame takes a [`Turn`] when the title records it and waits
-//! for the one before.
+//! A frame is recorded where the title calls its own denoiser and not when its list is translated, as the
+//! upscaler's is: whether AMD's took it is known before the title's is left out, and the frames of the
+//! context follow in the order the title records them, one at a time under [`Denoiser::running`].
 
-use std::collections::BTreeSet;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -186,7 +184,8 @@ fn debug_view() -> Option<Shown> {
 
 static BROKEN: AtomicBool = AtomicBool::new(false);
 static DENOISED: AtomicU64 = AtomicU64::new(0);
-static MISSED: AtomicU64 = AtomicU64::new(0);
+/// The first frame of the title's that is no longer after one of AMD's ([`taking`]).
+static TAKING_UNTIL: AtomicU64 = AtomicU64::new(0);
 
 /// Gives up for the rest of the run: the title denoises from its next reflections on, and its next
 /// frame reset takes back the rays that were asked for this.
@@ -196,19 +195,6 @@ pub fn give_up(why: std::fmt::Arguments<'_>) {
         eprintln!("ray regeneration given up: {why}");
         tracing::warn!("ray regeneration: not used, the title's own reflection denoiser goes on: {why}");
         crate::upscaler::control::request_pt_reset();
-    }
-}
-
-/// A frame whose rays the title was told not to denoise and that could not be denoised here either: it
-/// is lit with them as they came. A few in a run are not seen; many are worse than the title's own.
-pub(crate) fn missed(why: &'static str) {
-    const MOST: u64 = 40;
-    let count = MISSED.fetch_add(1, Relaxed) + 1;
-    if count <= 3 {
-        tracing::warn!(why, "ray regeneration: a frame's reflections are left as they were traced (said 3 times at most)");
-    }
-    if count >= MOST {
-        give_up(format_args!("{count} frames could not be denoised; the last: {why}"));
     }
 }
 
@@ -226,7 +212,14 @@ pub fn denoising() -> bool {
         })
 }
 
-/// The denoiser is made and takes the next frame.
+/// AMD's denoiser took the last reflections and nothing says it will not take the next: what the title
+/// traces them with ([`crate::rrdecode::frontdoor::opaque_cut_active`]) follows this, so that at most
+/// one frame is traced for the other denoiser when they change places.
+pub(crate) fn taking() -> bool {
+    denoising() && crate::frame::current() < TAKING_UNTIL.load(Relaxed)
+}
+
+#[cfg(test)]
 pub(crate) fn ready() -> bool {
     denoising() && matches!(&*held(&MAKING), Making::Made(_))
 }
@@ -250,55 +243,9 @@ pub fn report_exit() {
     if requested() {
         tracing::info!(
             denoised = DENOISED.load(Relaxed),
-            missed = MISSED.load(Relaxed),
             gave_up = BROKEN.load(Relaxed),
             "ray regeneration: frames denoised in this run"
         );
-    }
-}
-
-/// Frames recorded by several threads, one at a time and in the order they were given out.
-#[derive(Default)]
-struct Order {
-    given: AtomicU64,
-    state: Mutex<(u64, BTreeSet<u64>)>,
-    moved: Condvar,
-}
-
-/// A frame's place in the order, given up when it is dropped, recorded or not.
-struct Turn {
-    order: Arc<Order>,
-    at: u64,
-}
-
-impl Order {
-    fn turn(self: &Arc<Self>) -> Turn {
-        Turn { order: self.clone(), at: self.given.fetch_add(1, Relaxed) }
-    }
-}
-
-impl Turn {
-    /// False if the frames before it are not through in time, which only a stalled translator does.
-    fn comes(&self, within: Duration) -> bool {
-        let state = held(&self.order.state);
-        let (state, _) = self
-            .order
-            .moved
-            .wait_timeout_while(state, within, |(next, _)| *next < self.at)
-            .unwrap_or_else(|e| e.into_inner());
-        state.0 == self.at
-    }
-}
-
-impl Drop for Turn {
-    fn drop(&mut self) {
-        let mut state = held(&self.order.state);
-        let (next, done) = &mut *state;
-        done.insert(self.at);
-        while done.remove(next) {
-            *next += 1;
-        }
-        self.order.moved.notify_all();
     }
 }
 
@@ -501,14 +448,19 @@ fn settled() -> D3D12_RESOURCE_BARRIER {
 struct Running {
     context: ffx::Context,
     frame: u32,
-    /// The turn of the last frame recorded whole: history goes on only into the one after it.
-    last: Option<u64>,
+    /// The last frame recorded whole, if the title has denoised none since.
+    last: Option<Last>,
     /// What the context was made from, which the runtime may look at until it is destroyed
     /// (`ffx_api.h`, `ffxCreateContext`).
     _made_from: Box<(Create, ffx::BackendDx12)>,
 }
 // SAFETY: the runtime's handle, used under its lock.
 unsafe impl Send for Running {}
+
+struct Last {
+    view: View,
+    frame: u64,
+}
 
 /// AMD's denoiser at a size. Each list that recorded with it holds a share until it has run.
 pub(crate) struct Denoiser {
@@ -517,7 +469,6 @@ pub(crate) struct Denoiser {
     passes: Passes,
     textures: Textures,
     running: Mutex<Running>,
-    order: Arc<Order>,
     side: f32,
 }
 // SAFETY: D3D12 objects are free-threaded; the runtime's handle is under its lock.
@@ -703,7 +654,6 @@ impl Denoiser {
             passes,
             textures,
             running: Mutex::new(Running { context, frame: 0, last: None, _made_from: made_from }),
-            order: Arc::default(),
             side: RIGHT_HANDED,
         };
         denoiser.set(DISOCCLUSION_THRESHOLD, SAME_SURFACE)?;
@@ -718,21 +668,19 @@ impl Denoiser {
     /// and this denoiser live until it has run, also after an error.
     unsafe fn record(
         &self,
+        running: &mut Running,
         cmd: &ID3D12GraphicsCommandList,
         heap: &Heap,
         inputs: &Inputs<'_>,
         cameras: &Cameras,
-        turn: u64,
     ) -> Result<(), String> {
         let api = ffx::api(ffx::Library::Amd).ok_or("no FidelityFX runtime")?;
-        let mut running = held(&self.running);
         let t = &self.textures;
         let frame = running.frame;
         let [now, earlier] = [frame, frame + 1].map(|n| &t.depth[n as usize % 2]);
-        let follows = running.last.take().is_some_and(|last| last + 1 == turn);
-        let reset = !follows || cameras.earlier.is_none();
+        let reset = cameras.earlier.is_none();
         running.frame = frame.wrapping_add(1);
-        let constants = Constants::new(self.size, self.side, &Cameras { earlier: cameras.earlier.filter(|_| !reset), ..*cameras }, inputs);
+        let constants = Constants::new(self.size, self.side, cameras, inputs);
         let groups = self.size.map(|n| n.div_ceil(8));
         let own = |texture| Seen::new(texture, COLOUR);
         let stencil_format = DXGI_FORMAT_X32_TYPELESS_G8X24_UINT;
@@ -772,7 +720,7 @@ impl Denoiser {
         let read = |texture| ffx::resource(texture, ffx::STATE_COMPUTE_READ);
         let [view, projection] = matrices(&cameras.now, self.side);
         let position = |view: &View| [0, 1, 2].map(|i| view.to_world[3][i]);
-        let moved = cameras.earlier.filter(|_| !reset).map_or([0.0; 3], |earlier| {
+        let moved = cameras.earlier.map_or([0.0; 3], |earlier| {
             let (was, is) = (position(&earlier), position(&cameras.now));
             std::array::from_fn(|i| (was[i] - is[i]) as f32)
         });
@@ -837,7 +785,6 @@ impl Denoiser {
             cmd.Dispatch(groups[0], groups[1], 1);
             cmd.ResourceBarrier(&[transition(&t.denoised, READ, WRITE), settled()]);
         }
-        running.last = Some(turn);
         Ok(())
     }
 
@@ -916,77 +863,128 @@ fn made_for(size: [u32; 2]) -> Option<Arc<Denoiser>> {
     None
 }
 
-struct Last {
-    denoiser: usize,
-    view: View,
-    frame: u64,
-}
-
-static LAST: Mutex<Option<Last>> = Mutex::new(None);
-
 /// History starts anew at the next frame: the title denoised one itself, cleared its own or made its
 /// textures again. After giving up, what AMD's took of the card goes back too.
 pub fn forget() {
     if !requested() {
         return;
     }
-    held(&LAST).take();
+    let made = {
+        let mut making = held(&MAKING);
+        match &*making {
+            Making::Made(denoiser) => {
+                let denoiser = denoiser.clone();
+                if BROKEN.load(Relaxed) {
+                    *making = Making::Nothing;
+                }
+                Some(denoiser)
+            }
+            _ => None,
+        }
+    };
+    let Some(denoiser) = made else {
+        TAKING_UNTIL.store(0, Relaxed);
+        return;
+    };
+    {
+        // Together, or a frame being recorded would say again that it was ours.
+        let mut running = held(&denoiser.running);
+        running.last = None;
+        TAKING_UNTIL.store(0, Relaxed);
+    }
     if BROKEN.load(Relaxed) {
-        let made = {
-            let mut making = held(&MAKING);
-            if matches!(*making, Making::Made(_)) { Some(std::mem::replace(&mut *making, Making::Nothing)) } else { None }
-        };
-        if let Some(Making::Made(denoiser)) = made {
-            crate::host::retire(denoiser);
+        crate::host::retire(denoiser);
+    }
+}
+
+/// What a frame of the title's needs to be denoised, all of it there before anything is recorded.
+pub(crate) struct Job {
+    denoiser: Arc<Denoiser>,
+    heap: Heap,
+    view: View,
+    jitter: [f32; 2],
+}
+
+/// Readies a frame for the denoiser; None: the title denoises this one.
+pub(crate) fn take(size: [u32; 2], view: View, jitter: [f32; 2]) -> Option<Job> {
+    let denoiser = made_for(size)?;
+    let heap = Heap::new(&denoiser.device).inspect_err(|why| give_up(format_args!("{why}"))).ok()?;
+    Some(Job { denoiser, heap, view, jitter })
+}
+
+/// A frame being recorded: until it is dropped no other is, so the one it follows is the one the
+/// context recorded last.
+pub(crate) struct Frame<'a> {
+    job: &'a Job,
+    running: MutexGuard<'a, Running>,
+    earlier: Option<View>,
+    number: u64,
+}
+
+impl Job {
+    /// None: another frame was refused since this one was readied, and the context is not used again.
+    pub(crate) fn begin(&self) -> Option<Frame<'_>> {
+        let mut running = held(&self.denoiser.running);
+        if !denoising() {
+            return None;
+        }
+        let number = crate::frame::current();
+        let earlier = running
+            .last
+            .take()
+            .filter(|last| number.wrapping_sub(last.frame) <= 2)
+            .map(|last| last.view)
+            .filter(|earlier| self.view.continues(earlier));
+        Some(Frame { job: self, running, earlier, number })
+    }
+
+    /// What the list that recorded the frame, whole or not, holds until it has run, and what it says
+    /// when it is sent to the card.
+    pub(crate) fn hold(self) -> (Held, impl FnOnce(crate::host::QueueFence) + Send + 'static) {
+        let sent = Arc::new(AtomicBool::new(false));
+        let held = Held { denoiser: self.denoiser, _heap: self.heap, sent: sent.clone() };
+        (held, move |signal| sent.store(signal.value != 0, Relaxed))
+    }
+}
+
+pub(crate) struct Held {
+    denoiser: Arc<Denoiser>,
+    _heap: Heap,
+    sent: Arc<AtomicBool>,
+}
+
+impl Drop for Held {
+    /// A list the title threw away: the context counted a frame the card never saw.
+    fn drop(&mut self) {
+        if !self.sent.load(Relaxed) {
+            held(&self.denoiser.running).last = None;
         }
     }
 }
 
-/// A frame to denoise, in the order the title recorded it.
-pub(crate) struct Job {
-    denoiser: Arc<Denoiser>,
-    cameras: Cameras,
-    turn: Turn,
-}
+impl Frame<'_> {
+    /// Nothing of an earlier frame belongs in this one: a cut, or the first of ours.
+    pub(crate) fn starts_anew(&self) -> bool {
+        self.earlier.is_none()
+    }
 
-/// Takes a frame of the title's for the denoiser, on the thread that records it; None: the title
-/// denoises this one.
-pub(crate) fn take(size: [u32; 2], view: View, jitter: [f32; 2]) -> Option<Job> {
-    let denoiser = made_for(size)?;
-    let frame = crate::frame::current();
-    let last = Last { denoiser: Arc::as_ptr(&denoiser) as usize, view, frame };
-    let before = held(&LAST).replace(last);
-    let earlier = before
-        .filter(|last| last.denoiser == Arc::as_ptr(&denoiser) as usize && frame.wrapping_sub(last.frame) <= 2)
-        .map(|last| last.view)
-        .filter(|earlier| view.continues(earlier));
-    let turn = denoiser.order.turn();
-    Some(Job { denoiser, cameras: Cameras { now: view, earlier, jitter }, turn })
-}
-
-impl Job {
-    /// Records the frame, once those before it are; the returned hold lives until the list has run.
+    /// Records the frame. After an error, said here, the title's own denoiser is to be run, for good.
     ///
     /// # Safety
-    /// As [`Denoiser::record`].
-    pub(crate) unsafe fn record(self, cmd: &ID3D12GraphicsCommandList, inputs: &Inputs<'_>) -> Option<Box<dyn std::any::Any + Send>> {
-        if !self.turn.comes(Duration::from_millis(250)) {
-            missed("its list was translated too late");
-            return None;
-        }
-        // One before it may have been the last.
-        if !denoising() {
-            return None;
-        }
-        let heap = Heap::new(&self.denoiser.device).inspect_err(|why| give_up(format_args!("{why}"))).ok()?;
+    /// As [`Denoiser::record`]; the list holds [`Job::hold`] whatever the result.
+    pub(crate) unsafe fn record(mut self, cmd: &ID3D12GraphicsCommandList, inputs: &Inputs<'_>) -> Result<(), String> {
+        let Job { denoiser, heap, view, jitter } = self.job;
+        let cameras = Cameras { now: *view, earlier: self.earlier, jitter: *jitter };
         // SAFETY: the caller's.
-        match unsafe { self.denoiser.record(cmd, &heap, inputs, &self.cameras, self.turn.at) } {
-            Ok(()) => {
-                DENOISED.fetch_add(1, Relaxed);
-            }
-            Err(why) => give_up(format_args!("{why}")),
-        }
-        Some(Box::new((heap, self.denoiser.clone())))
+        let recorded = unsafe { denoiser.record(&mut self.running, cmd, heap, inputs, &cameras) };
+        #[cfg(test)]
+        let recorded = if tests::REFUSES.get() { Err("a test's refusal".to_owned()) } else { recorded };
+        // Before another frame can begin.
+        recorded.inspect_err(|why| give_up(format_args!("{why}")))?;
+        self.running.last = Some(Last { view: *view, frame: self.number });
+        TAKING_UNTIL.store(self.number + 3, Relaxed);
+        DENOISED.fetch_add(1, Relaxed);
+        Ok(())
     }
 }
 
@@ -1028,4 +1026,4 @@ pub(crate) fn made_for_test(device: &ID3D12Device, size: [u32; 2]) {
 
 #[cfg(test)]
 #[path = "denoiser_tests.rs"]
-mod tests;
+pub(crate) mod tests;

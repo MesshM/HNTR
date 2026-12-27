@@ -675,6 +675,10 @@ fn native(slot: &Slot, kind: u32, title_list: This, frame: &TitleFrame) -> Optio
         done = natively(slot, kind, list, state, title_list, frame);
         crate::cardzones::own(list, crate::cardzones::AFTER_UPSCALER);
     });
+    if crate::denoiser::requested() {
+        // The noise of the reflections' rays is another one each frame.
+        crate::rr_sun::upscaled(false);
+    }
     if done.is_none() {
         crate::framegen::missed_upscale(ran.then_some(title_list));
     }

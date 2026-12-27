@@ -92,8 +92,9 @@ pub(crate) fn word(kind: u32, slot: u8, pane: Option<&PaneNoise>, seed: u32) -> 
         USER_SUN_RR if matches!(slot, RR_GLASS_GATE_SLOT | RR_WATER_GATE_SLOT) => {
             return Some(if pane.is_some_and(|noise| noise.take_word(slot)) { RR_ON } else { 0 });
         }
+        // AMD's denoiser takes the reflections alone: it is no upscaler, and the sun's shadows keep theirs.
         USER_SUN_RR if slot == RR_REFLECTION_GATE_SLOT => {
-            crate::rrdecode::frontdoor::opaque_cut_active()
+            return Some(if crate::rrdecode::frontdoor::opaque_cut_active() { RR_ON } else { 0 });
         }
         USER_SUN_RR => sun_shadows_abi::rr_enabled(),
         USER_SUN_SEED => return Some(seed),
@@ -190,6 +191,17 @@ mod tests {
         assert_eq!(l.recording_seed(), 1, "a frame shown again is no new one");
         l.frame_posted(0);
         assert_eq!(l.recording_seed(), 3);
+    }
+
+    #[test]
+    fn an_upscale_that_is_no_reconstruction_moves_the_seed_and_leaves_the_sun_s_noise() {
+        let l = Latch::new();
+        for frame in 1..4 {
+            l.upscaled(u64::from(frame), false);
+            l.frame_posted(0);
+            assert_eq!(l.recording_seed(), frame);
+            assert_eq!(l.gate(u64::from(frame), true), 0);
+        }
     }
 
     #[test]

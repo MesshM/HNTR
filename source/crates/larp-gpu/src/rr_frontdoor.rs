@@ -1425,7 +1425,7 @@ void resolve(uint3 id : SV_DispatchThreadID) {
         [branch] if (found) {
             current[p] = pack_rgb((options & 2u) != 0u ? ray.rgb : knee(ray.rgb, e));
         } else {
-            current[p] = previous[p];
+            current[p] = (options & 4u) != 0u ? pack_rgb(0.0) : previous[p];
             ray = (Ray)0;
             // The third private texel accumulates only history fallbacks.
             if (size.x > 2u) InterlockedAdd(metres[uint2(2, size.y)], 1u);
@@ -1546,6 +1546,8 @@ const STENCIL_READ: usize = 7;
 const OPTIONS_WORD: usize = 5;
 const GUIDED: u32 = 1;
 const SKIP_KNEE: u32 = 2;
+/// A texel with no ray is left dark: what the history has there is another place's.
+const NO_HISTORY: u32 = 4;
 const CAPTURE_VIEW: usize = RESOLVE_READS + 2;
 
 const _: () = assert!(CAPTURE_VIEW + 1 == MARKER && MARKER < HEAP_SIZE);
@@ -1585,62 +1587,51 @@ impl Denoise {
             .ok_or(Retry("no motion vectors for the reflections' denoiser"))?;
         let coat = of(coat, [DXGI_FORMAT_B8G8R8A8_TYPELESS, DXGI_FORMAT_B8G8R8A8_UNORM]);
         let jitter = crate::denoiser::jitter_of(scene.frame).ok_or(Retry("no jitter for the reflections' denoiser"))?;
-        // Last, for it takes the frame's turn.
         let job = crate::denoiser::take(size, view, jitter).ok_or(Retry("the reflections' denoiser is not made yet"))?;
         Ok(Self { job, specular, coat, vectors })
     }
 
-    fn surfaces(&self) -> impl Iterator<Item = &Surface> {
-        [Some(&self.specular), self.coat.as_ref(), Some(&self.vectors)].into_iter().flatten()
-    }
-
-    /// Names the surfaces on the list; what each is read as, None where the list cannot say its layout.
-    fn use_on(&self, list: &HostList, pairs: &mut Brackets) -> [Option<DXGI_FORMAT>; 3] {
-        let mut read = |s: &Surface, format| {
-            let layout = plane_layout(list, s, 0, Some(barriers::LAYOUT_SHADER_RESOURCE))?;
-            s.use_on(list, false);
-            pairs.add(s, 0, layout);
-            Some(format)
+    /// How each surface is read on the list, which is not touched; the wet film is done without where the
+    /// list cannot say, the other two are not.
+    fn layouts(&mut self, list: &HostList, pairs: &mut Brackets) -> Result<(), Refused> {
+        let mut read = |s: &Surface| {
+            let layout = plane_layout(list, s, 0, Some(barriers::LAYOUT_SHADER_RESOURCE));
+            layout.map(|layout| pairs.add(s, 0, layout))
         };
-        [
-            read(&self.specular, DXGI_FORMAT_R8G8B8A8_UNORM),
-            self.coat.as_ref().and_then(|coat| read(coat, DXGI_FORMAT_B8G8R8A8_UNORM)),
-            read(&self.vectors, DXGI_FORMAT_R16G16_FLOAT),
-        ]
+        let unknown = || Refused::retry(ResetRefusal::Surface, "no known layout for the specular target or the motion vectors");
+        read(&self.specular).ok_or_else(unknown)?;
+        read(&self.vectors).ok_or_else(unknown)?;
+        self.coat = self.coat.take().filter(|coat| read(coat).is_some());
+        Ok(())
     }
 
-    /// # Safety
-    /// On the list that just resolved into `reflections`, with every surface in a shader-readable layout.
-    unsafe fn record(
-        self,
-        cmd: &ID3D12GraphicsCommandList,
-        formats: [Option<DXGI_FORMAT>; 3],
-        capture: &Capture,
-        reads: &[(Option<Surface>, DXGI_FORMAT)],
-        reflections: &Surface,
-    ) -> Option<Box<dyn std::any::Any + Send>> {
+    fn use_on(&self, list: &HostList) {
+        for s in [Some(&self.specular), self.coat.as_ref(), Some(&self.vectors)].into_iter().flatten() {
+            s.use_on(list, false);
+        }
+    }
+
+    fn inputs<'a>(
+        &'a self,
+        capture: &'a Capture,
+        reads: &'a [(Option<Surface>, DXGI_FORMAT)],
+        reflections: &'a Surface,
+    ) -> Option<crate::denoiser::Inputs<'a>> {
         use crate::denoiser::{Inputs, Seen};
         let scene = |i: usize, plane| {
             let (surface, format) = &reads[i];
             surface.as_ref().map(|s| Seen { texture: s.texture(), format: *format, plane })
         };
-        let (Some(depth), Some(normal), Some(stencil)) = (scene(DEPTH_READ, 0), scene(NORMAL_READ, 0), scene(STENCIL_READ, 1)) else {
-            crate::denoiser::missed("the list cannot say the layout of the scene's depth, normals or stencil");
-            return None;
-        };
-        let [specular, coat, vectors] = formats;
-        let inputs = Inputs {
+        Some(Inputs {
             reflections: reflections.texture(),
             metres: Seen::new(&capture.texture, DXGI_FORMAT_R32_UINT),
-            depth,
-            normal,
-            stencil: Some(stencil),
-            specular: specular.map(|format| Seen::new(self.specular.texture(), format)),
-            coat: self.coat.as_ref().zip(coat).map(|(coat, format)| Seen::new(coat.texture(), format)),
-            vectors: vectors.map(|format| Seen::new(self.vectors.texture(), format)),
-        };
-        // SAFETY: the caller's; the list names every surface until it has run.
-        unsafe { self.job.record(cmd, &inputs) }
+            depth: scene(DEPTH_READ, 0)?,
+            normal: scene(NORMAL_READ, 0)?,
+            stencil: Some(scene(STENCIL_READ, 1)?),
+            specular: Some(Seen::new(self.specular.texture(), DXGI_FORMAT_R8G8B8A8_UNORM)),
+            coat: self.coat.as_ref().map(|coat| Seen::new(coat.texture(), DXGI_FORMAT_B8G8R8A8_UNORM)),
+            vectors: Some(Seen::new(self.vectors.texture(), DXGI_FORMAT_R16G16_FLOAT)),
+        })
     }
 }
 
@@ -1728,10 +1719,10 @@ pub(crate) fn compile_live_pass(device: &ID3D12Device, source: &str, entry: wind
 
 static PIPELINES: OnceLock<[Result<Pass, String>; 2]> = OnceLock::new();
 
-/// Whether the installed opaque producer can take over from the title's denoiser.
+/// Whether the opaque reflections are traced for our denoiser: it took the last ones.
 pub fn opaque_cut_active() -> bool {
     GEOMETRY.get().is_some()
-        && crate::denoiser::ready()
+        && crate::denoiser::taking()
         && !crate::rrhit::hashed_prepass_fell_back()
         && pipelines_made()
 }
@@ -2414,13 +2405,14 @@ fn encode(
     }
 }
 
-// Preflight everything that can fail before allowing the title to skip
-// stock work. Only recording is deferred. Front::retain protects each
-// title identity until the inline command has run on the translator.
+/// Records a resolve or a reset on the title's list, now: once what was put on it before is translated,
+/// as the upscaler does. An error means that it was not done, and the title's own passes are to run:
+/// nothing is recorded before everything it needs is known to be there, but for what AMD's runtime
+/// itself refuses, whose resolve the title's passes write over.
 fn enqueue<const N: usize, const R: usize, const W: usize>(
     command: usize,
-    mut words: [u32; N],
-    mut reads: [(Option<Surface>, DXGI_FORMAT); R],
+    words: [u32; N],
+    reads: [(Option<Surface>, DXGI_FORMAT); R],
     mut writes: [(Option<Surface>, DXGI_FORMAT); W],
     capture: Option<Arc<Capture>>,
     denoise: Option<Denoise>,
@@ -2449,126 +2441,144 @@ fn enqueue<const N: usize, const R: usize, const W: usize>(
     };
     let mut lease = private_heap(device, table).map_err(Refused::of(ResetRefusal::Heap))?;
     lease.capture = capture;
-    let mut ids = [std::ptr::null(); VIEWS as usize + 3];
-    let mut count = 0;
-    let named = reads.iter().chain(&writes).filter_map(|(s, _)| s.as_ref());
-    for s in named.chain(denoise.iter().flat_map(Denoise::surfaces)) {
-        ids[count] = s.alias.unwrap_or(s.id) as This;
-        count += 1;
-    }
-    let run = move |back| {
-        crate::list::with_state(back, |list, state| {
-            let resolving = lease.capture.is_some();
-            let stencil_index = if resolving { STENCIL_READ } else { 0 };
-            let mut pairs = Brackets::default();
-            if resolving {
-                let layouts = [DEPTH_READ, NORMAL_READ].map(|i| {
-                    let surface = reads[i].0.as_ref()?;
-                    Some((i, plane_layout(list, surface, 0, Some(barriers::LAYOUT_SHADER_RESOURCE))?))
-                });
-                if let [Some(depth), Some(normal)] = layouts {
-                    for (i, layout) in [depth, normal] {
-                        pairs.add(reads[i].0.as_ref().unwrap(), 0, layout);
-                    }
-                    words[OPTIONS_WORD] |= GUIDED;
-                    FILLS_GUIDED.fetch_add(1, Relaxed);
-                } else {
-                    reads[DEPTH_READ].0 = None;
-                    reads[NORMAL_READ].0 = None;
-                    FILLS_UNGUIDED.fetch_add(1, Relaxed);
-                }
-            }
-            // An unreadable stencil plane leaves history intact.
-            let stencil = &mut reads[stencil_index].0;
-            if let Some(s) = stencil.as_ref()
-                && let Some(layout) = plane_layout(list, s, 1, Some(barriers::LAYOUT_SHADER_RESOURCE))
-            {
-                pairs.add(s, 1, layout);
-            } else {
-                *stencil = None;
-                NULL_STENCIL.fetch_add(1, Relaxed);
-                if !resolving {
-                    RESETS_WITHOUT_LAYOUT.fetch_add(1, Relaxed);
-                }
-            }
-            for (i, (surface, fmt)) in reads.iter().chain(&writes).enumerate() {
-                let uav = i >= R;
-                if let Some(s) = surface {
-                    s.use_on(list, uav);
-                }
-                let dims = surface
-                    .as_ref()
-                    .map_or([0; 2], |s| [s.desc().Width, s.desc().Height as u64]);
-                lease.get().bind(
-                    device,
-                    i,
-                    surface.as_ref().map(Surface::texture),
-                    *fmt,
-                    dims,
-                    u32::from(i == stencil_index),
-                    uav,
-                    surface.as_ref().map(|s| identity(&s.host)),
-                );
-            }
-            if let Some(c) = lease.capture.as_ref() {
-                lease.slot.as_mut().unwrap().bind(
-                    device,
-                    CAPTURE_VIEW,
-                    Some(&c.texture),
-                    DXGI_FORMAT_R32_UINT,
-                    [c.size[0] as u64, c.size[1] as u64 + 1],
-                    0,
-                    true,
-                    Some(identity(c)),
-                );
-            }
-            let denoise = denoise.map(|denoise| (denoise.use_on(list, &mut pairs), denoise));
-            let mut denoised = None;
-            barriers::flush(list);
-            list.mark_work();
-            list.keep(&pass.root);
-            list.keep(&pass.pso);
-            let exposure = lease.capture.as_ref().and_then(|c| c.claim_exposure());
-            list.foreign(|| {
-                pairs.emit(list, 0);
-                encode(
-                    list.list(),
-                    &pass,
-                    lease.slot.as_ref().unwrap(),
-                    &words,
-                    lease.capture.as_deref(),
-                    exposure.as_deref(),
-                );
-                if let (Some((formats, denoise)), Some(capture)) = (denoise, &lease.capture)
-                    && let Some(reflections) = &writes[W - 1].0
-                {
-                    // SAFETY: the open list the resolve was just recorded on, whose state is set again below.
-                    denoised = unsafe { denoise.record(list.list(), formats, capture, &reads, reflections) };
-                }
-                pairs.emit(list, 1);
-            });
-            state.after_foreign(list);
-            if let Some(c) = &lease.capture {
-                c.observe(list, HitOp::Produce);
-            }
-            if let Some(slot) = exposure.clone() {
-                list.after_signal(move |signal| slot.submitted(signal));
-            }
-            list.hold(Box::new((lease, exposure)));
-            if let Some(denoised) = denoised {
-                list.hold(denoised);
-            }
+    let this = command as This;
+    let closed = || crate::list::is_deferred_front(this) && unsafe { HostList::foreign_recording(this) }.is_none();
+    let mut done = Err(Refused::retry(ResetRefusal::List, "missing or closed DIRECT list"));
+    if !unsafe { HostList::title_pass_refused(this, crate::queues::FALLBACK_RR_PASS) } && !closed() {
+        crate::list::with_state(this, |list, state| {
+            done = record(list, state, device, &pass, lease, words, reads, writes, denoise);
         });
+    }
+    done
+}
+
+#[expect(clippy::too_many_arguments)]
+fn record<const N: usize, const R: usize, const W: usize>(
+    list: &HostList,
+    state: &mut crate::draw::State,
+    device: &ID3D12Device,
+    pass: &Pass,
+    mut lease: Lease,
+    mut words: [u32; N],
+    reads: [(Option<Surface>, DXGI_FORMAT); R],
+    writes: [(Option<Surface>, DXGI_FORMAT); W],
+    mut denoise: Option<Denoise>,
+) -> Result<(), Refused> {
+    let resolving = lease.capture.is_some();
+    let stencil_index = if resolving { STENCIL_READ } else { 0 };
+    let mut pairs = Brackets::default();
+    let layout = |i: usize, plane| plane_layout(list, reads[i].0.as_ref()?, plane, Some(barriers::LAYOUT_SHADER_RESOURCE));
+    if resolving {
+        for i in [DEPTH_READ, NORMAL_READ] {
+            let known = layout(i, 0)
+                .ok_or_else(|| Refused::retry(ResetRefusal::Surface, "no known layout for the scene's depth or normals"))?;
+            pairs.add(reads[i].0.as_ref().unwrap(), 0, known);
+        }
+        words[OPTIONS_WORD] |= GUIDED;
+    }
+    let Some(known) = layout(stencil_index, 1) else {
+        NULL_STENCIL.fetch_add(1, Relaxed);
+        if !resolving {
+            RESETS_WITHOUT_LAYOUT.fetch_add(1, Relaxed);
+        }
+        return Err(Refused::retry(ResetRefusal::Stencil, "no known layout for the scene's stencil"));
     };
-    if !unsafe { HostList::defer_foreign_pass(command as This, &ids[..count], run) } {
-        return Err(Refused::retry(ResetRefusal::List, "missing or closed DIRECT list"));
+    pairs.add(reads[stencil_index].0.as_ref().unwrap(), 1, known);
+    if let Some(denoise) = &mut denoise {
+        denoise.layouts(list, &mut pairs)?;
+    }
+    // From here on everything is there.
+    let frame = match &denoise {
+        Some(denoise) => {
+            let given_up = || Refused::retry(ResetRefusal::Pipeline, "AMD's denoiser was given up");
+            Some((denoise, denoise.job.begin().ok_or_else(given_up)?))
+        }
+        None => None,
+    };
+    if frame.as_ref().is_some_and(|(_, frame)| frame.starts_anew()) {
+        words[OPTIONS_WORD] |= NO_HISTORY;
+    }
+    if resolving {
+        FILLS_GUIDED.fetch_add(1, Relaxed);
+    }
+    for (i, (surface, fmt)) in reads.iter().chain(&writes).enumerate() {
+        let uav = i >= R;
+        if let Some(s) = surface {
+            s.use_on(list, uav);
+        }
+        let dims = surface.as_ref().map_or([0; 2], |s| [s.desc().Width, s.desc().Height as u64]);
+        lease.get().bind(
+            device,
+            i,
+            surface.as_ref().map(Surface::texture),
+            *fmt,
+            dims,
+            u32::from(i == stencil_index),
+            uav,
+            surface.as_ref().map(|s| identity(&s.host)),
+        );
+    }
+    if let Some(c) = lease.capture.as_ref() {
+        lease.slot.as_mut().unwrap().bind(
+            device,
+            CAPTURE_VIEW,
+            Some(&c.texture),
+            DXGI_FORMAT_R32_UINT,
+            [c.size[0] as u64, c.size[1] as u64 + 1],
+            0,
+            true,
+            Some(identity(c)),
+        );
+    }
+    if let Some((denoise, _)) = &frame {
+        denoise.use_on(list);
+    }
+    barriers::flush(list);
+    list.mark_work();
+    list.keep(&pass.root);
+    list.keep(&pass.pso);
+    let exposure = lease.capture.as_ref().and_then(|c| c.claim_exposure());
+    let mut refused = false;
+    list.foreign(|| {
+        pairs.emit(list, 0);
+        encode(
+            list.list(),
+            pass,
+            lease.slot.as_ref().unwrap(),
+            &words,
+            lease.capture.as_deref(),
+            exposure.as_deref(),
+        );
+        if let (Some((denoise, frame)), Some(capture)) = (frame, &lease.capture) {
+            let inputs = writes[W - 1].0.as_ref().and_then(|reflections| denoise.inputs(capture, &reads, reflections));
+            // SAFETY: the open list the resolve was just recorded on, whose state is set again below.
+            let recorded = inputs.ok_or_else(|| "an input is missing".to_owned()).and_then(|inputs| unsafe { frame.record(list.list(), &inputs) });
+            refused = recorded.is_err();
+        }
+        pairs.emit(list, 1);
+    });
+    state.after_foreign(list);
+    if let Some(c) = &lease.capture {
+        c.observe(list, HitOp::Produce);
+    }
+    if let Some(slot) = exposure.clone() {
+        list.after_signal(move |signal| slot.submitted(signal));
+    }
+    list.hold(Box::new((lease, exposure)));
+    if let Some(denoise) = denoise {
+        let (held, sent) = denoise.job.hold();
+        list.after_signal(sent);
+        list.hold(Box::new(held));
+    }
+    if refused {
+        return Err(Refused::retry(ResetRefusal::Pipeline, "AMD's denoiser did not record the frame"));
     }
     Ok(())
 }
 
 /// # Safety
 /// The caller owns the title DIRECT list and the live inputs and outputs,
-/// and has flushed their SGA transitions before enqueuing this operation.
+/// and has flushed their SGA transitions before this operation, which is recorded when it returns.
 pub unsafe fn resolve_opaque(command: usize, r: OpaqueResolve) -> ResultOf<()> {
     resolve(command, r).map_err(|error| {
         // The title denoises this frame: the next one of ours follows none.
@@ -3932,27 +3942,43 @@ mod tests {
         assert!(pipelines_made());
     }
 
-    /// The part of [`enqueue`] that is the denoiser's, on the engine's own lists and textures: each
-    /// frame in a list of its own, translated by a thread of its own and out of order.
+    /// The title's frames on lists of its own, deferred or not: what [`resolve_opaque`] and
+    /// [`reset_history`] put on them, when they say it is there, and what is left when they refuse.
     #[test]
-    #[ignore = "needs AMD's runtime in LARP_FSR_PATH and LARP_RAY_REGENERATION=1"]
-    fn the_denoiser_follows_the_resolve_on_the_engine_s_lists_on_the_card() {
+    #[ignore = "needs AMD's runtime in LARP_FSR_PATH and LARP_RAY_REGENERATION=1, in a process of its own; LARP_DEFER_LISTS=1 for deferred lists"]
+    fn a_frame_is_denoised_whole_or_left_to_the_title_on_the_card() {
         use crate::ffx_card::noise;
         use crate::test_images::{filled, read};
         const SIZE: [u32; 2] = [640, 360];
+        const LIGHT: f32 = 0.75;
         assert!(crate::denoiser::requested());
         crate::ffx_card::debug_layer();
         let host = crate::host::host().unwrap();
         crate::ffx::load_api(crate::ffx::Library::Amd).unwrap();
+        prewarm_pipelines(&host.device);
         crate::denoiser::made_for_test(&host.device, SIZE);
-        let shader_read = barriers::LAYOUT_SHADER_RESOURCE;
+        unsafe fn no_scene(_: usize) -> Option<SceneGeometry> {
+            None
+        }
+        unsafe { install_scene_geometry(no_scene) };
+        let write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        let (shader_read, written) = (barriers::LAYOUT_SHADER_RESOURCE, barriers::LAYOUT_UNORDERED_ACCESS);
         let surface = |texture, layout| Surface { id: 1, alias: None, host: Arc::new(HostTexture::new_for_test(texture, layout)) };
         let none = D3D12_RESOURCE_FLAG_NONE;
+        let uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        let (float, uint, rgba) = (DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R8G8B8A8_UNORM);
         let first = host.new_list().unwrap();
-        let rgba = DXGI_FORMAT_R8G8B8A8_UNORM;
         let still = |format, texel: [u8; 4]| surface(filled(host, &first, format, SIZE, none, READ, |_, _| texel), shader_read);
-        let (depth, normal) = (still(DXGI_FORMAT_R32_FLOAT, 0.015f32.to_le_bytes()), still(rgba, [150, 255, 247, 127]));
+        let (depth, normal) = (still(float, 0.015f32.to_le_bytes()), still(rgba, [150, 255, 247, 127]));
         let (specular, vectors) = (still(rgba, [140, 140, 140, 255]), still(DXGI_FORMAT_R16G16_FLOAT, [0; 4]));
+        // A ray a texel, 3 metres long, and none in a corner.
+        let blind = |x: u32, y: u32| x < 8 && y < 8;
+        let distance = still(float, 3f32.to_le_bytes());
+        let owners = surface(
+            filled(host, &first, uint, SIZE, none, READ, |x, y| if blind(x, y) { [255; 4] } else { 0x8080_0800u32.to_le_bytes() }),
+            shader_read,
+        );
+        let (hits, exposure) = (still(uint, [0; 4]), still(float, 0.01f32.to_le_bytes()));
         let stencil = {
             // The title's: a depth texture of two planes, whose second says every texel has a ray.
             let made = crate::test_images::texture(
@@ -3977,82 +4003,218 @@ mod tests {
             }
             surface(made, shader_read)
         };
+        // A history of 51200, which any texel that took it would show.
+        const BEFORE: u32 = 31 << 27 | 400 << 18 | 400 << 9 | 400;
+        let previous = surface(filled(host, &first, uint, SIZE, uav, READ, |_, _| BEFORE.to_le_bytes()), shader_read);
+        // One whose layout no shader reads.
+        let unread = surface(filled(host, &first, DXGI_FORMAT_R16G16_FLOAT, SIZE, uav, write, |_, _| [0; 4]), written);
         first.close();
         host.execute(&[&first]);
-        assert_eq!(crate::ffx_card::said_by_debug_layer(&host.device), 0);
-        unsafe { host.device.GetDeviceRemovedReason() }.expect("device removed at the inputs");
-        let camera = crate::framegen::Camera {
-            matrix: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [5.0, 6.0, 7.0, 1.0]],
-            near: 0.15,
-            far: 10000.0,
-            fov_degrees: 50.0,
-            aspect: 16.0 / 9.0,
+        let view = |x: f32| {
+            let camera = crate::framegen::Camera {
+                matrix: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [x, 6.0, 7.0, 1.0]],
+                near: 0.15,
+                far: 10000.0,
+                fov_degrees: 50.0,
+                aspect: 16.0 / 9.0,
+            };
+            crate::framegen::View::of_parts(&camera, [0.15, 10000.0], 50f32.to_radians(), true).unwrap()
         };
-        let view = crate::framegen::View::of_parts(&camera, [0.15, 10000.0], 50f32.to_radians(), true).unwrap();
-        let capture = Capture::new(&host.device, SIZE).unwrap();
-        let spread = |image: Vec<Vec<[u8; 4]>>| {
-            let values: Vec<f64> = image.into_iter().flatten().map(|t| f64::from(u32::from_le_bytes(t) & 511)).collect();
+        // The title's: made through its own device's call, and translated aside.
+        let title_list = || {
+            let mut made: This = std::ptr::null();
+            let iid = std::ptr::from_ref(&<ID3D12GraphicsCommandList as Interface>::IID).cast();
+            let result = crate::list::create_list(std::ptr::null(), 0, 0, std::ptr::dangling(), std::ptr::null(), iid, &mut made);
+            assert_eq!(result, 0);
+            let deferred = std::env::var_os("LARP_DEFER_LISTS").is_some_and(|v| v == "1");
+            assert_eq!(crate::list::is_deferred_front(made), deferred);
+            made
+        };
+        let on = |list: This, run: &mut dyn FnMut(&HostList)| {
+            let mut ran = false;
+            crate::list::with_state(list, |list, _| {
+                ran = true;
+                run(list);
+            });
+            assert!(ran);
+        };
+        struct Frame {
+            command: This,
+            current: Surface,
+            result: Result<(), &'static str>,
+            /// The title's own hold on what its list fills.
+            _inputs: [Surface; 2],
+        }
+        let frame = |number: u32, eye: f32, vectors: &Surface| {
+            let command = title_list();
+            let mut made = None;
+            on(command, &mut |list| {
+                if std::ptr::eq(vectors, &unread) {
+                    state(list, vectors, 0, written);
+                }
+                let light = |x, y| {
+                    let c = small_float(2.0 * LIGHT * noise(x, y, number), 6);
+                    (c | c << 11 | small_float(LIGHT, 5) << 22).to_le_bytes()
+                };
+                made = Some((
+                    surface(filled(host, list, DXGI_FORMAT_R11G11B10_FLOAT, SIZE, none, READ, light), shader_read),
+                    surface(filled(host, list, uint, SIZE, uav, write, |_, _| [9, 9, 9, 9]), written),
+                    surface(filled(host, list, DXGI_FORMAT_R16G16B16A16_FLOAT, SIZE, uav, write, |_, _| [0u8; 8]), written),
+                ));
+            });
+            let (radiance, current, mirror) = made.unwrap();
+            let inputs = [radiance.clone(), mirror.clone()];
+            let view = view(eye);
+            let job = crate::denoiser::take(SIZE, view, [0.0; 2]).ok_or("not taken");
+            let result = job.and_then(|job| {
+                let denoise = Denoise { job, specular: specular.clone(), coat: None, vectors: vectors.clone() };
+                let mut words = [0; 20];
+                words[..6].copy_from_slice(&[SIZE[0], SIZE[1], SIZE[0], SIZE[1], 1, SKIP_KNEE]);
+                words[6..8].copy_from_slice(&[depth_bias([0.15, 10000.0]), view.to_clip[3][2] as f32].map(f32::to_bits));
+                for (axis, words) in words[8..].chunks_exact_mut(4).enumerate() {
+                    let by = [view.to_clip[0][0], view.to_clip[1][1], 1.0][axis];
+                    words.copy_from_slice(&view.to_world[axis].map(|v| ((v / by) as f32).to_bits()));
+                }
+                let read = |s: &Surface, format| (Some(s.clone()), format);
+                let reads = [
+                    read(&radiance, DXGI_FORMAT_R11G11B10_FLOAT),
+                    read(&distance, float),
+                    read(&owners, uint),
+                    read(&hits, uint),
+                    read(&exposure, float),
+                    read(&depth, float),
+                    read(&normal, rgba),
+                    read(&stencil, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT),
+                    read(&previous, uint),
+                ];
+                let writes = [(Some(mirror), DXGI_FORMAT_R16G16B16A16_FLOAT), (Some(current.clone()), uint)];
+                let capture = capture_target(&host.device, SIZE).unwrap();
+                enqueue(command as usize, words, reads, writes, Some(capture), Some(denoise)).map_err(|refused| refused.error.reason())
+            });
+            Frame { command, current, result, _inputs: inputs }
+        };
+        // Runs a title's list and reads the history of its frame.
+        let shown = |frame: &Frame| {
+            let mut image = None;
+            on(frame.command, &mut |list| {
+                image = Some(read(host, list, frame.current.texture(), write));
+                list.close();
+                host.execute(&[list]);
+            });
+            assert_eq!(crate::ffx_card::said_by_debug_layer(&host.device), 0);
+            unsafe { host.device.GetDeviceRemovedReason() }.expect("the device lives");
+            let texels: Vec<Vec<[u8; 4]>> = image.unwrap().texels();
+            texels.into_iter().map(|row| row.into_iter().map(u32::from_le_bytes).collect::<Vec<_>>()).collect::<Vec<_>>()
+        };
+        let red = |word: u32| f64::from(word & 511) * 2f64.powi((word >> 27) as i32 - 24);
+        let spread = |image: &[Vec<u32>]| {
+            let values: Vec<f64> = image[16..].iter().flat_map(|row| &row[16..]).map(|&word| red(word)).collect();
             let mean = values.iter().sum::<f64>() / values.len() as f64;
             (mean, (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / values.len() as f64).sqrt() / mean)
         };
-        let frames: Vec<_> = (0..12u32)
-            .map(|frame| {
-                let list = host.new_list().unwrap();
-                let write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-                // A light of 0.5 to 1 with an exponent of its own, so that its bits are its brightness.
-                let light = |x, y| ((256.0 + 255.0 * noise(x, y, frame)) as u32 * 0x0004_0201 | 15 << 27).to_le_bytes();
-                let reflections = filled(host, &list, DXGI_FORMAT_R32_UINT, SIZE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, write, light);
-                let before = (frame == 11).then(|| read(host, &list, &reflections, write));
-                let job = crate::denoiser::take(SIZE, view, [0.0; 2]).unwrap();
-                let denoise = Denoise { job, specular: specular.clone(), coat: None, vectors: vectors.clone() };
-                (list, surface(reflections, barriers::LAYOUT_UNORDERED_ACCESS), before, denoise)
-            })
-            .collect();
-        assert_eq!(crate::ffx_card::said_by_debug_layer(&host.device), 0);
-        unsafe { host.device.GetDeviceRemovedReason() }.expect("device removed at the lists");
-        let (capture, depth, normal, stencil) = (&capture, &depth, &normal, &stencil);
-        let made: Vec<_> = std::thread::scope(|scope| {
-            let threads: Vec<_> = frames
-                .into_iter()
-                .rev()
-                .map(|(list, reflections, before, denoise)| {
-                    scope.spawn(move || {
-                        let mut reads: [(Option<Surface>, DXGI_FORMAT); RESOLVE_READS] = std::array::from_fn(|_| (None, DXGI_FORMAT_R32_UINT));
-                        reads[DEPTH_READ] = (Some(depth.clone()), DXGI_FORMAT_R32_FLOAT);
-                        reads[NORMAL_READ] = (Some(normal.clone()), DXGI_FORMAT_R8G8B8A8_UNORM);
-                        reads[STENCIL_READ] = (Some(stencil.clone()), DXGI_FORMAT_X32_TYPELESS_G8X24_UINT);
-                        let mut pairs = Brackets::default();
-                        let formats = denoise.use_on(&list, &mut pairs);
-                        assert_eq!(formats, [Some(DXGI_FORMAT_R8G8B8A8_UNORM), None, Some(DXGI_FORMAT_R16G16_FLOAT)]);
-                        barriers::flush(&list);
-                        let held = list.foreign(|| {
-                            pairs.emit(&list, 0);
-                            let held = unsafe { denoise.record(list.list(), formats, capture, &reads, &reflections) };
-                            pairs.emit(&list, 1);
-                            held
-                        });
-                        list.hold(held.expect("recorded in its turn"));
-                        list.mark_work();
-                        list.close();
-                        (list, reflections, before)
-                    })
-                })
-                .collect();
-            threads.into_iter().rev().map(|thread| thread.join().unwrap()).collect()
-        });
-        for (list, ..) in &made {
-            host.execute(&[list]);
+        let sun = || crate::rr_sun::word(larp_shader_abi::emit::sites::sun_shadows_abi::USER_SUN_RR, 0, None, 0);
+        let rays = || crate::rr_sun::word(
+            larp_shader_abi::emit::sites::sun_shadows_abi::USER_SUN_RR,
+            larp_shader_abi::emit::rr::RR_REFLECTION_GATE_SLOT,
+            None,
+            0,
+        );
+        let ours = Some(larp_shader_abi::emit::sites::sun_shadows_abi::RR_ON);
+
+        // Made is not enough for the title to trace its rays for ours.
+        assert!(crate::denoiser::ready() && !opaque_cut_active());
+        assert_eq!((rays(), sun()), (Some(0), Some(0)));
+        let mut last = None;
+        for number in 0..12 {
+            let frame = frame(number, 5.0, &vectors);
+            assert_eq!(frame.result, Ok(()), "frame {number}");
+            assert!(opaque_cut_active(), "it is there when the call returns");
+            assert_eq!((rays(), sun()), (ours, Some(0)), "the sun's shadows keep the title's noise");
+            last = Some(shown(&frame));
+            if number == 0 {
+                // The first follows none: where there is no ray there is nothing of the history either.
+                assert!(last.iter().flatten().flatten().all(|&word| red(word) < 4.0));
+            }
         }
-        let last = host.new_list().unwrap();
-        let (_, reflections, before) = made.last().unwrap();
-        let after = read(host, &last, reflections.texture(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        last.close();
-        host.execute(&[&last]);
-        assert_eq!(crate::ffx_card::said_by_debug_layer(&host.device), 0);
-        unsafe { host.device.GetDeviceRemovedReason() }.expect("device removed");
-        let (before, after) = (spread(before.as_ref().unwrap().texels()), spread(after.texels()));
-        eprintln!("mean and spread {before:.3?} -> {after:.3?}");
-        assert!((after.0 / before.0 - 1.0).abs() < 0.05 && after.1 < 0.25 * before.1);
+        let (mean, left) = spread(last.as_ref().unwrap());
+        eprintln!("mean {mean:.4} of {LIGHT}, spread {left:.4} of 0.577");
+        assert!((mean / f64::from(LIGHT) - 1.0).abs() < 0.03 && left < 0.03);
+
+        // A cut: nothing of before the eye moved.
+        let anew = |eye: f32| crate::denoiser::take(SIZE, view(eye), [0.0; 2]).unwrap().begin().unwrap().starts_anew();
+        assert!(anew(5000.0));
+        assert!(anew(5.0), "a frame begun and not recorded is followed by none");
+        assert_eq!(frame(12, 5.0, &vectors).result, Ok(()));
+        assert!(!anew(5.0));
+        assert_eq!(frame(13, 5.0, &vectors).result, Ok(()));
+        crate::denoiser::forget();
+        assert!(anew(5.0) && !opaque_cut_active() && rays() == Some(0), "the title denoised one");
+
+        // What is not there is known before anything is recorded: the title's passes find their texture as it was.
+        assert_eq!(frame(14, 5.0, &vectors).result, Ok(()));
+        let refused = frame(15, 5.0, &unread);
+        assert_eq!(refused.result, Err("no known layout for the specular target or the motion vectors"));
+        assert!(crate::denoiser::denoising());
+        assert!(shown(&refused).iter().flatten().all(|&word| word == 0x0909_0909));
+
+        // A list the title throws away: the card never saw its frame.
+        let kept = frame(16, 5.0, &vectors);
+        assert_eq!(kept.result, Ok(()));
+        shown(&kept);
+        assert!(!anew(5.0), "one that ran is followed");
+        let thrown = frame(17, 5.0, &vectors);
+        assert_eq!(thrown.result, Ok(()));
+        drop(unsafe { windows::core::IUnknown::from_raw(thrown.command.cast_mut().cast()) });
+        assert!(anew(5.0));
+
+        // The runtime's own refusal is known in the same call, for good, also to a frame already readied.
+        let readied = crate::denoiser::take(SIZE, view(5.0), [0.0; 2]).unwrap();
+        crate::denoiser::tests::refuse(true);
+        let refused = frame(18, 5.0, &vectors);
+        assert_eq!(refused.result, Err("AMD's denoiser did not record the frame"));
+        shown(&refused);
+        assert!(!crate::denoiser::denoising() && !opaque_cut_active() && rays() == Some(0));
+        assert!(readied.begin().is_none());
+        crate::denoiser::forget();
+        assert_eq!(frame(19, 5.0, &vectors).result, Err("not taken"));
+    }
+
+    /// A cleared history is one the title's list has cleared: an unreadable stencil is told, and nothing is.
+    #[test]
+    fn a_reset_with_no_stencil_to_read_is_no_reset() {
+        use crate::test_images::{filled, read};
+        const SIZE: [u32; 2] = [8, 8];
+        let host = crate::host::host().unwrap();
+        prewarm_pipelines(&host.device);
+        let list = host.new_list().unwrap();
+        let uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        let write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        let surface = |texture, layout| Surface { id: 1, alias: None, host: Arc::new(HostTexture::new_for_test(texture, layout)) };
+        let histories = [1u8, 2].map(|n| {
+            surface(filled(host, &list, DXGI_FORMAT_R32_UINT, SIZE, uav, write, |_, _| [n; 4]), barriers::LAYOUT_UNORDERED_ACCESS)
+        });
+        let depth = crate::test_images::texture(
+            DXGI_FORMAT_R32G8X24_TYPELESS,
+            SIZE,
+            D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
+            D3D12_RESOURCE_STATE_DEPTH_WRITE,
+        );
+        let stencil = surface(depth, barriers::LAYOUT_UNORDERED_ACCESS);
+        state(&list, &stencil, 1, barriers::LAYOUT_UNORDERED_ACCESS);
+        let lease = private_heap(&host.device, Table::Reset).unwrap();
+        let pass = selected_pipeline(true).unwrap();
+        let reads = [(Some(stencil), DXGI_FORMAT_X32_TYPELESS_G8X24_UINT)];
+        let writes = histories.clone().map(|history| (Some(history), DXGI_FORMAT_R32_UINT));
+        let words = [SIZE[0], SIZE[1], 0];
+        let mut draws = crate::draw::State::default();
+        let refused = record(&list, &mut draws, &host.device, &pass, lease, words, reads, writes, None).unwrap_err();
+        assert_eq!(refused.kind, ResetRefusal::Stencil);
+        let images = histories.each_ref().map(|history| read(host, &list, history.texture(), write));
+        list.close();
+        host.execute(&[&list]);
+        for (image, n) in images.iter().zip([1u8, 2]) {
+            assert!(image.texels::<4>().iter().flatten().all(|texel| *texel == [n; 4]));
+        }
     }
 
     #[test]
@@ -4700,6 +4862,16 @@ void test_guard() {
         for texture in [stencil, mirror, current, previous] {
             crate::resource::release_paging_test_texture(texture);
         }
+    }
+
+    #[test]
+    fn a_frame_that_starts_anew_takes_nothing_of_the_history_on_d3d12() {
+        let cells = [[ROUGH; 6]];
+        let shot = |at| (at == [0, 0]).then_some(Shot { radiance: [2.; 3], metres: -1., owner: owner_word([0, 0]) });
+        let shown = |options| resolve_seen(cells, 1, shot, 0.002, resolve_options(true, true) | options, Some([[1; 6]; 1]), 0.001).rgb[0][5];
+        assert_eq!(shown(0), SENTINELS[1], "no ray in reach: the title's history");
+        let dark = shown(NO_HISTORY);
+        assert_eq!(dark & 0x07ff_ffff, 0, "no light, whatever the exponent: {dark:#x}");
     }
 
     #[test]
