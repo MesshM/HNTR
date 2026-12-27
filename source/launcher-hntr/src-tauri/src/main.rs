@@ -44,6 +44,15 @@ impl App {
         discover::title_id(&self.root, native_setup::recorded_source(&self.root).as_deref())
     }
 
+    /// El mismo cerrojo que toma el arranque: mientras dure, el juego no puede abrirse.
+    fn reservar(&self) -> Result<fs::File> {
+        self.libre()?;
+        let cerrojo = larp_launcher::lock(&self.root, ".launcher-start.lock")
+            .context("HNTR está abriendo el juego o guardando otra cosa. Prueba otra vez.")?;
+        launch::ensure_idle(&self.root)?;
+        Ok(cerrojo)
+    }
+
     /// Partidas, mods y ajustes no se tocan mientras el juego los usa.
     fn libre(&self) -> Result<()> {
         ensure!(!self.jugando.load(Ordering::SeqCst), "Cierra el juego antes de hacer este cambio.");
@@ -113,7 +122,8 @@ fn cambiar_ajuste(app: State<'_, App>, id: String, valor: String) -> Salida<Vec<
     let _guard = app.guardar.lock().unwrap();
     (|| {
         app.libre()?;
-        let mut cfg = store::load_lmb(&app.root)?;
+        // Trae los ajustes de una versión antigua antes del primer cambio, no después.
+        let (mut cfg, _) = larp_launcher::migrate::migrate_if_needed(&app.root)?;
         ajustes::cambiar(&mut cfg, &id, &valor)?;
         store::save_lmb(&app.root, &cfg, &format!("HNTR: {id}"))?;
         Ok(ajustes::lista(&store::load_lmb(&app.root)?))
@@ -249,7 +259,7 @@ fn lista_mods(app: State<'_, App>) -> Salida<Vec<Mod>> {
 #[tauri::command(async)]
 fn alternar_mod(app: State<'_, App>, id: String) -> Salida<()> {
     (|| {
-        app.libre()?;
+        let _cerrojo = app.reservar()?;
         let lista = inventario(&app)?;
         let entrada = lista.mods.iter().find(|m| m.id == id).context("Ese mod ya no está.")?;
         ensure!(!entrada.protected, "Ese archivo es parte de HNTR.");
@@ -259,12 +269,24 @@ fn alternar_mod(app: State<'_, App>, id: String) -> Salida<()> {
     .map_err(texto)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Instalado {
+    nombres: Vec<String>,
+    avisos: Vec<String>,
+    falta_vise: bool,
+}
+
 #[tauri::command(async)]
-fn instalar_mods(app: State<'_, App>, rutas: Vec<PathBuf>) -> Salida<()> {
+fn instalar_mods(app: State<'_, App>, rutas: Vec<PathBuf>) -> Salida<Instalado> {
     (|| {
-        app.libre()?;
-        mods::router::import_paths(&app.root, &rutas, &store::load_lmb(&app.root)?)?;
-        Ok(())
+        let _cerrojo = app.reservar()?;
+        let fin = mods::router::import_paths(&app.root, &rutas, &store::load_lmb(&app.root)?)?;
+        Ok(Instalado {
+            nombres: fin.installed.into_iter().map(|m| m.name).collect(),
+            avisos: fin.warnings,
+            falta_vise: fin.needs_vise_hint,
+        })
     })()
     .map_err(texto)
 }

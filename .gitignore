@@ -27,3 +27,6 @@ node_modules/
 
 # Restos generados del lanzador anterior (VODKA)
 /source/launcher/src-tauri/
+
+# Copias de trabajo de los chats
+/source/.claude/

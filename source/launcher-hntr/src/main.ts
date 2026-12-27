@@ -330,7 +330,12 @@ async function accion(boton: HTMLElement): Promise<void> {
     case 'instalar': {
       const rutas = await open({ multiple: true, title: 'Elige el mod', filters: [{ name: 'Mods', extensions: ['zip', 'dll', 'asi', 'lua', 'luau'] }] })
       if (!rutas?.length) return
-      try { await invoke('instalar_mods', { rutas }); aviso('Mod instalado.') } catch (error) { aviso(String(error), true) }
+      try {
+        const fin = await invoke<{ nombres: string[]; avisos: string[]; faltaVise: boolean }>('instalar_mods', { rutas })
+        const partes = [fin.nombres.length ? `Instalado: ${fin.nombres.join(', ')}.` : 'No se instaló nada.', ...fin.avisos]
+        if (fin.faltaVise) partes.push('Este mod necesita VISE para funcionar.')
+        aviso(partes.join(' '), !fin.nombres.length || !!fin.avisos.length || fin.faltaVise)
+      } catch (error) { aviso(String(error), true) }
       return ir('Mods')
     }
   }

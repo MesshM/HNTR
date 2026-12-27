@@ -220,6 +220,7 @@ fn check_duplicate_asi_elsewhere(root: &Path, asi_name: &str) -> Result<()> {
 
 struct RollbackGuard {
     created: Vec<PathBuf>,
+    replaced: Vec<(PathBuf, Vec<u8>)>,
     committed: bool,
 }
 
@@ -227,6 +228,7 @@ impl RollbackGuard {
     fn new() -> Self {
         Self {
             created: Vec::new(),
+            replaced: Vec::new(),
             committed: false,
         }
     }
@@ -244,6 +246,9 @@ impl Drop for RollbackGuard {
             for p in self.created.iter().rev() {
                 let _ = remove_path_safe(p);
             }
+            for (path, bytes) in self.replaced.iter().rev() {
+                let _ = atomic(path, bytes);
+            }
         }
     }
 }
@@ -260,6 +265,9 @@ fn write_routed_file(
     if let Some(parent) = dst.parent() {
         fs::create_dir_all(parent)?;
         no_link(parent)?;
+    }
+    if existed {
+        guard.replaced.push((dst.clone(), fs::read(&dst)?));
     }
     atomic(&dst, bytes)?;
     if !existed {
@@ -1022,6 +1030,23 @@ pub fn import_paths(root: &Path, paths: &[PathBuf], cfg: &LmbConfig) -> Result<I
 mod tests {
     use super::*;
     use std::io::{Cursor, Write};
+
+    #[test]
+    fn a_failed_import_puts_back_the_files_it_replaced() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let root = d.path();
+        let rel = Path::new("bin/scripts/car.lua");
+        let mut guard = RollbackGuard::new();
+        write_routed_file(root, rel, b"old", &mut guard)?;
+        guard.commit();
+        let mut guard = RollbackGuard::new();
+        write_routed_file(root, rel, b"new", &mut guard)?;
+        write_routed_file(root, Path::new("bin/scripts/other.lua"), b"x", &mut guard)?;
+        drop(guard);
+        assert_eq!(fs::read(root.join(rel))?, b"old");
+        assert!(!root.join("bin/scripts/other.lua").exists());
+        Ok(())
+    }
 
     #[test]
     fn router_handles_all_mod_types_and_companions() -> Result<()> {

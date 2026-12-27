@@ -105,8 +105,12 @@ pub(crate) fn load_xinput() -> anyhow::Result<()> {
     use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 
     let exe = std::env::current_exe()?;
-    let Some(bin) = exe.parent() else { return Ok(()) };
-    let proxy = bin.join("xinput1_4.dll");
+    let Some(dir) = exe.parent() else { return Ok(()) };
+    let proxy = proxy_dirs(dir)
+        .into_iter()
+        .map(|dir| dir.join("xinput1_4.dll"))
+        .find(|proxy| proxy.is_file())
+        .unwrap_or_default();
     if !proxy.is_file() {
         return Ok(());
     }
@@ -441,22 +445,54 @@ fn mods_disabled() -> bool {
     CLEAN_LAUNCH.get().is_some_and(|&clean| clean) || no_mods_asked()
 }
 
+/// The converter leaves its manifest beside the game it made. There the executable is in the
+/// installation's root, not in its `bin`, and everything it loads belongs to that folder.
+fn is_native_install(exe_dir: &Path) -> bool {
+    exe_dir.join("larp-manifest.json").is_file()
+}
+
+/// Folders of native mods, first match wins. The launcher lists and fills these two.
+fn mod_dirs(exe_dir: &Path) -> Vec<PathBuf> {
+    if is_native_install(exe_dir) {
+        return vec![exe_dir.join("mods"), exe_dir.join("bin").join("mods")];
+    }
+    exe_dir.parent().map(|root| root.join("mods")).into_iter().chain([exe_dir.join("mods")]).collect()
+}
+
+/// Folders of DLLs that stand in for a system one, `bin` last.
+fn proxy_dirs(exe_dir: &Path) -> Vec<PathBuf> {
+    let mut dirs = vec![exe_dir.to_owned()];
+    if is_native_install(exe_dir) {
+        dirs.push(exe_dir.join("bin"));
+    }
+    dirs
+}
+
+#[cfg(test)]
+#[test]
+fn a_native_install_never_looks_for_mods_outside_its_folder() {
+    let dir = std::env::temp_dir().join(format!("larp-native-mods-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    assert_eq!(mod_dirs(&dir), [dir.parent().unwrap().join("mods"), dir.join("mods")]);
+    assert_eq!(proxy_dirs(&dir), [dir.clone()]);
+    std::fs::write(dir.join("larp-manifest.json"), "{}").unwrap();
+    assert_eq!(mod_dirs(&dir), [dir.join("mods"), dir.join("bin").join("mods")]);
+    assert_eq!(proxy_dirs(&dir), [dir.clone(), dir.join("bin")]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 fn plan_installed_mods() -> ModPlan {
     if mods_disabled() {
         return ModPlan::default();
     }
     let mut folders: Vec<Vec<PathBuf>> = Vec::new();
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(bin_dir) = exe.parent()
-    {
-        if let Some(root) = bin_dir.parent()
-            && let Some(files) = read_dir_mods(root.join("mods"))
-        {
-            folders.push(files);
-        }
-        if let Some(files) = read_dir_mods(bin_dir.join("mods")) {
-            folders.push(files);
-        }
+    let exe = std::env::current_exe().ok();
+    let native = exe.as_deref().and_then(Path::parent).is_some_and(is_native_install);
+    if let Some(exe_dir) = exe.as_deref().and_then(Path::parent) {
+        folders.extend(mod_dirs(exe_dir).into_iter().filter_map(read_dir_mods));
+        let bin = proxy_dirs(exe_dir).pop().unwrap_or_default();
+        let bin_dir = bin.as_path();
         if let Some(host_dll) = configured_plugin_host() {
             let already_has_host = folders.iter().flatten().any(|p| {
                 p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(&host_dll))
@@ -468,7 +504,8 @@ fn plan_installed_mods() -> ModPlan {
             }
         }
     }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA")
+    if !native
+        && let Some(local) = std::env::var_os("LOCALAPPDATA")
         && let Some(files) = read_dir_mods(PathBuf::from(local).join("larp").join("mods"))
     {
         folders.push(files);

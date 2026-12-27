@@ -6,7 +6,7 @@ Conserva partidas, ajustes, mods y texturas. DirectStorage, SDL3, D3D12Core, FSR
 no están en el repositorio: deben estar ya en el destino.
 #>
 #Requires -Version 7.4
-param([Parameter(Mandatory)][string]$Destino, [string]$Juego, [string]$Cpu = 'znver3', [int]$Hilos = 12, [switch]$Conservar)
+param([Parameter(Mandatory)][string]$Destino, [string]$Juego, [string]$Cpu, [int]$Hilos = 12, [switch]$Conservar)
 $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
 $fuente = Split-Path $PSScriptRoot
 New-Item -ItemType Directory -Force $Destino | Out-Null
@@ -21,7 +21,12 @@ $titulo = 'game_scarlett_master.exe', 'scarlett.exe' | ForEach-Object { Join-Pat
 if (-not $titulo) { throw "No encuentro el juego en $Juego" }
 $faltan = 'dstorage.dll', 'dstoragecore.dll', 'SDL3.dll', 'D3D12\D3D12Core.dll', 'bin\fsr\amd_fidelityfx_loader_dx12.dll' | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Destino $_)) }
 if ($faltan) { throw "Faltan en ${Destino}: $($faltan -join ', '). En el README está de dónde bajarlos." }
+# Zen 3 o Zen 4 (familia 25) se compila a medida; cualquier otro, para AVX2.
+if (-not $Cpu) { $Cpu = if ((Get-CimInstance Win32_Processor | Select-Object -First 1).Caption -match 'AMD64 Family 25 ') { 'znver3' } else { 'x86-64-v3' } }
+$marca = Join-Path $build '.compilacion-hntr'
+if ((Test-Path -LiteralPath $build) -and -not (Test-Path -LiteralPath $marca)) { throw "$build ya existe y no es de HNTR. Muévela y vuelve a probar." }
 New-Item -ItemType Directory -Force $build, $tools | Out-Null
+New-Item -ItemType File -Force $marca | Out-Null
 
 function Compilar($Carpeta, $Salida, [string[]]$Extra, $Flags) {
     $env:CARGO_TARGET_DIR = Join-Path $build $Salida; $env:RUSTFLAGS = $Flags
@@ -49,11 +54,13 @@ $gut = "$build\gut\release\scarlett-gut.exe"; $manifiestos = "$fuente\tools\scar
 $recomp = "$fuente\crates\larp-recomp\manifests"
 $json = 'cut10_runtime_entry_detours', 'cut10c_calls', 'cut10c_fixed', 'm6_2_readbacks_detours', 'sga_157_detours' | ForEach-Object { "$manifiestos\$_.json" }
 $json += 'm6_1_ring_rmw_detours', 'm6_1b_escaped_rmw_detours' | ForEach-Object { "$recomp\$_.json" }
-Copy-Item $json $tools -Force
 
 # La HAL sale del mismo plan de parches que aplica el conversor.
 $plan = "$build\plan.json"
-Push-Location $tools
+$manifiestosPlan = Join-Path $build 'manifiestos'
+New-Item -ItemType Directory -Force $manifiestosPlan | Out-Null
+Copy-Item $json $manifiestosPlan -Force
+Push-Location $manifiestosPlan
 try {
     & $gut patch $titulo "$build\plan.exe" --tls-mode keep-index0 --plan-out $plan --detours sga_157_detours.json --entry-shim --bake-subrender-arrays `
         --byte-patches cut10c_fixed.json --rehost-http --rehost-bink --extra-detours cut10_runtime_entry_detours.json --extra-detours m6_1_ring_rmw_detours.json `
@@ -72,7 +79,14 @@ Push-Location "$fuente\launcher-hntr"
 try { pnpm install --frozen-lockfile; pnpm build } finally { Pop-Location }
 Compilar "$fuente\launcher-hntr\src-tauri" 'lanzador' @() ''
 
+# Se guarda lo que se va a cambiar: si algo falla, vuelve la versión anterior.
+$copia = Join-Path $build 'anterior'
+New-Item -ItemType Directory -Force $copia | Out-Null
+Copy-Item -LiteralPath $tools $copia -Recurse -Force
+'HNTR.exe', 'shader_tune_table.json', 'LICENSE' | Where-Object { Test-Path -LiteralPath (Join-Path $Destino $_) } | ForEach-Object { Copy-Item -LiteralPath (Join-Path $Destino $_) $copia -Force }
+try {
 Copy-Item $hal, $gut, "$build\convert\release\larp-convert.exe", "$build\baker\release\larp-baker.exe", "$build\motor\release\larp-shader-baker.exe", "$build\motor\release\larp_runtime.dll" $tools -Force
+Copy-Item $json $tools -Force
 Copy-Item "$build\lanzador\release\HNTR.exe" $Destino -Force
 Copy-Item "$fuente\packaging\shader_tune_table.json", "$fuente\LICENSE" $Destino -Force
 
@@ -81,5 +95,9 @@ $registro = "$build\preparar.log"
 $p = Start-Process "$Destino\HNTR.exe" -ArgumentList '--preparar', "`"$Juego`"" -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $registro -RedirectStandardError "$registro.err"
 Get-Content $registro, "$registro.err"
 if ($p.ExitCode) { throw "La preparación falló ($($p.ExitCode))." }
-if (-not $Conservar) { Remove-Item $build -Recurse -Force }
+} catch {
+    Get-ChildItem -LiteralPath $copia | Copy-Item -Destination $Destino -Recurse -Force
+    throw "Se ha restaurado la versión anterior. $_"
+}
+if (-not $Conservar) { Remove-Item -LiteralPath $build -Recurse -Force }
 "HNTR instalado en $Destino"

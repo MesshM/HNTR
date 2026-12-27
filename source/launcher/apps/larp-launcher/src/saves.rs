@@ -365,6 +365,8 @@ fn copy_save(from: &Path, to: &mut fs::File) -> Result<u64> {
     Ok(copied)
 }
 
+const PARTIAL_BACKUP: &str = ".partial-";
+
 /// Create an automatic timestamped backup under `data/<title_id>/save-backups/<YYYYMMDD-HHMMSS>/`
 /// before any save import or merge.
 pub fn backup_saves(root: &Path, title_id: &str) -> Result<Option<PathBuf>> {
@@ -385,6 +387,17 @@ pub fn backup_saves_with_prefix(
     }
     let backups_root = inside(root, Path::new(&format!("data/{title_id}/save-backups")))?;
     fs::create_dir_all(&backups_root)?;
+    // Copied under a hidden name first: an interrupted backup never appears in the list,
+    // where restoring it would replace every save with a part of them.
+    let staging = tempfile::Builder::new()
+        .prefix(PARTIAL_BACKUP)
+        .tempdir_in(&backups_root)?;
+    let copy = staging.path().join("saves");
+    for rel in &files {
+        let target = copy.join(rel);
+        fs::create_dir_all(target.parent().context("Save has no folder")?)?;
+        copy_save(&saves_dir.join(rel), &mut fs::File::create_new(&target)?)?;
+    }
     let slug = format!("{prefix}{}", timestamp_slug());
     let mut dst = backups_root.join(&slug);
     let mut n = 1u32;
@@ -392,11 +405,7 @@ pub fn backup_saves_with_prefix(
         dst = backups_root.join(format!("{slug}-{n}"));
         n += 1;
     }
-    for rel in &files {
-        let target = dst.join(rel);
-        fs::create_dir_all(target.parent().context("Save has no folder")?)?;
-        copy_save(&saves_dir.join(rel), &mut fs::File::create_new(&target)?)?;
-    }
+    fs::rename(&copy, &dst)?;
     Ok(Some(dst))
 }
 
@@ -899,7 +908,11 @@ pub fn list_backups(root: &Path, title_id: &str) -> Result<Vec<PathBuf>> {
     let mut dirs = Vec::new();
     for entry in fs::read_dir(&backups_root)? {
         let entry = entry?;
-        if entry.file_type()?.is_dir() {
+        let partial = entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(PARTIAL_BACKUP);
+        if entry.file_type()?.is_dir() && !partial {
             dirs.push(entry.path());
         }
     }
@@ -975,6 +988,19 @@ mod tests {
                 b"slot-one".to_vec(),
             ),
         ])
+    }
+
+    #[test]
+    fn an_interrupted_backup_is_never_listed() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let root = d.path();
+        seed(&root.join("data").join(TID).join("saves"))?;
+        let done = backup_saves(root, TID)?.context("backup")?;
+        let left = done.with_file_name(format!("{PARTIAL_BACKUP}abc"));
+        fs::create_dir_all(left.join("saves").join(XUID))?;
+        assert_eq!(list_backups(root, TID)?, [done.clone()]);
+        assert_eq!(files(&done)?, files(&root.join("data").join(TID).join("saves"))?);
+        Ok(())
     }
 
     fn old_install(dir: &Path, title_dir: &str) -> Result<PathBuf> {

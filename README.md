@@ -20,7 +20,7 @@ Motor de compatibilidad y lanzador para jugar en **Windows 11 con Ryzen y Radeon
 |---|---|
 | Sistema | Windows 11 de 64 bits, en un disco NTFS |
 | Gráfica | Radeon con trazado de rayos y mesh shaders. Probado solo en una RX 9060 XT de 16 GB |
-| Procesador | x86-64 con AVX2. La compilación por defecto es para Zen 3 |
+| Procesador | x86-64 con AVX2. Se compila a medida para Zen 3 y Zen 4 |
 | Espacio | Unos 65 GB libres además del juego; mejor en un SSD NVMe |
 
 ## Uso
@@ -39,7 +39,7 @@ Necesitas Visual Studio 2022 con C++, el SDK de Windows, Rust (la versión se el
 pwsh -File scripts\compilar-hntr.ps1 -Destino C:\Games\HNTR -Juego 'D:\Juegos\MiJuego'
 ```
 
-Compila, instala en esa carpeta y borra los archivos intermedios. Conserva tus partidas, ajustes, mods y texturas. Para otro procesador, añade `-Cpu x86-64-v3`.
+Compila, instala en esa carpeta y borra los archivos intermedios. Conserva tus partidas, ajustes, mods y texturas. El procesador se detecta solo; `-Cpu` lo cambia.
 
 Estos componentes no están en el repositorio y deben estar ya en la carpeta de destino:
 

@@ -744,7 +744,11 @@ fn prepare(
             .or_insert_with(|| cache_dir.to_string_lossy().into_owned());
     }
     let (mut vars, mut warnings) = frontier::v07_env(root, &cfg, &host)?;
-    let mod_inv = mods::inventory::scan(root, &cfg, host.local.as_deref());
+    let mod_inv = {
+        // A native install only loads mods from its own folder.
+        let shared = host.local.as_deref().filter(|_| native.is_none());
+        mods::inventory::scan(root, &cfg, shared)
+    };
     let clean_launch = cfg.mods.clean_launch;
     let mods_active = mod_inv.mods_active(clean_launch);
     let auto_backup_saves = !clean_launch
@@ -1046,20 +1050,12 @@ pub fn play_with_options(
     let root = base.as_path();
     let _slot = claim_cache_slot(root, slot)?;
 
-    // Trigger non-blocking pre-mod save backup once before the first modded launch when saves exist
-    let backup_job = if auto_backup_saves {
-        let root_bg = base.clone();
-        let tid_bg = title_id.clone();
-        std::thread::Builder::new()
-            .spawn(move || {
-                if let Err(e) = saves::backup_saves_with_prefix(&root_bg, &tid_bg, "pre-mods-") {
-                    launcher_log(&root_bg, &format!("Pre-mod save backup skipped: {e:#}"));
-                }
-            })
-            .ok()
-    } else {
-        None
-    };
+    // Once, before the first modded launch. The game must not start while its saves are being read.
+    if auto_backup_saves
+        && let Err(e) = saves::backup_saves_with_prefix(root, &title_id, "pre-mods-")
+    {
+        launcher_log(root, &format!("Pre-mod save backup skipped: {e:#}"));
+    }
 
     // Crash-safe Clean Launch proxy stash with unconditional Drop restoration
     struct CleanStashGuard {
@@ -1128,9 +1124,6 @@ pub fn play_with_options(
             session["pending"] = false.into();
             session["spawn_failed"] = true.into();
             let _ = atomic(&root.join("logs/session.json"), &canonical(&session)?);
-            if let Some(job) = backup_job {
-                let _ = job.join();
-            }
             return Err(e);
         }
     };
@@ -1141,9 +1134,6 @@ pub fn play_with_options(
     drop(game);
     let code = child.wait()?;
     drop(_stash_guard);
-    if let Some(job) = backup_job {
-        let _ = job.join();
-    }
     session["pending"] = false.into();
     session["exit_code"] = code.into();
     if let Err(e) = atomic(&root.join("logs/session.json"), &canonical(&session)?) {
