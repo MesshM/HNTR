@@ -28,8 +28,49 @@ pub(crate) struct Card {
     value: std::cell::Cell<u64>,
 }
 
+/// D3D12's debug layer for the devices made from now on, with `LARP_TEST_DEBUG_LAYER` set.
+pub(crate) fn debug_layer() {
+    if std::env::var_os("LARP_TEST_DEBUG_LAYER").is_some() {
+        let mut debug: Option<ID3D12Debug> = None;
+        unsafe {
+            D3D12GetDebugInterface(&mut debug).expect("the debug layer of the D3D12Core.dll in use");
+            debug.expect("the debug layer").EnableDebugLayer();
+        }
+    }
+}
+
+/// Prints what the debug layer has against the device's use; how many errors it is.
+pub(crate) fn said_by_debug_layer(device: &ID3D12Device) -> usize {
+    let Ok(queue) = windows::core::Interface::cast::<ID3D12InfoQueue>(device) else {
+        assert!(std::env::var_os("LARP_TEST_DEBUG_LAYER").is_none(), "the device has no debug layer");
+        return 0;
+    };
+    let mut errors = 0;
+    unsafe {
+        for i in 0..queue.GetNumStoredMessages() {
+            let mut bytes = 0;
+            let _ = queue.GetMessage(i, None, &mut bytes);
+            let mut room = vec![0u64; bytes.div_ceil(8)];
+            let message = room.as_mut_ptr().cast::<D3D12_MESSAGE>();
+            if queue.GetMessage(i, Some(message), &mut bytes).is_err() {
+                continue;
+            }
+            let said = &*message;
+            if matches!(said.Severity, D3D12_MESSAGE_SEVERITY_ERROR | D3D12_MESSAGE_SEVERITY_CORRUPTION) {
+                errors += 1;
+                if errors <= 12 {
+                    eprintln!("debug layer: {}", std::ffi::CStr::from_ptr(said.pDescription.cast()).to_string_lossy());
+                }
+            }
+        }
+        queue.ClearStoredMessages();
+    }
+    errors
+}
+
 impl Card {
     pub(crate) fn new() -> Card {
+        debug_layer();
         let host = crate::host::host().expect("a D3D12 device: D3D12Core.dll of the test's SDK version beside it");
         crate::ffx::load_api(crate::ffx::Library::Amd).expect("LARP_FSR_PATH");
         let device = host.device.clone();
@@ -57,6 +98,7 @@ impl Card {
             self.queue.Signal(&self.fence, value).unwrap();
             self.fence.SetEventOnCompletion(value, HANDLE::default()).unwrap();
             self.device.GetDeviceRemovedReason().expect("the device lives");
+            assert_eq!(said_by_debug_layer(&self.device), 0);
             result
         }
     }
@@ -220,12 +262,15 @@ pub(crate) fn of_halves(texels: &[u8]) -> Vec<f32> {
     texels.chunks_exact(2).map(|b| unhalf(u16::from_le_bytes([b[0], b[1]]))).collect()
 }
 
-/// White noise in 0..1.
+/// White noise in 0..1, with nothing in common between places or frames (SplitMix64).
 pub(crate) fn noise(x: u32, y: u32, z: u32) -> f32 {
-    let mut v = x.wrapping_mul(0x9e37_79b1) ^ y.wrapping_mul(0x85eb_ca77) ^ z.wrapping_mul(0xc2b2_ae3d);
-    v = (v ^ v >> 16).wrapping_mul(0x21f0_aaad);
-    v = (v ^ v >> 15).wrapping_mul(0x735a_2d97);
-    (v ^ v >> 15) as f32 / u32::MAX as f32
+    let mut v = (u64::from(z) << 40 ^ u64::from(y) << 20 ^ u64::from(x)).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    for _ in 0..2 {
+        v = (v ^ v >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        v = (v ^ v >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
+        v ^= v >> 31;
+    }
+    (v >> 40) as f32 / (1u32 << 24) as f32
 }
 
 #[test]

@@ -715,6 +715,14 @@ fn natively(
     state.after_foreign(list);
     drop(object);
     let evaluated = result.ok()?;
+    if crate::denoiser::shows_debug_view() {
+        // SAFETY: the title's open list and its upscaled picture, still in unordered access.
+        let held = list.foreign(|| unsafe { crate::denoiser::show_debug_view(list.list(), found.output, frame.output_size) });
+        state.after_foreign(list);
+        if let Some(held) = held {
+            list.hold(held);
+        }
+    }
     if audit::enabled() {
         list.foreign(|| audit::frame(list, [found.depth, found.vectors], frame, config));
         state.after_foreign(list);

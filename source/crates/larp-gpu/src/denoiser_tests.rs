@@ -1,0 +1,339 @@
+use super::*;
+use crate::ffx_card::{self, Card, floats, halves, noise, of_halves};
+use crate::framegen::Camera;
+
+type Change = Box<dyn Fn(&mut Dispatch)>;
+thread_local! {
+    /// What a test does to a dispatch before the runtime has it.
+    pub(super) static CHANGED: std::cell::RefCell<Change> = std::cell::RefCell::new(Box::new(|_| {}));
+}
+
+thread_local! {
+    static ROUGH: std::cell::Cell<f32> = const { std::cell::Cell::new(0.4) };
+    static THRESHOLD: std::cell::Cell<f32> = const { std::cell::Cell::new(SAME_SURFACE) };
+    static FARTHEST: std::cell::Cell<f32> = const { std::cell::Cell::new(15.0) };
+    static STEPS: std::cell::Cell<[f32; 3]> = const { std::cell::Cell::new([0.0, STEP, 0.002]) };
+    static CONTRAST: std::cell::Cell<f32> = const { std::cell::Cell::new(0.4) };
+}
+
+const SIZE: [u32; 2] = [640, 360];
+const PLANES: [f32; 2] = [0.15, 10000.0];
+const FOV: f32 = 50.0;
+const HEIGHT: f32 = 2.0;
+/// What the camera drives along with, as the player's car: still on the screen, moving in the world.
+const CAR: [std::ops::Range<u32>; 2] = [240..400, 200..320];
+const CAR_METRES: f32 = 4.0;
+/// How far the camera goes in a frame: 30 m/s at 40 frames a second.
+const STEP: f32 = 0.75;
+
+fn camera(frame: u32) -> View {
+    let [sideways, forwards, turn] = STEPS.get();
+    let (s, c) = (turn * frame as f32).sin_cos();
+    let camera = Camera {
+        // Right, up, back and the eye.
+        matrix: [[c, 0.0, -s, 0.0], [0.0, 1.0, 0.0, 0.0], [s, 0.0, c, 0.0], [3000.0 + sideways * frame as f32, HEIGHT, -500.0 - forwards * frame as f32, 1.0]],
+        near: PLANES[0],
+        far: PLANES[1],
+        fov_degrees: FOV,
+        aspect: SIZE[0] as f32 / SIZE[1] as f32,
+    };
+    View::of_parts(&camera, PLANES, FOV.to_radians(), true).unwrap()
+}
+
+/// How high the ceiling the ground reflects is over it.
+const CEILING: f32 = 5.0;
+
+/// The surface at a texel's centre: how deep, its normal, and what a mirror there shows: a place of the
+/// ceiling (or of what the car carries along) and how far it is.
+struct Site {
+    metres: f32,
+    place: [f32; 2],
+    hit: f32,
+    normal: [f32; 3],
+    car: bool,
+}
+
+fn site(view: &View, x: u32, y: u32) -> Option<Site> {
+    let ndc = [(x as f32 + 0.5) / SIZE[0] as f32 * 2.0 - 1.0, 1.0 - (y as f32 + 0.5) / SIZE[1] as f32 * 2.0];
+    let [right, up, forward, eye] = view.axes();
+    if CAR[0].contains(&x) && CAR[1].contains(&y) {
+        return Some(Site { metres: CAR_METRES, place: [ndc[0] * 3.0, ndc[1] * 3.0], hit: 6.0, normal: forward.map(|v| -v), car: true });
+    }
+    let ray: [f32; 3] = std::array::from_fn(|i| {
+        forward[i] + right[i] * ndc[0] / view.to_clip[0][0] as f32 + up[i] * ndc[1] / view.to_clip[1][1] as f32
+    });
+    let metres = -eye[1] / ray[1];
+    // The ray leaves the ground as steeply as it came.
+    let on = CEILING / -ray[1];
+    let length = ray.iter().map(|v| v * v).sum::<f32>().sqrt();
+    (metres > 0.0 && metres < 60.0).then(|| Site {
+        metres,
+        place: [eye[0] - 3000.0 + ray[0] * (metres + on), eye[2] + 500.0 + ray[2] * (metres + on)],
+        hit: on * length,
+        normal: [0.0, 1.0, 0.0],
+        car: false,
+    })
+}
+
+/// The light a surface reflects, with no noise.
+fn light(site: &Site) -> [f32; 3] {
+    let [u, v] = site.place.map(|v| (v * 0.6).sin());
+    let c = 0.6 + CONTRAST.get() * u * v;
+    [c, 0.8 * c + 0.1, 0.5]
+}
+
+fn pack(c: [f32; 3]) -> u32 {
+    let peak = c.into_iter().fold(6.103_515_6e-5, f32::max);
+    let exponent = (peak.log2().floor() as i32 + 16).clamp(0, 31);
+    let unit = 2f32.powi(exponent - 24);
+    let [r, g, b] = c.map(|v| ((v / unit).round() as u32).min(511));
+    r | g << 9 | b << 18 | (exponent as u32) << 27
+}
+
+fn unpack(word: u32) -> [f32; 3] {
+    let unit = 2f32.powi((word >> 27) as i32 - 24);
+    [word, word >> 9, word >> 18].map(|m| (m & 511) as f32 * unit)
+}
+
+/// The title's smoothness and 24-bit octahedral normal.
+fn title_normal([x, y, z]: [f32; 3], rough: f32) -> [u8; 4] {
+    let l = x.abs() + y.abs() + z.abs();
+    let sign = |v: f32| if v >= 0.0 { 1.0 } else { -1.0 };
+    let (mut u, mut v) = (x / l, y / l);
+    if z < 0.0 {
+        (u, v) = ((1.0 - v.abs()) * sign(u), (1.0 - u.abs()) * sign(v));
+    }
+    let [u, v] = [u, v].map(|e| ((e * 0.5 + 0.5) * 4095.0).round() as u32);
+    [((1.0 - rough) * 255.0).round() as u8, (u & 255) as u8, (u >> 8 | (v & 15) << 4) as u8, (v >> 4) as u8]
+}
+
+fn texels() -> impl Iterator<Item = (u32, u32)> {
+    (0..SIZE[1]).flat_map(|y| (0..SIZE[0]).map(move |x| (x, y)))
+}
+
+struct Scene {
+    reflections: ID3D12Resource,
+    metres: ID3D12Resource,
+    depth: ID3D12Resource,
+    normal: ID3D12Resource,
+    stencil: ID3D12Resource,
+    specular: ID3D12Resource,
+    vectors: ID3D12Resource,
+}
+
+impl Scene {
+    fn new(card: &Card) -> Self {
+        let made = |format| card.texture(SIZE, format, READ);
+        Self {
+            reflections: card.texture(SIZE, DXGI_FORMAT_R32_UINT, WRITE),
+            metres: made(DXGI_FORMAT_R32_UINT),
+            depth: made(DXGI_FORMAT_R32_FLOAT),
+            normal: made(DXGI_FORMAT_R8G8B8A8_UNORM),
+            stencil: made(DXGI_FORMAT_R8G8_UINT),
+            specular: made(DXGI_FORMAT_R8G8B8A8_UNORM),
+            vectors: made(DXGI_FORMAT_R16G16_FLOAT),
+        }
+    }
+
+    /// One frame's inputs, a ray a texel with the noise of one.
+    fn fill(&self, card: &Card, frame: u32) {
+        let (now, before) = (camera(frame), camera(frame.saturating_sub(1)));
+        let to_prev = now.clip_to_clip_of(&before);
+        let sites: Vec<_> = texels().map(|(x, y)| site(&now, x, y)).collect();
+        let words = |words: Vec<u32>| words.into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>();
+        card.fill(&self.reflections, WRITE, &words(texels().zip(&sites).map(|((x, y), site)| {
+            let ray = -(1.0 - 0.9999 * noise(x, y, 91 + frame)).ln();
+            site.as_ref().map_or(0, |site| pack(light(site).map(|c| c * ray)))
+        }).collect()));
+        card.fill(&self.metres, READ, &words(sites.iter().map(|site| site.as_ref().map_or(0, |site| site.hit.to_bits())).collect()));
+        let raw = |metres: f32| now.to_clip[2][2] + now.to_clip[3][2] / f64::from(metres);
+        card.fill(&self.depth, READ, &floats(sites.iter().map(|site| site.as_ref().map_or(0.0, |site| raw(site.metres) as f32))));
+        let normals = sites.iter().flat_map(|site| title_normal(site.as_ref().map_or([0.0, 0.0, 1.0], |site| site.normal), ROUGH.get()));
+        card.fill(&self.normal, READ, &normals.collect::<Vec<_>>());
+        card.fill(&self.stencil, READ, &sites.iter().flat_map(|site| [0, u8::from(site.is_some())]).collect::<Vec<_>>());
+        card.fill(&self.specular, READ, &sites.iter().flat_map(|_| [140, 140, 140, 255]).collect::<Vec<_>>());
+        card.fill(&self.vectors, READ, &halves(texels().zip(&sites).flat_map(|((x, y), site)| {
+            let Some(site) = site.as_ref().filter(|site| !site.car && frame != 0) else { return [0.0; 2] };
+            let ndc = [(f64::from(x) + 0.5) / 640.0 * 2.0 - 1.0, 1.0 - (f64::from(y) + 0.5) / 360.0 * 2.0];
+            let at = [ndc[0], ndc[1], raw(site.metres), 1.0];
+            let clip: [f64; 4] = std::array::from_fn(|j| (0..4).map(|i| at[i] * to_prev[i][j]).sum());
+            [((clip[0] / clip[3] - ndc[0]) * 320.0) as f32, ((ndc[1] - clip[1] / clip[3]) * 180.0) as f32]
+        })));
+    }
+
+    fn inputs(&self) -> Inputs<'_> {
+        let seen = Seen::new;
+        Inputs {
+            reflections: &self.reflections,
+            metres: seen(&self.metres, DXGI_FORMAT_R32_UINT),
+            depth: seen(&self.depth, DXGI_FORMAT_R32_FLOAT),
+            normal: seen(&self.normal, DXGI_FORMAT_R8G8B8A8_UNORM),
+            stencil: Some(seen(&self.stencil, DXGI_FORMAT_R8G8_UINT)),
+            specular: Some(seen(&self.specular, DXGI_FORMAT_R8G8B8A8_UNORM)),
+            coat: None,
+            vectors: Some(seen(&self.vectors, DXGI_FORMAT_R16G16_FLOAT)),
+        }
+    }
+
+    /// The root mean square error of the reflections against the light without noise, on the ground
+    /// and on the car.
+    fn error(&self, card: &Card, frame: u32) -> [f64; 2] {
+        let view = camera(frame);
+        let words = card.read(&self.reflections, WRITE);
+        let mut sums = [(0.0, 0u32); 2];
+        for ((x, y), word) in texels().zip(words.chunks_exact(4)) {
+            let Some(site) = site(&view, x, y).filter(|site| site.metres < FARTHEST.get()) else { continue };
+            let got = unpack(u32::from_le_bytes(word.try_into().unwrap()));
+            let (sum, count) = &mut sums[usize::from(site.car)];
+            *sum += got.iter().zip(light(&site)).map(|(a, b)| f64::from(a - b).powi(2)).sum::<f64>() / 3.0;
+            *count += 1;
+        }
+        sums.map(|(sum, count)| (sum / f64::from(count)).sqrt())
+    }
+}
+
+/// The error the rays come with, and the one after `FRAMES` frames of the denoiser.
+fn denoised(card: &Card, scene: &Scene, side: f32, change: Change) -> [[f64; 2]; 2] {
+    const FRAMES: u32 = 24;
+    CHANGED.set(change);
+    let mut denoiser = Denoiser::with(&card.device, SIZE, false, true).unwrap();
+    denoiser.side = side;
+    denoiser.set(DISOCCLUSION_THRESHOLD, THRESHOLD.get()).unwrap();
+    let mut before = [0.0; 2];
+    for frame in 0..FRAMES {
+        scene.fill(card, frame);
+        if frame == FRAMES - 1 {
+            before = scene.error(card, frame);
+        }
+        let earlier = (frame != 0).then(|| camera(frame - 1));
+        let cameras = Cameras { now: camera(frame), earlier, jitter: [0.0; 2] };
+        let heap = Heap::new(&card.device).unwrap();
+        card.run(|cmd| unsafe { denoiser.record(cmd, &heap, &scene.inputs(), &cameras) }).unwrap();
+    }
+    CHANGED.set(Box::new(|_| {}));
+    [before, scene.error(card, FRAMES - 1)]
+}
+
+#[test]
+#[ignore = "needs AMD's runtime in LARP_FSR_PATH"]
+fn noise_goes_only_with_the_motion_and_depths_we_give_on_the_card() {
+    let card = Card::new();
+    let scene = Scene::new(&card);
+    let run = |name: &str, side: f32, change: Change| {
+        let [before, after] = denoised(&card, &scene, side, change);
+        eprintln!("{name}: ground {:.4} -> {:.4}, car {:.4} -> {:.4}", before[0], after[0], before[1], after[1]);
+        assert!(after[1] < 0.05 * before[1], "what stands still on the screen loses its noise");
+        after[0]
+    };
+    // A light the same everywhere: any error is the noise that is left, or light the denoiser made up.
+    CONTRAST.set(0.0);
+    FARTHEST.set(45.0);
+    assert!(run("even light", RIGHT_HANDED, Box::new(|_| {})) < 0.025);
+    THRESHOLD.set(0.01);
+    assert!(run("even light, the runtime's own threshold", RIGHT_HANDED, Box::new(|_| {})) > 0.08);
+    THRESHOLD.set(SAME_SURFACE);
+    // A ceiling with a pattern, in a floor that is nearly a mirror.
+    (ROUGH.set(0.1), CONTRAST.set(0.4), FARTHEST.set(15.0));
+    let given = run("ceiling", RIGHT_HANDED, Box::new(|_| {}));
+    let left_handed = run("ceiling, left-handed", 1.0, Box::new(|_| {}));
+    let backwards = run("ceiling, motion backwards", RIGHT_HANDED, Box::new(|d| d.motion_vector_scale = [-1.0, -1.0, 1.0]));
+    let alone = run("ceiling, no history", RIGHT_HANDED, Box::new(|d| d.flags |= DISPATCH_RESET));
+    assert!((given - left_handed).abs() < 0.005);
+    assert!(given < backwards && given < alone);
+}
+
+#[test]
+fn a_packed_light_comes_back() {
+    for c in [[0.25, 1.0, 0.0], [300.0, 2.0, 0.5], [1e-3, 2e-3, 3e-3]] {
+        let peak = c.into_iter().fold(0.0, f32::max);
+        assert!(unpack(pack(c)).iter().zip(c).all(|(a, b)| (a - b).abs() <= peak / 256.0));
+    }
+}
+
+#[test]
+fn halves_are_shared_with_the_card() {
+    assert_eq!(of_halves(&ffx_card::halves([0.5, -3.0])), [0.5, -3.0]);
+}
+
+#[test]
+fn the_setting_is_off_unless_it_is_asked_for() {
+    for off in [None, Some(""), Some("0"), Some("off"), Some("auto")] {
+        assert!(!asked(off));
+    }
+    assert!(asked(Some("1")) && asked(Some(" On ")));
+    assert_eq!(debug_view_from(Some("overview")), Some(Shown::Overview));
+    assert_eq!(debug_view_from(Some("11")), Some(Shown::Viewport(11)));
+    assert_eq!([None, Some("12"), Some("off")].map(debug_view_from), [None; 3]);
+}
+
+#[test]
+fn without_amd_s_file_the_title_goes_on_denoising() {
+    let folder = std::env::temp_dir().join(format!("larp-no-denoiser-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let name = concat!(module_path!(), "::without_amd_s_file_the_title_goes_on_denoising");
+    let env = [("LARP_FSR_PATH", folder.to_str()), ("LARP_RAY_REGENERATION", Some("1"))];
+    crate::cardmem::isolated_gpu_test_env(name, None, &env, || {
+        assert!(requested());
+        assert!(!denoising() && !ready());
+        assert!(take(SIZE, camera(0), [0.0; 2]).is_none());
+        assert!(!crate::rrdecode::frontdoor::opaque_cut_active());
+    });
+    let _ = std::fs::remove_dir(&folder);
+}
+
+#[test]
+fn frames_are_recorded_in_the_order_they_were_given_out() {
+    let order = Arc::new(Order::default());
+    let [first, second, third] = [order.turn(), order.turn(), order.turn()];
+    assert!(first.comes(Duration::ZERO));
+    assert!(!third.comes(Duration::from_millis(1)), "not before the two ahead of it");
+    let (said, heard) = std::sync::mpsc::channel();
+    let waits = std::thread::spawn(move || {
+        said.send(()).unwrap();
+        third.comes(Duration::from_secs(20))
+    });
+    heard.recv().unwrap();
+    // One that is never recorded lets the next by as well, whichever goes first.
+    drop(second);
+    drop(first);
+    assert!(waits.join().unwrap());
+    assert!(order.turn().comes(Duration::ZERO));
+}
+
+#[test]
+fn the_runtime_is_given_a_right_handed_view_and_its_projection() {
+    let view = camera(3);
+    let [to_view, to_clip] = matrices(&view, RIGHT_HANDED);
+    let mul = |v: [f32; 4], m: [[f32; 4]; 4]| -> [f32; 4] { std::array::from_fn(|j| (0..4).map(|i| v[i] * m[i][j]).sum()) };
+    let [right, up, forward, eye] = view.axes();
+    let ahead: [f32; 3] = std::array::from_fn(|i| eye[i] + 10.0 * forward[i] + right[i] + 2.0 * up[i]);
+    let seen = mul([ahead[0], ahead[1], ahead[2], 1.0], to_view);
+    assert!(seen.iter().zip([1.0, 2.0, -10.0, 1.0]).all(|(a, b)| (a - b).abs() < 2e-3), "{seen:?}");
+    let clip = mul([1.0, 2.0, -10.0, 1.0], to_clip);
+    assert!((clip[3] - 10.0).abs() < 1e-5 && clip[0] > 0.0 && clip[1] > 0.0);
+    let r = to_view;
+    let determinant = r[0][0] * (r[1][1] * r[2][2] - r[1][2] * r[2][1]) - r[0][1] * (r[1][0] * r[2][2] - r[1][2] * r[2][0])
+        + r[0][2] * (r[1][0] * r[2][1] - r[1][1] * r[2][0]);
+    assert!((determinant - 1.0).abs() < 1e-5);
+}
+
+/// Writes AMD's debug view of each way of moving, as raw halves, to `LARP_TEST_OUT`.
+#[test]
+#[ignore = "needs AMD's runtime in LARP_FSR_PATH"]
+fn amd_s_debug_view_on_the_card() {
+    let Some(out) = std::env::var_os("LARP_TEST_OUT") else { return };
+    let card = Card::new();
+    let scene = Scene::new(&card);
+    for (name, steps) in [("forwards", [0.0, STEP, 0.0]), ("turn", [0.0, 0.0, 0.004]), ("sideways", [0.1, 0.0, 0.0])] {
+        STEPS.set(steps);
+        let denoiser = Denoiser::with(&card.device, SIZE, true, true).unwrap();
+        for frame in 0..12 {
+            scene.fill(&card, frame);
+            let cameras = Cameras { now: camera(frame), earlier: (frame != 0).then(|| camera(frame - 1)), jitter: [0.0; 2] };
+            let heap = Heap::new(&card.device).unwrap();
+            card.run(|cmd| unsafe { denoiser.record(cmd, &heap, &scene.inputs(), &cameras) }).unwrap();
+        }
+        let texels = card.read(denoiser.textures.debug.as_ref().unwrap(), WRITE);
+        std::fs::write(std::path::Path::new(&out).join(format!("{name}.raw")), texels).unwrap();
+    }
+}

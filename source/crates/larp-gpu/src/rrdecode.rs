@@ -711,6 +711,13 @@ pub enum RecordError {
     Permanent(&'static str),
 }
 
+impl RecordError {
+    pub fn reason(self) -> &'static str {
+        let (Self::Transient(why) | Self::Permanent(why)) = self;
+        why
+    }
+}
+
 type Kept = ([u32; 2], Arc<Outputs>);
 static OUTPUTS: Mutex<Option<Kept>> = Mutex::new(None);
 

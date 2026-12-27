@@ -1,10 +1,19 @@
 //! The title's G-buffer and reflection targets: views, extents and the edges that make,
 //! place and drop them. Patch only verified direct edges before entry.
+//!
+//! With `graphics.ray_regeneration`, also the opaque reflections' denoiser, which three calls of the
+//! title's make: the spatial filter, the temporal one and the blur. AMD's takes their place
+//! ([`larp_gpu::denoiser`]) where the first is called, and only a frame it took leaves the other two
+//! out. Any other runs the title's three, over a history cleared of what AMD's left in it. Glass and
+//! water call the same functions from elsewhere or as other layers, and keep them. Off, no call is changed.
 //! Register alongside the native mode table with reflection_cut::install(base).
 use anyhow::{Result, ensure};
+use larp_gpu::denoiser;
 use larp_gpu::rrdecode::frontdoor as rr;
+use std::cell::Cell;
+use std::sync::Mutex;
 use std::sync::atomic::{
-    AtomicUsize,
+    AtomicBool, AtomicUsize,
     Ordering::{Acquire, Release},
 };
 
@@ -230,7 +239,11 @@ unsafe fn scene_geometry(command: usize) -> Option<rr::SceneGeometry> {
         {
             return None;
         }
-        for view in views {
+        // The specular target, the film of what is wet and the motion vectors, which the title's own
+        // filters or its rays read in this phase as well.
+        let film = COAT + 8 * (read::<u32>(base() + LayerAddresses::indexed(0).parity) as usize & 1);
+        let guides = [SPECULAR, film, MOTION].map(|rva| srv(global(rva)));
+        for view in views.into_iter().chain(guides.into_iter().flatten()) {
             transition(ctx, view, 0x103);
         }
         if open(ctx) != command {
@@ -242,7 +255,11 @@ unsafe fn scene_geometry(command: usize) -> Option<rr::SceneGeometry> {
         Some(rr::SceneGeometry {
             depth,
             normal,
-            stencil: resource(global(0x8d41f78)),
+            stencil: resource(global(STENCIL_VIEW)),
+            specular: guides[0].map_or(0, |view| resource(view)),
+            coat: guides[1].map_or(0, |view| resource(view)),
+            vectors: guides[2].map_or(0, |view| resource(view)),
+            frame: s,
             camera: larp_gpu::framegen::Camera {
                 matrix: read(viewport + 0xc0),
                 near,
@@ -252,6 +269,234 @@ unsafe fn scene_geometry(command: usize) -> Option<rr::SceneGeometry> {
             },
         })
     }
+}
+
+/// The scene's stencil as the reflections read it, and how the title has it otherwise.
+struct SceneStencil {
+    view: usize,
+    combined: bool,
+}
+
+impl SceneStencil {
+    unsafe fn get(size: [u32; 2]) -> Result<Self, &'static str> {
+        unsafe {
+            let combined_read: unsafe extern "system" fn() -> u32 = std::mem::transmute(base() + 0x0f9d20);
+            let combined = combined_read() != 0;
+            let target = global(if combined { 0x8d41f60 } else { 0x8d41f58 });
+            let view = global(STENCIL_VIEW);
+            let tex = backing(view);
+            if tex == 0
+                || tex != backing(target)
+                || resource(view) == 0
+                || view_extent(view) != Some(size)
+                || read::<u16>(tex + 0x12).wrapping_sub(1) >= read::<u16>(base() + 0xa943ab8)
+            {
+                return Err("the scene's stencil cannot be read");
+            }
+            Ok(Self { view, combined })
+        }
+    }
+
+    unsafe fn read(&self, ctx: usize) {
+        unsafe { transition(ctx, self.view, 0x103) };
+    }
+
+    unsafe fn restore(&self, ctx: usize) {
+        if self.combined {
+            unsafe { transition(ctx, self.view, 0x113) };
+        }
+    }
+}
+
+const STENCIL_VIEW: usize = 0x8d41f78;
+const SPECULAR: usize = 0x9188b50;
+const MOTION: usize = 0x9188b60;
+const COAT: usize = 0x876e980;
+const HISTORY_COUNTS: [usize; 2] = [0x876e970, 0x876e978];
+
+const SPATIAL: usize = 0x3596520;
+const TEMPORAL: usize = 0x4d6570;
+const BLUR: usize = 0x4d5d90;
+
+/// The opaque reflections' two histories, this frame's first: what the title lights with is the first.
+fn histories() -> Option<[usize; 2]> {
+    let addresses = LayerAddresses::indexed(0);
+    let parity = unsafe { read::<u32>(base() + addresses.parity) } as usize;
+    (parity < 2).then(|| [parity, 1 - parity].map(|i| unsafe { global(addresses.uavs[i]) }))
+}
+
+/// The title's context where it denoises the opaque reflections now.
+fn opaque_layer() -> Result<usize, &'static str> {
+    let tls = larp_loader::title_tls_block().ok_or("not a thread of the title's")?;
+    unsafe {
+        if read::<u32>(tls + 0x9a0) != 0 {
+            return Err("another layer's reflections");
+        }
+        if read::<u8>(base() + 0x876e10c) != 1 || read::<u8>(base() + 0x876e1c0) != 1 {
+            return Err("the title's reflections or their denoiser are off");
+        }
+        let ctx: usize = read(tls + 0x12a8);
+        if ctx == 0 || read::<u8>(ctx + 0x1220c) != 1 {
+            return Err("no graphics context that follows its textures' states");
+        }
+        Ok(ctx)
+    }
+}
+
+unsafe fn exposure_srv() -> usize {
+    let get: unsafe extern "system" fn() -> usize = unsafe { std::mem::transmute(base() + 0x50cca60) };
+    let texture = unsafe { get() };
+    if texture == 0 { 0 } else { unsafe { read(texture + 0x28) } }
+}
+
+/// Resolves and denoises the frame's rays into the title's history of this frame.
+unsafe fn denoise(ctx: usize, [current, previous]: [usize; 2]) -> Result<(), &'static str> {
+    let addresses = LayerAddresses::indexed(0);
+    unsafe {
+        let [raw, distance, owners, mirror] =
+            [addresses.raw, addresses.distance, addresses.owners, addresses.mirror].map(|rva| global(rva));
+        let grid = target_extent(raw).ok_or("the rays have no extent")?;
+        let size = view_extent(current).ok_or("the history has no extent")?;
+        let exposure = exposure_srv();
+        let reads = [raw, distance, owners, global(0x876e290), exposure, previous].map(|view| resource(view));
+        let writes = [mirror, current].map(|view| resource(view));
+        if reads.contains(&0) || writes.contains(&0) {
+            return Err("a reflection texture has no resource");
+        }
+        let stencil = SceneStencil::get(size)?;
+        stencil.read(ctx);
+        // 0x3595e10 already queued the ray inputs and the spatial output.
+        transition(ctx, exposure, 0x103);
+        transition(ctx, previous, 0x103);
+        transition(ctx, current, 0x105);
+        let result = rr::resolve_opaque(open(ctx), rr::OpaqueResolve { size, grid, reads, writes });
+        context_call(0x575f0, ctx);
+        stencil.restore(ctx);
+        result.map_err(|error| error.reason())?;
+        transition(ctx, mirror, 0x103);
+        Ok(())
+    }
+}
+
+/// Takes what AMD's denoiser left out of the title's histories, before its own reads them.
+unsafe fn clear(ctx: usize, [current, previous]: [usize; 2]) -> Result<(), &'static str> {
+    unsafe {
+        let size = view_extent(current).ok_or("the history has no extent")?;
+        let [counts, earlier_counts] = HISTORY_COUNTS.map(|rva| global(rva));
+        let targets = [current, previous, counts, earlier_counts];
+        let ids = targets.map(|target| resource(target));
+        if ids[..2].contains(&0) || (ids[2] == 0) != (ids[3] == 0) {
+            return Err("a history has no resource");
+        }
+        let stencil = SceneStencil::get(size)?;
+        stencil.read(ctx);
+        for target in targets {
+            transition(ctx, target, 0x105);
+        }
+        let result = rr::reset_history(open(ctx), size, resource(stencil.view), ids);
+        context_call(0x575f0, ctx);
+        stencil.restore(ctx);
+        for target in targets {
+            transition(ctx, target, 0x103);
+        }
+        // Its writes are there for the title's first read.
+        context_call(0x4e34020, ctx + 0x12780);
+        result.map_err(|_| "the history could not be cleared")
+    }
+}
+
+/// The title's histories hold what AMD's denoiser left.
+static LEFT_BY_AMD: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// The context and the histories of the frame whose other two filters are left out.
+    static TAKEN: Cell<Option<(usize, [usize; 2])>> = const { Cell::new(None) };
+}
+
+/// Says each reason once.
+fn say(why: &'static str) {
+    static SAID: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if !said.contains(&why) {
+        said.push(why);
+        tracing::info!(why, "ray regeneration: the title denoises some reflections itself (each reason said once)");
+    }
+}
+
+unsafe extern "system" fn spatial() {
+    TAKEN.set(None);
+    let left = LEFT_BY_AMD.load(Acquire);
+    if (denoiser::denoising() || left)
+        && let Ok(ctx) = opaque_layer().inspect_err(|why| say(why))
+        && let Some(histories) = histories()
+    {
+        if denoiser::denoising() {
+            match unsafe { denoise(ctx, histories) } {
+                Ok(()) => {
+                    static FIRST: std::sync::Once = std::sync::Once::new();
+                    FIRST.call_once(|| tracing::info!("ray regeneration: AMD's denoiser has the opaque reflections"));
+                    LEFT_BY_AMD.store(true, Release);
+                    TAKEN.set(Some((ctx, histories)));
+                    return;
+                }
+                Err(why) => say(why),
+            }
+        }
+        if left {
+            match unsafe { clear(ctx, histories) } {
+                Ok(()) => LEFT_BY_AMD.store(false, Release),
+                Err(why) => say(why),
+            }
+        }
+    }
+    unsafe { call(SPATIAL) };
+}
+
+/// The frame that is being denoised is the one AMD's took.
+fn taken() -> Option<(usize, [usize; 2])> {
+    TAKEN.get().filter(|&(ctx, before)| opaque_layer() == Ok(ctx) && histories() == Some(before))
+}
+
+unsafe extern "system" fn temporal() {
+    if taken().is_none() {
+        unsafe { call(TEMPORAL) };
+    }
+}
+
+unsafe extern "system" fn blur() {
+    let taken = taken();
+    if let Some((ctx, histories)) = taken {
+        TAKEN.set(None);
+        for view in histories {
+            unsafe { transition(ctx, view, 0x103) };
+        }
+    } else {
+        unsafe { call(BLUR) };
+    }
+}
+
+fn edge(rva: usize, target: usize, tail: bool) -> [u8; 5] {
+    let mut bytes = [if tail { 0xe9 } else { 0xe8 }; 5];
+    bytes[1..].copy_from_slice(&((target as i32) - (rva as i32) - 5).to_le_bytes());
+    bytes
+}
+
+/// The three calls of the title's own denoiser, taken together or not at all.
+unsafe fn take_denoiser(image: usize) -> Result<()> {
+    let sites = [
+        (0x15b637busize, SPATIAL, spatial as *const () as usize),
+        (0x4d584a, TEMPORAL, temporal as *const () as usize),
+        (0x4d5854, BLUR, blur as *const () as usize),
+    ];
+    for (rva, target, _) in sites {
+        ensure!(unsafe { read::<[u8; 5]>(image + rva) } == edge(rva, target, false), "unexpected reflection edge at {rva:#x}");
+    }
+    // The first is the one that lets the other two leave anything out.
+    for (rva, target, hook) in sites.into_iter().rev() {
+        unsafe { larp_loader::call_site(image + rva, &edge(rva, target, false), hook) }
+            .map_err(|e| anyhow::anyhow!("reflection edge {rva:#x} failed: {e:?}"))?;
+    }
+    Ok(())
 }
 
 /// # Safety
@@ -270,9 +515,7 @@ pub(super) unsafe fn install(image: usize) -> Result<()> {
         (0x24740d0, 0x131a270, false, place_reflection_texture as *const () as usize),
     ];
     let entries = sites.map(|(rva, dst, tail, hook)| {
-        let mut bytes = [if tail { 0xe9 } else { 0xe8 }; 5];
-        bytes[1..].copy_from_slice(&((dst as i32) - (rva as i32) - 5).to_le_bytes());
-        (image + rva, bytes, tail, hook)
+        (image + rva, edge(rva, dst, tail), tail, hook)
     });
     for (at, expected, _, _) in entries {
         ensure!(
@@ -299,6 +542,11 @@ pub(super) unsafe fn install(image: usize) -> Result<()> {
         rr::install_refresh(refresh);
         rr::install_target_publisher(super::pt_frontdoor::publish_pool_exempt_targets);
         rr::install_scene_geometry(scene_geometry);
+    }
+    if denoiser::requested() {
+        if let Err(why) = unsafe { take_denoiser(image) } {
+            denoiser::give_up(format_args!("{why:#}"));
+        }
     }
     Ok(())
 }

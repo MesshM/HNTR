@@ -92,6 +92,7 @@ pub mod mv_flicker;
 /// The programs of the title's depth of field, listed; nothing acts on them yet.
 pub mod dof;
 pub mod ffx;
+pub mod denoiser;
 pub mod fsr;
 #[cfg(test)]
 mod ffx_card;

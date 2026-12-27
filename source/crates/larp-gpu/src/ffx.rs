@@ -494,6 +494,12 @@ fn library_path(library: Library) -> Result<String, String> {
     }
 }
 
+/// The path of an effect's DLL beside AMD's loader, or why it is not there.
+pub(crate) fn beside_loader(name: &str) -> Result<std::path::PathBuf, String> {
+    let path = std::path::PathBuf::from(library_path(Library::Amd)?).with_file_name(name);
+    if path.is_file() { Ok(path) } else { Err(format!("no {}", path.display())) }
+}
+
 fn load(library: Library) -> Result<String, String> {
     crate::host::host().ok_or("no host D3D12 device")?;
     let path = library_path(library)?;
