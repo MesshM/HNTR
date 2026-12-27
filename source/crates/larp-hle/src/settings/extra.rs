@@ -2,9 +2,7 @@
 //! elsewhere than the settings file: the start options kept in the menu's
 //! own file (read by `larp run` before the title starts, the environment
 //! and the command line going first), the mouse and camera lines of
-//! `controls.ini` (read by `crate::modules::gameinput`), and NVIDIA's
-//! shader heap (read at the start, set by `larp nv-profile` as
-//! Administrator).
+//! `controls.ini` (read by `crate::modules::gameinput`).
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -555,118 +553,6 @@ pub(super) fn restart() -> bool {
         }
     }
 }
-
-
-// ------------------------------------------------------------ shader heap
-
-/// The driver profile's heap size, or the driver default if no size is set.
-type HeapStatus = Option<Option<u32>>;
-static HEAP: Mutex<HeapStatus> = Mutex::new(None);
-static READ_HEAP: std::sync::OnceLock<fn() -> HeapStatus> = std::sync::OnceLock::new();
-
-/// The startup profile read and the query to use after an elevated write.
-pub fn shader_heap_is(status: HeapStatus, read: fn() -> HeapStatus) {
-    *HEAP.lock().unwrap_or_else(|e| e.into_inner()) = status;
-    let _ = READ_HEAP.set(read);
-}
-
-pub(super) fn heap() -> HeapStatus {
-    *HEAP.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// The sizes `larp nv-profile` sets.
-pub(super) const HEAPS: [u32; 2] = [1024, 2048];
-
-/// The heap's size asked of `larp nv-profile` in this run, if any.
-static ASKED: Mutex<Option<u32>> = Mutex::new(None);
-
-pub(super) fn asked() -> Option<u32> {
-    *ASKED.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-// Keep this binding local so enabling a new Windows feature does not change
-// the graphics crate's symbol names and invalidate the release profiles.
-#[repr(C)]
-struct ShellExecuteInfo {
-    size: u32,
-    mask: u32,
-    window: windows_sys::Win32::Foundation::HWND,
-    verb: *const u16,
-    file: *const u16,
-    parameters: *const u16,
-    directory: *const u16,
-    show: i32,
-    instance: windows_sys::Win32::Foundation::HINSTANCE,
-    id_list: *mut std::ffi::c_void,
-    class: *const u16,
-    class_key: *mut std::ffi::c_void,
-    hot_key: u32,
-    icon_or_monitor: windows_sys::Win32::Foundation::HANDLE,
-    process: windows_sys::Win32::Foundation::HANDLE,
-}
-
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<ShellExecuteInfo>() == 112);
-
-#[link(name = "shell32")]
-unsafe extern "system" {
-    fn ShellExecuteExW(info: *mut ShellExecuteInfo) -> i32;
-}
-
-/// Starts the running executable's profile command with elevation and refreshes the menu after it exits.
-pub(super) fn set_heap(mb: u32) -> bool {
-    use std::os::windows::ffi::OsStrExt;
-    use std::os::windows::io::{FromRawHandle, OwnedHandle};
-    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
-    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
-    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-    const SEE_MASK_NOCLOSEPROCESS: u32 = 0x40;
-    const SEE_MASK_NOASYNC: u32 = 0x100;
-
-    let Ok(exe) = std::env::current_exe() else { return false };
-    let Some(leaf) = exe.file_name().and_then(|name| name.to_str()) else { return false };
-    let mut pending = ASKED.lock().unwrap_or_else(|e| e.into_inner());
-    if pending.is_some() {
-        return false;
-    }
-    let command: Vec<u16> = format!("nv-profile --mb {mb} --exe \"{leaf}\"").encode_utf16().chain([0]).collect();
-    let file: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
-    let verb: Vec<u16> = "runas".encode_utf16().chain([0]).collect();
-    let mut shell = ShellExecuteInfo {
-        size: size_of::<ShellExecuteInfo>() as u32,
-        mask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
-        verb: verb.as_ptr(),
-        file: file.as_ptr(),
-        parameters: command.as_ptr(),
-        show: SW_SHOWNORMAL,
-        // SAFETY: the remaining fields are unused optional pointers or integers.
-        ..unsafe { std::mem::zeroed() }
-    };
-    // SAFETY: the structure and its strings live through the call.
-    if unsafe { ShellExecuteExW(&mut shell) } == 0 || shell.process.is_null() {
-        return false;
-    }
-    *pending = Some(mb);
-    drop(pending);
-    // SAFETY: SEE_MASK_NOCLOSEPROCESS transferred this process handle to us.
-    let process = unsafe { OwnedHandle::from_raw_handle(shell.process) };
-    std::thread::spawn(move || {
-        use std::os::windows::io::AsRawHandle;
-        let mut exit = 1;
-        // SAFETY: the worker owns the handle until after the wait and exit query.
-        let completed = unsafe {
-            WaitForSingleObject(process.as_raw_handle(), INFINITE) == WAIT_OBJECT_0
-                && GetExitCodeProcess(process.as_raw_handle(), &mut exit) != 0
-        };
-        if completed && exit == 0 && let Some(read) = READ_HEAP.get() {
-            *HEAP.lock().unwrap_or_else(|e| e.into_inner()) = read();
-        }
-        *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        println!("settings       menu: shader heap {mb} MiB profile command exited with {exit}");
-    });
-    true
-}
-
 
 #[cfg(test)]
 mod tests {

@@ -1175,7 +1175,7 @@ fn ours(target: Target, value: Option<f64>) {
     }
 }
 
-pub use extra::{record_override, remove_menu_env_on, set_by_menu, shader_heap_is};
+pub use extra::{record_override, remove_menu_env_on, set_by_menu};
 
 /// A row the layer takes at its next start, outside the settings file.
 pub struct StartRow {
