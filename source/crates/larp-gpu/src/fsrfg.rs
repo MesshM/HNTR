@@ -188,7 +188,16 @@ fn hdr_with(picture: DXGI_FORMAT, hdr_active: bool) -> bool {
         || (picture == DXGI_FORMAT_R10G10B10A2_UNORM && hdr_active)
 }
 
+#[cfg(test)]
+thread_local! {
+    static DESCRIBED: std::cell::Cell<Option<[f32; 2]>> = const { std::cell::Cell::new(None) };
+}
+
 fn transfer_and_luminance(picture: DXGI_FORMAT) -> (u32, [f32; 2]) {
+    #[cfg(test)]
+    if let Some(luminance) = DESCRIBED.get() {
+        return (TRANSFER_PQ, luminance);
+    }
     transfer_and_luminance_with(picture, crate::hdr::hdr_active())
 }
 
@@ -372,7 +381,10 @@ impl Context {
         let mut handle: ffx::Context = std::ptr::null_mut();
         let mut result = ffx::ERROR;
         // FSR 3.1 fallback where the runtime's default pick (e.g. FSR 4) is refused.
-        for pick in ffx::attempts(&offered, None) {
+        let order = ffx::attempts(&offered, None);
+        #[cfg(test)]
+        let order = crate::ffx_card::pinned(&offered).unwrap_or(order);
+        for pick in order {
             let mut over = ffx::OverrideVersion {
                 header: Header::new(ffx::OVERRIDE_VERSION),
                 version_id: pick.unwrap_or(0),
@@ -558,5 +570,100 @@ mod tests {
         assert!(unfit_frame(size, max_render, size, [1920, 1080], [1920, 1080], [1920, 1080], size, size).is_some());
         assert!(unfit_frame(size, max_render, size, max_render, [1280, 720], max_render, size, size).is_some());
         assert!(unfit_frame(size, max_render, size, max_render, max_render, [1280, 720], size, size).is_some());
+    }
+    const RENDER: [u32; 2] = [640, 360];
+    const DISPLAY: [u32; 2] = [960, 540];
+
+    /// The picture at a time, in nits: the left half's motion is in the motion vectors, the right
+    /// half's is not (as a reflection's), so only the optical flow finds it.
+    fn nits(x: u32, y: u32, time: f32) -> f32 {
+        let at = x as f32 - 6.0 * time;
+        let value = |i: i32| crate::ffx_card::noise(i.rem_euclid(4096) as u32, y / 24, 3);
+        let cell = (at / 24.0).floor();
+        let (a, b) = (value(cell as i32), value(cell as i32 + 1));
+        let t = at / 24.0 - cell;
+        203.0 * (0.02 + (a + (b - a) * t * t * (3.0 - 2.0 * t)).powi(2))
+    }
+
+    fn picture(time: f32) -> Vec<u8> {
+        let texel = |x, y| {
+            let v = (crate::hdr::pq_encode(f64::from(nits(x, y, time))) * 1023.0).round() as u32;
+            (v | v << 10 | v << 20 | 3 << 30).to_le_bytes()
+        };
+        (0..DISPLAY[1]).flat_map(|y| (0..DISPLAY[0]).flat_map(move |x| texel(x, y))).collect()
+    }
+
+    /// The last generated picture's mean error against the true one between its two, in PQ codes: the
+    /// left half's and the right half's.
+    fn generated(card: &crate::ffx_card::Card, luminance: [f32; 2], planes: [f32; 2]) -> (Vec<u8>, [f64; 2]) {
+        use crate::ffx_card::{READ, WRITE, floats, halves};
+        use windows::Win32::Graphics::Dxgi::Common::*;
+        super::DESCRIBED.set(Some(luminance));
+        let flags = super::DEPTH_INVERTED | super::HIGH_DYNAMIC_RANGE;
+        let context = super::Context::make(crate::ffx::Library::Amd, DISPLAY, DXGI_FORMAT_R10G10B10A2_UNORM, RENDER, flags).unwrap();
+        let shown = card.texture(DISPLAY, DXGI_FORMAT_R10G10B10A2_UNORM, READ);
+        let output = card.texture(DISPLAY, DXGI_FORMAT_R10G10B10A2_UNORM, WRITE);
+        let depth = card.texture(RENDER, DXGI_FORMAT_R32_FLOAT, READ);
+        let vectors = card.texture(RENDER, DXGI_FORMAT_R16G16_FLOAT, READ);
+        let texels = || (0..RENDER[1]).flat_map(|y| (0..RENDER[0]).map(move |x| (x, y)));
+        card.fill(&depth, READ, &floats(texels().map(|(_, y)| 0.15 / (20.0 + 3.0 * (RENDER[1] - y) as f32))));
+        card.fill(&vectors, READ, &halves(texels().flat_map(|(x, _)| [if x < RENDER[0] / 2 { -4.0 } else { 0.0 }, 0.0])));
+        const FRAMES: u32 = 8;
+        for frame in 0..FRAMES {
+            card.fill(&shown, READ, &picture(frame as f32));
+            let frame = super::Frame {
+                swap_chain: std::ptr::null_mut(),
+                depth: &depth,
+                vectors: &vectors,
+                picture: &shown,
+                output: &output,
+                size: DISPLAY,
+                format: DXGI_FORMAT_R10G10B10A2_UNORM,
+                render: RENDER,
+                jitter: [0.0; 2],
+                vectors_scale: [1.0; 2],
+                planes,
+                fov: 0.9,
+                frame_ms: 25.0,
+                reset: frame == 0,
+                position: [0.0; 3],
+                up: [0.0, 1.0, 0.0],
+                right: [1.0, 0.0, 0.0],
+                forward: [0.0, 0.0, 1.0],
+                hudless: None,
+            };
+            card.run(|list| context.generate(list, &frame)).unwrap();
+        }
+        super::DESCRIBED.set(None);
+        let made = card.read(&output, WRITE);
+        let truth = picture(FRAMES as f32 - 1.5);
+        let code = |b: &[u8]| f64::from(u32::from_le_bytes([b[0], b[1], b[2], b[3]]) >> 10 & 1023);
+        let mut error = [0.0; 2];
+        for (i, (a, b)) in made.chunks_exact(4).zip(truth.chunks_exact(4)).enumerate() {
+            let x = i as u32 % DISPLAY[0];
+            if (32..DISPLAY[0] - 32).contains(&x) && x.abs_diff(DISPLAY[0] / 2) > 32 {
+                error[usize::from(x > DISPLAY[0] / 2)] += (code(a) - code(b)).abs() / f64::from((DISPLAY[0] / 2 - 64) * DISPLAY[1]);
+            }
+        }
+        eprintln!("{} luminance {luminance:?} planes {planes:?}: error {error:.3?}", context.provider);
+        (made, error)
+    }
+
+    /// Neither FSR 4's generation nor FSR 3.1's answers to either: the pictures come out the same to
+    /// the bit whichever way round the planes are and whatever the luminances of an HDR10 picture.
+    #[test]
+    #[ignore = "needs AMD's runtime in LARP_FSR_PATH"]
+    fn neither_the_order_of_the_planes_nor_the_luminances_change_a_texel_on_the_card() {
+        let card = crate::ffx_card::Card::new();
+        let (near, far) = (0.15, 10000.0);
+        for version in ["4.", "3."] {
+            crate::ffx_card::PINNED.set(Some(version));
+            let (as_given, [moved, _]) = generated(&card, [0.0, 10000.0], [near, far]);
+            assert!(moved < 1.0, "what has motion vectors is put halfway");
+            assert!(as_given == generated(&card, [0.0, 10000.0], [far, near]).0);
+            for display in [[0.001, 290.0], [0.0, 0.5]] {
+                assert!(as_given == generated(&card, display, [near, far]).0);
+            }
+        }
     }
 }

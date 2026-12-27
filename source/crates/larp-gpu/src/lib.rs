@@ -93,6 +93,8 @@ pub mod mv_flicker;
 pub mod dof;
 pub mod ffx;
 pub mod fsr;
+#[cfg(test)]
+mod ffx_card;
 mod fsrfg;
 pub mod xess;
 pub mod xefg;
