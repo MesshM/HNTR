@@ -2521,7 +2521,8 @@ impl Presenting {
                 self.warp_read = self.shown_sent;
             }
         }
-        self.present(host, on_present_queue, staged.map(|s| (buffer, s)));
+        let generated = matches!(shown, Shown::Generated(_));
+        self.present(host, on_present_queue, staged.map(|s| (buffer, s)), generated);
     }
 
     fn restore_warp(&mut self, slot: usize, warp: Option<WarpBatch>) {
@@ -2535,6 +2536,7 @@ impl Presenting {
         host: &Host,
         on_present_queue: bool,
         staged: Option<(ID3D12Resource, ID3D12Resource)>,
+        generated: bool,
     ) -> bool {
         let _zone = larp_tracy::zone!("frame generation: swap chain Present");
         let (sync_interval, flags) = paced_present_sync_and_flags(crate::host::present_sync_and_flags(false));
@@ -2555,6 +2557,7 @@ impl Presenting {
             }
             // SAFETY: current buffer was written on PresentQueue (either directly or via copy_to_back).
             let hr = turn.present_swap_chain(|| unsafe {
+                crate::antilag::frame_type(generated);
                 self.swap_chain.Present(sync_interval, flags)
             });
             crate::host::presented(hr);
@@ -2565,7 +2568,10 @@ impl Presenting {
         }
         // SAFETY: the swap chain is owned by GRAPHICS and the current buffer was written there;
         // `with_present` serializes Present calls without stalling graphics queue submissions (#100).
-        let hr = host.with_present(|| unsafe { self.swap_chain.Present(sync_interval, flags) });
+        let hr = host.with_present(|| unsafe {
+            crate::antilag::frame_type(generated);
+            self.swap_chain.Present(sync_interval, flags)
+        });
         crate::host::presented(hr);
         crate::overlay::ingame::frame_presented_with(1);
         PRESENTED.fetch_add(1, Relaxed);

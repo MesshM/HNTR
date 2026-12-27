@@ -1316,6 +1316,8 @@ extern "system" fn present(
             .filter_map(|(_, plane)| crate::resource::host_copy(unsafe { *plane.resources }))
             .collect();
         crate::ticks::present_begin();
+        // The frame's work is submitted; nothing is generated from it yet.
+        crate::antilag::end_of_frame();
         let shown = host.present(&texture, &over, frame);
         #[cfg(feature = "diagnostics")]
         blinks(frame, resource, shown);

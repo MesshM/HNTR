@@ -119,7 +119,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         &[
             ("look.section.generation", &["frame_generation", "frame_generator", "+fg_backend"]),
             ("look.section.compat", &["+mfg_unlocker"]),
-            ("look.section.latency", &["reflex"]),
+            ("look.section.latency", &["reflex", "+anti_lag_2"]),
             ("look.section.blur", &["motion_blur", "motion_blur_limit", "motion_blur_scale", "+depth_of_field", "+aim_vignette", "+weather_fix", "+rain_fix"]),
         ],
     ),
@@ -730,7 +730,7 @@ fn view(s: &State) -> View {
         Some(&Item::Start(i)) => {
             let o = &super::extra::STARTS[i];
             let at = super::extra::current(s, i);
-            let mut notes = if matches!(o.key, "display_mode" | "graphics_preset" | "depth_of_field" | "rain_fix" | "mixed_input")
+            let mut notes = if matches!(o.key, "display_mode" | "graphics_preset" | "depth_of_field" | "rain_fix" | "mixed_input" | "anti_lag_2")
                 || o.key.starts_with("panel_")
                 || o.store == super::extra::Store::Controls
             {

@@ -214,6 +214,7 @@ registry! {
         FgBackend, "graphics", "fg_backend", "Frame generation backend", Restart, Quality, choices!("auto", "off", "fsr", "xess", "mvfg"), "auto", Engine("LARP_FG_BACKEND");
         FgMultiplier, "graphics", "fg_multiplier", "Frame generation multiplier", FrameReset, Quality, choices!("off", "2x", "3x", "4x", "5x", "6x"), "off", Engine("LARP_FRAME_GENERATION");
         LatencyMode, "graphics", "latency_mode", "Latency mode", Live, Quality, choices!("off", "frame_warp"), "off", Engine("LARP_FRAME_WARP");
+        AntiLag2, "graphics", "anti_lag_2", "AMD Anti-Lag 2", Live, UserPersonal, Kind::Bool, "off", Engine("LARP_ANTI_LAG_2");
         Sharpening, "graphics", "sharpening", "Sharpening", Live, Quality, floats(&[0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]), "0", Engine("LARP_SHARPENING");
         TextureDetail, "graphics", "texture_detail", "Texture detail", Live, Quality, choices!("full", "1 level down", "2 levels down"), "full", Engine("LARP_TEXTURE_DETAIL");
         TextureBias, "graphics", "texture_bias", "Texture LOD bias", Live, Quality, choices!("auto", "0", "0.25", "0.5", "0.75", "1", "1.25", "1.5", "2"), "auto", Engine("LARP_TEXTURE_BIAS");

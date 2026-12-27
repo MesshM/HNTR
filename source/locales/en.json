@@ -98,6 +98,8 @@
         "look.share.import.value": "Choose file...",
         "look.start.advisor.about": "The advisor’s checks at the start (shader heap, memory speed) in the log.",
         "look.start.advisor.label": "Start-up advice",
+        "look.start.anti_lag_2.about": "The driver waits before the game reads your input, so the screen follows the pad sooner. AMD cards only. Applies at once.",
+        "look.start.anti_lag_2.label": "AMD Anti-Lag 2",
         "look.start.card_budget.about": "The card memory the layer goes by, where it is lower than the system’s.",
         "look.start.card_budget.label": "VRAM limit",
         "look.start.controls.about": "Which input devices the layer uses: Auto (both gamepad and keyboard/mouse work together), Keyboard & Mouse only, or Gamepad only. Takes effect at the next start.",

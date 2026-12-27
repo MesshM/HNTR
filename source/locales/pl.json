@@ -97,6 +97,8 @@
         "look.share.import.value": "Wybierz plik...",
         "look.start.advisor.about": "Wyniki sprawdzeń doradcy przy starcie (sterta shaderów, szybkość pamięci) zapisywane w dzienniku.",
         "look.start.advisor.label": "Porady przy starcie",
+        "look.start.anti_lag_2.about": "Sterownik czeka, zanim gra odczyta sterowanie, więc obraz reaguje szybciej. Tylko karty AMD. Działa od razu.",
+        "look.start.anti_lag_2.label": "AMD Anti-Lag 2",
         "look.start.card_budget.about": "Ilość pamięci karty, którą bierze pod uwagę warstwa, jeśli jest mniejsza niż podawana przez system.",
         "look.start.card_budget.label": "Limit VRAM",
         "look.start.controls.about": "Których urządzeń wejścia używa warstwa: Auto (pad oraz klawiatura i mysz działają razem), tylko klawiatura i mysz lub tylko pad. Działa od następnego uruchomienia.",

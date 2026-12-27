@@ -7,6 +7,7 @@ export const textos: Record<string, [string, string?]> = {
   fg_backend: ['Generación de cuadros', 'Añade cuadros intermedios para que el movimiento se vea más fluido.'],
   fg_multiplier: ['Multiplicador de cuadros', 'Cuántos cuadros ves por cada cuadro real. ×2 añade uno.'],
   latency_mode: ['Modo de latencia'],
+  anti_lag_2: ['AMD Anti-Lag 2', 'Menos retraso entre el mando y la pantalla. Solo en gráficas AMD.'],
   sharpening: ['Nitidez'],
   texture_bias: ['Detalle de texturas a distancia'],
   rt_ultra: ['Trazado de rayos Ultra', 'Más calidad en los rayos a cambio de trabajo de la gráfica.'],

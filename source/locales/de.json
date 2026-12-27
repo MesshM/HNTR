@@ -101,6 +101,8 @@
         "look.share.import.value": "Datei wählen...",
         "look.start.advisor.about": "Die Prüfungen des Beraters beim Start (Shader-Heap, Speichertakt) im Protokoll.",
         "look.start.advisor.label": "Hinweise beim Start",
+        "look.start.anti_lag_2.about": "Der Treiber wartet, bevor das Spiel die Eingabe liest, sodass das Bild schneller reagiert. Nur AMD-Grafikkarten. Wirkt sofort.",
+        "look.start.anti_lag_2.label": "AMD Anti-Lag 2",
         "look.start.card_budget.about": "Der Kartenspeicher, nach dem sich die Schicht richtet, wenn er kleiner als der des Systems ist.",
         "look.start.card_budget.label": "VRAM-Grenze",
         "look.start.controls.about": "Welche Eingabegeräte verwendet werden: Auto (Controller sowie Tastatur/Maus gleichzeitig), nur Tastatur & Maus oder nur Controller. Wirkt beim nächsten Start.",

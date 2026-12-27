@@ -107,6 +107,7 @@ pub enum SettingId {
     BootHint,
     PadChord,
     FrameWarp,
+    AntiLag2,
     HdrPaperWhite,
     KbmEnabled,
     KeyboardDriving,
@@ -275,7 +276,7 @@ pub enum SettingId {
     MotionBlurScale,
 }
 
-pub const SETTING_COUNT: usize = 190;
+pub const SETTING_COUNT: usize = 191;
 
 impl SettingId {
     pub const ALL: [SettingId; SETTING_COUNT] = [
@@ -303,6 +304,7 @@ impl SettingId {
         SettingId::BootHint,
         SettingId::PadChord,
         SettingId::FrameWarp,
+        SettingId::AntiLag2,
         SettingId::HdrPaperWhite,
         SettingId::KbmEnabled,
         SettingId::KeyboardDriving,
@@ -1006,6 +1008,20 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         blurb: [
             "Experimental: warps the view with late input before display.",
             "Cannot run with XeSS frame generation. Restart needed.",
+        ],
+    },
+    SettingSpec {
+        id: SettingId::AntiLag2,
+        label: "AMD Anti-Lag 2",
+        home: Tab::Graphics,
+        advanced: false,
+        when: When::Now,
+        control: Control::Toggle,
+        options: OFF_ON,
+        default: 0,
+        blurb: [
+            "Less input lag: the driver waits before the game reads the pad.",
+            "AMD cards only. Changes apply straight away.",
         ],
     },
     SettingSpec {

@@ -384,6 +384,7 @@ fn start_needs_restart(key: &str) -> bool {
     key != "display_mode"
         && key != "depth_of_field"
         && key != "rain_fix"
+        && key != "anti_lag_2"
         && key != "mixed_input"
         && !key.starts_with("panel_")
 }

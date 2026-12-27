@@ -26022,7 +26022,12 @@ impl Host {
                     });
                     if copied {
                         larp_core::flight::note_present_call();
-                        let hr = turn.present_swap_chain(|| p.swap_chain.Present(sync_interval, flags));
+                        let hr = turn.present_swap_chain(|| {
+                            if !xefg {
+                                crate::antilag::frame_type(false);
+                            }
+                            p.swap_chain.Present(sync_interval, flags)
+                        });
                         presented(hr);
                         turn.presented();
                     } else {
@@ -26031,7 +26036,12 @@ impl Host {
                     }
                 } else {
                     larp_core::flight::note_present_call();
-                    let hr = self.with_present(|| p.swap_chain.Present(sync_interval, flags));
+                    let hr = self.with_present(|| {
+                        if !xefg {
+                            crate::antilag::frame_type(false);
+                        }
+                        p.swap_chain.Present(sync_interval, flags)
+                    });
                     presented(hr);
                 }
                 crate::overlay::ingame::plain_presented(xefg);
