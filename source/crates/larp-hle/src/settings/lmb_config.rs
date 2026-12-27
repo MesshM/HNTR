@@ -2675,6 +2675,16 @@ vignette = true
     }
 
     #[test]
+    fn startup_plan_asks_for_ray_regeneration_only_when_it_is_saved_on() {
+        let asked = |text: &str| {
+            let plan = build_startup_plan(&LmbDocument::parse(text), false);
+            plan.menu_vars.iter().any(|(key, value)| *key == "LARP_RAY_REGENERATION" && value == "1")
+        };
+        assert!(asked("[graphics]\nray_regeneration = true\n") && asked("[graphics]\nray_regeneration = \"on\"\n"));
+        assert!(!asked("") && !asked("[graphics]\nray_regeneration = false\n"));
+    }
+
+    #[test]
     fn startup_plan_asks_for_the_two_slot_audio_buffer_only_when_the_clamp_is_saved_on() {
         let asked = |text: &str| {
             build_startup_plan(&LmbDocument::parse(text), false)
