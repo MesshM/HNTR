@@ -85,18 +85,12 @@ impl Tab {
 pub enum SettingId {
     Upscaler,
     UpscaleQuality,
-    DlssPreset,
-    RayReconstruction,
     RtQuality,
-    PathTracing,
     StandaloneRtao,
     RtDistantFull,
-    RrPreset,
-    RrMode,
     FrameGen,
     StreamlineFg,
     FgCamera,
-    Reflex,
     Refresh,
     Hdr,
     Exposure,
@@ -113,7 +107,6 @@ pub enum SettingId {
     BootHint,
     PadChord,
     FrameWarp,
-    DlssNr,
     HdrPaperWhite,
     KbmEnabled,
     KeyboardDriving,
@@ -123,7 +116,6 @@ pub enum SettingId {
     Resolution,
     Vsync,
     VramLimit,
-    NvapiCvv,
     RtGiUltra,
     ControlPreset,
     FirstPerson,
@@ -131,7 +123,6 @@ pub enum SettingId {
     PadFirstPerson,
     WindowMode,
     HdrBrightness,
-    SharpenMode,
     DsTriggers,
     DsHaptics,
     DsPs5Feel,
@@ -182,13 +173,7 @@ pub enum SettingId {
     DsPoliceRadio,
     DsLightbar,
     HudSpecs,
-    DlssNrIntensity,
-    DlssNrStructure,
-    DlssNrTone,
-    DlssNrSkin,
-    DlssNrBuild,
     FrameWarpWithFg,
-    MfgUnlocker,
     WaterDisturberOrder,
     LegacyAudioClamp,
     GraphicsPreset,
@@ -292,24 +277,18 @@ pub enum SettingId {
     MotionBlurScale,
 }
 
-pub const SETTING_COUNT: usize = 207;
+pub const SETTING_COUNT: usize = 192;
 
 impl SettingId {
     pub const ALL: [SettingId; SETTING_COUNT] = [
         SettingId::Upscaler,
         SettingId::UpscaleQuality,
-        SettingId::DlssPreset,
-        SettingId::RayReconstruction,
         SettingId::RtQuality,
-        SettingId::PathTracing,
         SettingId::StandaloneRtao,
         SettingId::RtDistantFull,
-        SettingId::RrPreset,
-        SettingId::RrMode,
         SettingId::FrameGen,
         SettingId::StreamlineFg,
         SettingId::FgCamera,
-        SettingId::Reflex,
         SettingId::Refresh,
         SettingId::Hdr,
         SettingId::Exposure,
@@ -326,7 +305,6 @@ impl SettingId {
         SettingId::BootHint,
         SettingId::PadChord,
         SettingId::FrameWarp,
-        SettingId::DlssNr,
         SettingId::HdrPaperWhite,
         SettingId::KbmEnabled,
         SettingId::KeyboardDriving,
@@ -336,7 +314,6 @@ impl SettingId {
         SettingId::Resolution,
         SettingId::Vsync,
         SettingId::VramLimit,
-        SettingId::NvapiCvv,
         SettingId::RtGiUltra,
         SettingId::ControlPreset,
         SettingId::FirstPerson,
@@ -344,7 +321,6 @@ impl SettingId {
         SettingId::PadFirstPerson,
         SettingId::WindowMode,
         SettingId::HdrBrightness,
-        SettingId::SharpenMode,
         SettingId::DsTriggers,
         SettingId::DsHaptics,
         SettingId::DsPs5Feel,
@@ -395,13 +371,7 @@ impl SettingId {
         SettingId::DsPoliceRadio,
         SettingId::DsLightbar,
         SettingId::HudSpecs,
-        SettingId::DlssNrIntensity,
-        SettingId::DlssNrStructure,
-        SettingId::DlssNrTone,
-        SettingId::DlssNrSkin,
-        SettingId::DlssNrBuild,
         SettingId::FrameWarpWithFg,
-        SettingId::MfgUnlocker,
         SettingId::WaterDisturberOrder,
         SettingId::LegacyAudioClamp,
         SettingId::GraphicsPreset,
@@ -520,12 +490,10 @@ impl SettingId {
 
     pub const fn game_key(self) -> Option<&'static str> {
         match self {
-            Self::RrPreset => Some("rr_preset"),
             Self::Exposure => Some("exposure"),
             Self::HudPlacement => Some("hud_placement"),
             Self::HudScale => Some("hud_scale"),
             Self::VramLimit => Some("vram_limit"),
-            Self::NvapiCvv => Some("nvapi_cvv"),
             Self::Language => Some("language"),
             Self::HdrExposure => Some("hdr_exposure"),
             Self::HdrHighlights => Some("hdr_highlights"),
@@ -561,7 +529,7 @@ impl SettingId {
     }
 }
 
-pub const UNLISTED: [SettingId; 1] = [SettingId::DlssNr];
+pub const UNLISTED: [SettingId; 0] = [];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Control {
@@ -595,9 +563,9 @@ pub mod value {
     pub const PRESET_FIRST_SAVED: u16 = 6;
     pub const OFF: u16 = 0;
     pub const ON: u16 = 1;
-    pub const UPSCALER_DLSS: u16 = 0;
-    pub const UPSCALER_OFF: u16 = 3;
-    pub const UPSCALER_DLSS_RR: u16 = 4;
+    pub const UPSCALER_FSR: u16 = 0;
+    pub const UPSCALER_XESS: u16 = 1;
+    pub const UPSCALER_OFF: u16 = 2;
     pub const FG_OFF: u16 = 0;
     pub const FG_2X: u16 = 1;
     pub const FG_3X: u16 = 2;
@@ -605,7 +573,7 @@ pub mod value {
     pub const FG_6X: u16 = 5;
     pub const FG_BACKEND_AUTO: u16 = 0;
     pub const FG_BACKEND_OFF: u16 = 1;
-    pub const FG_BACKEND_STREAMLINE: u16 = 2;
+    pub const FG_BACKEND_FSR: u16 = 2;
     pub const FG_CAMERA_PROJECTION: u16 = 0;
     pub const FG_CAMERA_REAL: u16 = 1;
     pub const RT_STOCK: u16 = 0;
@@ -723,11 +691,11 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         advanced: false,
         when: When::Reset,
         control: Control::Choice,
-        options: &["DLSS", "FSR", "XeSS", "Off", "DLSS RR", "DittoSR"],
+        options: &["FSR", "XeSS", "Off", "DittoSR"],
         default: 0,
         blurb: [
             "Draws fewer pixels, then rebuilds a sharp full-size image.",
-            "Off keeps the game's own scaler; DLSS suits NVIDIA.",
+            "Off keeps the game's own scaler; FSR suits Radeon.",
         ],
     },
     SettingSpec {
@@ -745,34 +713,6 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         ],
     },
     SettingSpec {
-        id: SettingId::DlssPreset,
-        label: "DLSS Preset",
-        home: Tab::Graphics,
-        advanced: true,
-        when: When::Reset,
-        control: Control::Choice,
-        options: &["Auto", "Preset J", "Preset K", "Preset L", "Preset M"],
-        default: 0,
-        blurb: [
-            "Picks which NVIDIA image model cleans up the picture.",
-            "Auto chooses a preset based on the DLSS quality mode.",
-        ],
-    },
-    SettingSpec {
-        id: SettingId::RayReconstruction,
-        label: "Ray Reconstruction",
-        home: Tab::Graphics,
-        advanced: false,
-        when: When::Reset,
-        control: Control::Toggle,
-        options: OFF_ON,
-        default: 0,
-        blurb: [
-            "Uses NVIDIA's AI to clean up ray-traced light and reflections.",
-            "Needs DLSS as the upscaler.",
-        ],
-    },
-    SettingSpec {
         id: SettingId::RtQuality,
         label: "Ray Tracing Quality",
         home: Tab::Graphics,
@@ -787,20 +727,6 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         ],
     },
     SettingSpec {
-        id: SettingId::PathTracing,
-        label: "Path Tracing",
-        home: Tab::Experimental,
-        advanced: false,
-        when: When::Reset,
-        control: Control::Choice,
-        options: &["Off", "Lite", "Full"],
-        default: 0,
-        blurb: [
-            "Experimental: traces indirect light, and sun shadows on Full.",
-            "Applies at the next frame reset with DLSS RR and Ultra GI.",
-        ],
-    },
-    SettingSpec {
         id: SettingId::StandaloneRtao,
         label: "Standalone RTAO",
         home: Tab::Experimental,
@@ -810,8 +736,8 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         options: OFF_ON,
         default: 0,
         blurb: [
-            "Experimental: ray-traced contact shading without Path Tracing.",
-            "Works with DLSS, DLAA, FSR and XeSS; Path Tracing replaces it.",
+            "Experimental: ray-traced contact shading.",
+            "Works with FSR and XeSS.",
         ],
     },
     SettingSpec {
@@ -826,28 +752,6 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         blurb: [
             "Experimental: traces far ray-traced shadows at every pixel.",
             "Changes apply straight away.",
-        ],
-    },
-    game_row!(
-        RrPreset,
-        Graphics,
-        Choice,
-        "Ray Reconstruction Preset",
-        "Chooses the DLSS Ray Reconstruction model.",
-        "Default follows the engine's preset."
-    ),
-    SettingSpec {
-        id: SettingId::RrMode,
-        label: "Ray Reconstruction Mode",
-        home: Tab::Graphics,
-        advanced: true,
-        when: When::Reset,
-        control: Control::Choice,
-        options: &["Auto", "Native", "Quality", "Balanced", "Performance", "Ultra Perf"],
-        default: 0,
-        blurb: [
-            "How sharp the picture is while Ray Reconstruction runs.",
-            "Auto follows Upscale Quality.",
         ],
     },
     SettingSpec {
@@ -874,8 +778,6 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         options: &[
             FgBackend::Auto.label(),
             FgBackend::Off.label(),
-            FgBackend::DlssStreamline.label(),
-            FgBackend::DlssNgx.label(),
             FgBackend::Fsr.label(),
             FgBackend::Xess.label(),
             FgBackend::Mvfg.label(),
@@ -896,20 +798,6 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         options: &["Projection", "Real (Default)"],
         default: 1,
         blurb: ["", ""],
-    },
-    SettingSpec {
-        id: SettingId::Reflex,
-        label: "NVIDIA Reflex",
-        home: Tab::Graphics,
-        advanced: false,
-        when: When::Now,
-        control: Control::Choice,
-        options: &["Off", "On", "On + Boost", "Frame Warp"],
-        default: 1,
-        blurb: [
-            "Cuts the delay between pressing a button and seeing it happen.",
-            "Boost goes a bit further at the cost of a little more power.",
-        ],
     },
     SettingSpec {
         id: SettingId::Refresh,
@@ -1114,7 +1002,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
     },
     SettingSpec {
         id: SettingId::FrameWarp,
-        label: "Reflex 2 Frame Warp (Exp.)",
+        label: "Frame Warp (Exp.)",
         home: Tab::Graphics,
         advanced: true,
         when: When::Start,
@@ -1123,21 +1011,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         default: 0,
         blurb: [
             "Experimental: warps the view with late input before display.",
-            "Uses native presenter (no Streamline/XeSS FG). Restart needed.",
-        ],
-    },
-    SettingSpec {
-        id: SettingId::DlssNr,
-        label: "DLSS 5 Neural Rendering (Exp.)",
-        home: Tab::Experimental,
-        advanced: true,
-        when: When::Start,
-        control: Control::Toggle,
-        options: OFF_ON,
-        default: 0,
-        blurb: [
-            "Experimental: relights upscaled frames with NVIDIA DLSS 5.",
-            "Needs DLSS or RR and a supported driver; falls back if absent.",
+            "Cannot run with XeSS frame generation. Restart needed.",
         ],
     },
     SettingSpec {
@@ -1248,14 +1122,6 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         "Caps textures and pools at a share of the GPU's memory.",
         "Off uses the engine's normal budget."
     ),
-    game_row!(
-        NvapiCvv,
-        Experimental,
-        Choice,
-        "NVAPI CPU-Visible VRAM (CVV)",
-        "Uses CPU-visible VRAM on supported NVIDIA cards.",
-        "Needs Resizable BAR. Restart to apply."
-    ),
     SettingSpec {
         id: SettingId::RtGiUltra,
         label: "Ultra Ray-Traced GI",
@@ -1343,17 +1209,6 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
             "Scales HDR brightness below the peak.",
             "Changes apply straight away.",
         ],
-    },
-    SettingSpec {
-        id: SettingId::SharpenMode,
-        label: "Sharpening Mode",
-        home: Tab::Graphics,
-        advanced: false,
-        when: When::Now,
-        control: Control::Choice,
-        options: &["NVIDIA NIS", "FidelityFX CAS"],
-        default: value::SHARPEN_CAS,
-        blurb: ["Chooses the filter that sharpens the upscaled image.", "Changes apply straight away."],
     },
     SettingSpec {
         id: SettingId::DsTriggers,
@@ -1936,61 +1791,6 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         blurb: ["Shows CPU and GPU names in the expanded HUD.", "Changes apply straight away."],
     },
     SettingSpec {
-        id: SettingId::DlssNrIntensity,
-        label: "DLSS 5 Intensity",
-        home: Tab::Experimental,
-        advanced: true,
-        when: When::Now,
-        control: Control::Choice,
-        options: &["0%", "5%", "10%", "15%", "20%", "25%", "30%", "35%", "40%", "45%", "50%", "55%", "60%", "65%", "70%", "75%", "80%", "85%", "90%", "95%", "100%"],
-        default: 20,
-        blurb: ["Overall strength of DLSS 5 neural rendering.", "Changes apply straight away."],
-    },
-    SettingSpec {
-        id: SettingId::DlssNrStructure,
-        label: "DLSS 5 Structure",
-        home: Tab::Experimental,
-        advanced: true,
-        when: When::Now,
-        control: Control::Choice,
-        options: &["0%", "5%", "10%", "15%", "20%", "25%", "30%", "35%", "40%", "45%", "50%", "55%", "60%", "65%", "70%", "75%", "80%", "85%", "90%", "95%", "100%"],
-        default: 10,
-        blurb: ["How much DLSS 5 reshapes surface detail.", "Changes apply straight away."],
-    },
-    SettingSpec {
-        id: SettingId::DlssNrTone,
-        label: "DLSS 5 Tone",
-        home: Tab::Experimental,
-        advanced: true,
-        when: When::Now,
-        control: Control::Choice,
-        options: &["0%", "5%", "10%", "15%", "20%", "25%", "30%", "35%", "40%", "45%", "50%", "55%", "60%", "65%", "70%", "75%", "80%", "85%", "90%", "95%", "100%"],
-        default: 10,
-        blurb: ["How much DLSS 5 shifts colour and contrast.", "Changes apply straight away."],
-    },
-    SettingSpec {
-        id: SettingId::DlssNrSkin,
-        label: "DLSS 5 Skin",
-        home: Tab::Experimental,
-        advanced: true,
-        when: When::Now,
-        control: Control::Choice,
-        options: &["0%", "5%", "10%", "15%", "20%", "25%", "30%", "35%", "40%", "45%", "50%", "55%", "60%", "65%", "70%", "75%", "80%", "85%", "90%", "95%", "100%"],
-        default: 10,
-        blurb: ["How much DLSS 5 changes skin rendering.", "Changes apply straight away."],
-    },
-    SettingSpec {
-        id: SettingId::DlssNrBuild,
-        label: "DLSS 5 Model Build",
-        home: Tab::Experimental,
-        advanced: true,
-        when: When::Start,
-        control: Control::Choice,
-        options: &["Auto", "FP8", "FP16"],
-        default: 0,
-        blurb: ["FP8 is faster on cards that support it.", "Takes effect the next time the game starts."],
-    },
-    SettingSpec {
         id: SettingId::FrameWarpWithFg,
         label: "Frame Warp with Frame Gen",
         home: Tab::Experimental,
@@ -2000,17 +1800,6 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         options: OFF_ON,
         default: 0,
         blurb: ["Keeps Frame Warp on when frame generation is on.", "Applies at the next frame reset."],
-    },
-    SettingSpec {
-        id: SettingId::MfgUnlocker,
-        label: "Multi Frame Gen Unlocker",
-        home: Tab::Experimental,
-        advanced: true,
-        when: When::Start,
-        control: Control::Choice,
-        options: &["Auto", "Off"],
-        default: 0,
-        blurb: ["Lets multi frame generation run on more cards.", "Takes effect the next time the game starts."],
     },
     SettingSpec {
         id: SettingId::WaterDisturberOrder,
@@ -3068,30 +2857,10 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
     },
 ];
 
-/// Returns `Some(reason)` when a row does not apply to the currently active upscaler
-/// (e.g. normal DLSS-only controls under DLSS RR, or `RrMode` when DLSS RR is off).
-fn rr_active(settings: &Settings) -> bool {
-    let upscaler = settings.known(SettingId::Upscaler);
-    upscaler == Some(value::UPSCALER_DLSS_RR)
-        || (upscaler == Some(value::UPSCALER_DLSS)
-            && settings.known(SettingId::RayReconstruction) == Some(value::ON))
-}
-
-pub fn rr_controls(settings: &Settings, id: SettingId) -> bool {
-    rr_active(settings) && match id {
-        SettingId::DlssPreset => true,
-        SettingId::UpscaleQuality => settings.known(SettingId::RrMode).is_some_and(|m| m != 0),
-        _ => false,
-    }
-}
-
+/// Returns `Some(reason)` when a row does not apply to the currently active upscaler.
 pub fn row_disabled_reason(settings: &Settings, id: SettingId) -> Option<&'static str> {
     let upscaler = settings.known(SettingId::Upscaler);
     match id {
-        SettingId::RrMode if !rr_active(settings) => Some("Needs DLSS RR"),
-        SettingId::DlssPreset if rr_controls(settings, id)
-            || upscaler.is_some_and(|u| u != value::UPSCALER_DLSS) => Some("DLSS only"),
-        SettingId::UpscaleQuality if rr_controls(settings, id) => Some("Using RR Mode"),
         SettingId::FrameGen
             if upscaler == Some(value::UPSCALER_OFF)
                 && settings.known(SettingId::FrameGen).is_none_or(|fg| fg == value::FG_OFF) =>
@@ -3216,12 +2985,12 @@ impl Settings {
         if id == SettingId::FgCamera {
             return match self.known(id) {
                 Some(value::FG_CAMERA_PROJECTION) => &[
-                    "Warning: Projection hides camera movement from DLSS",
-                    "Frame Generation and may blur the road behind cars.",
+                    "Warning: Projection hides camera movement from",
+                    "frame generation and may blur the road behind cars.",
                     "Keep Real (Default) unless troubleshooting.",
                 ],
                 _ => &[
-                    "Camera data sent to DLSS Frame Generation.",
+                    "Camera data sent to frame generation.",
                     "Real is the recommended default: it uses the camera",
                     "each frame was drawn with.",
                 ],
@@ -3237,14 +3006,6 @@ impl Settings {
             .and_then(|token| FgBackend::from_token(token));
         match backend {
             Some(FgBackend::Off) => &["Disables frame generation.", "Restart to apply."],
-            Some(FgBackend::DlssStreamline) => &[
-                "Skodar runs DLSS frame generation through NVIDIA Streamline.",
-                "Needs RTX and the Streamline files. Restart to apply.",
-            ],
-            Some(FgBackend::DlssNgx) => &[
-                "Runs NVIDIA DLSS frame generation directly, up to 2×.",
-                "Needs RTX 40 or 50. Restart to apply.",
-            ],
             Some(FgBackend::Fsr) => &[
                 "Uses AMD's frame generation on supported GPUs, up to 2×.",
                 "Restart to apply.",
@@ -3255,7 +3016,7 @@ impl Settings {
             ],
             Some(FgBackend::Mvfg) => &[
                 "Uses the game's motion to generate frames at 2×–6×.",
-                "Works on RTX 40/50 without Streamline. Restart to apply.",
+                "Works on any card. Restart to apply.",
             ],
             Some(FgBackend::Auto) | None => &id.spec().blurb,
         }
@@ -3381,24 +3142,6 @@ mod tests {
         assert!(Rows::search("standalone", false).as_slice().contains(&SettingId::StandaloneRtao));
     }
 
-    #[test]
-    fn path_tracing_is_an_experimental_choice_that_starts_off() {
-        assert!(Rows::for_tab(Tab::Experimental, false).as_slice().contains(&SettingId::PathTracing));
-        for advanced in [false, true] {
-            assert!(!Rows::for_tab(Tab::Graphics, advanced).as_slice().contains(&SettingId::PathTracing));
-        }
-        let spec = &CATALOG[SettingId::PathTracing.index()];
-        assert_eq!((spec.options[spec.default as usize], spec.when), ("Off", When::Reset));
-        for query in ["path", "tracing", "path_tracing"] {
-            assert!(
-                Rows::search(query, false)
-                    .as_slice()
-                    .contains(&SettingId::PathTracing),
-                "query={query}"
-            );
-        }
-    }
-
 
     use super::*;
 
@@ -3430,8 +3173,6 @@ mod tests {
         assert_eq!(listed, SETTING_COUNT - UNLISTED.len());
         assert!(Rows::for_tab(Tab::Graphics, false).as_slice().contains(&SettingId::StreamlineFg));
         assert!(Rows::for_tab(Tab::Graphics, false).as_slice().contains(&SettingId::RtQuality));
-        assert!(Rows::for_tab(Tab::Graphics, true).as_slice().contains(&SettingId::RrMode));
-        assert!(!Rows::for_tab(Tab::Graphics, false).as_slice().contains(&SettingId::RrMode));
         assert_eq!(Tab::ALL.map(Tab::label), ["Graphics", "Display & HDR", "Controls", "Overlay & HUD", "Experimental", "Achievements"]);
     }
 
@@ -3441,18 +3182,15 @@ mod tests {
         assert_eq!(SettingId::TextureDetail.spec().when, When::Now);
         assert_eq!(SettingId::MotionBlur.spec().when, When::Reset);
         assert_eq!(SettingId::MotionBlur.spec().control, Control::Choice);
-        assert_eq!(SettingId::RrMode.spec().options.len(), 6);
-        assert_eq!(SettingId::RrMode.spec().home, Tab::Graphics);
         assert_eq!(SettingId::Refresh.spec().when, When::Now);
-        assert_eq!(SettingId::Reflex.spec().when, When::Now);
         assert_eq!(SettingId::UpscaleQuality.spec().when, When::Reset);
     }
 
     #[test]
-    fn streamline_frame_gen_backend_shows_the_skodar_label() {
+    fn every_frame_gen_backend_shows_its_label() {
         let id = SettingId::StreamlineFg;
-        let settings = Settings::defaults().with(id, value::FG_BACKEND_STREAMLINE);
-        assert_eq!(settings.label(id), "Streamline (Skodar)");
+        let settings = Settings::defaults().with(id, value::FG_BACKEND_FSR);
+        assert_eq!(settings.label(id), "FSR");
         let mvfg = id
             .canon()
             .unwrap()
@@ -3462,15 +3200,15 @@ mod tests {
             .unwrap();
         let settings = settings.with(id, mvfg as u16);
         assert_eq!(settings.label(id), "MVFG");
-        assert!(settings.blurb(id)[1].contains("without Streamline"));
+        assert!(settings.blurb(id)[1].contains("any card"));
     }
 
     #[test]
     fn simple_mode_hides_only_advanced_rows() {
         let simple = Rows::for_tab(Tab::Graphics, false);
         let advanced = Rows::for_tab(Tab::Graphics, true);
-        assert!(!simple.as_slice().contains(&SettingId::DlssPreset));
-        assert!(advanced.as_slice().contains(&SettingId::DlssPreset));
+        assert!(!simple.as_slice().contains(&SettingId::FrameWarp));
+        assert!(advanced.as_slice().contains(&SettingId::FrameWarp));
         assert!(simple.as_slice().contains(&SettingId::StreamlineFg));
     }
 
@@ -3531,12 +3269,11 @@ mod tests {
         let s = Settings::defaults();
         assert_eq!(s.label(SettingId::FrameGen), "Off");
         assert_eq!(s.label(SettingId::UpscaleQuality), "Quality");
-        assert_eq!(SettingId::Upscaler.spec().options[3], "Off");
+        assert_eq!(SettingId::Upscaler.spec().options[2], "Off");
         assert_eq!(s.get(SettingId::PadChord), value::ON, "Start and Select open the quick panel");
         assert_eq!(s.label(SettingId::PadFirstPerson), "Off");
         assert_eq!(s.label(SettingId::WindowMode), "Borderless");
         assert_eq!(s.label(SettingId::HdrBrightness), "1.00");
-        assert_eq!(s.label(SettingId::SharpenMode), "FidelityFX CAS");
         assert_eq!(s.label(SettingId::PerfOverlayStyle), "Modern");
         assert_eq!(s.label(SettingId::OverlayStyle), "Modern (v0.8)");
         assert_eq!(s.label(SettingId::PerfCorner), "Top Right");
@@ -3550,7 +3287,6 @@ mod tests {
         for (id, when) in [
             (SettingId::WindowMode, When::Now),
             (SettingId::HdrBrightness, When::Now),
-            (SettingId::SharpenMode, When::Now),
             (SettingId::PadFirstPerson, When::Now),
             (SettingId::DsTriggers, When::Now),
             (SettingId::DsHaptics, When::Now),
@@ -3589,16 +3325,14 @@ mod tests {
         assert_eq!(When::Start.badge(), "Restart needed");
         assert_eq!(SettingId::StreamlineFg.spec().when, When::Start);
         assert_eq!(SettingId::RtQuality.spec().when, When::Reset);
-        assert_eq!(SettingId::PathTracing.spec().when, When::Reset);
         assert_eq!(SettingId::FrameWarp.spec().when, When::Start);
-        assert_eq!(SettingId::DlssNr.spec().when, When::Start);
         assert!(Rows::for_tab(Tab::Graphics, true).as_slice().contains(&SettingId::FrameWarp));
         assert!(!Rows::for_tab(Tab::Graphics, false).as_slice().contains(&SettingId::FrameWarp));
     }
 
     #[test]
     fn hidden_settings_stay_out_of_tabs_and_search() {
-        let hidden = [SettingId::DlssNr];
+        let hidden: [SettingId; 0] = [];
         assert_eq!(UNLISTED, hidden);
         for tab in Tab::ALL {
             for advanced in [false, true] {
@@ -3626,8 +3360,8 @@ mod tests {
         s.set(SettingId::FrameGen, value::FG_2X);
         assert_eq!(row_disabled_reason(&s, SettingId::FrameGen), None);
 
-        // With an active upscaler (DLSS), FrameGen is enabled.
-        s.set(SettingId::Upscaler, value::UPSCALER_DLSS);
+        // With an active upscaler, FrameGen is enabled.
+        s.set(SettingId::Upscaler, value::UPSCALER_FSR);
         s.set(SettingId::FrameGen, value::FG_OFF);
         assert_eq!(row_disabled_reason(&s, SettingId::FrameGen), None);
     }

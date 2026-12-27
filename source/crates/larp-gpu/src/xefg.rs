@@ -1,17 +1,17 @@
 //! Intel XeSS frame generation (`LARP_XESS_FG=<2..4>`, the multiplier: 2x to 4x, within what the card offers) from
-//! Intel's `libxess_fg.dll` and `libxell.dll` in `LARP_XESS_PATH`. Unlike [`crate::dlssfg`], whose own pacer shows
+//! Intel's `libxess_fg.dll` and `libxell.dll` in `LARP_XESS_PATH`. Unlike [`crate::framegen`], whose own pacer shows
 //! the frames it generates, XeSS FG is a swap chain: Intel's proxy is made in place of ours ([`swap_chain`]) and
 //! generates and paces the frames itself at each present. It needs Intel's latency library (XeLL) beside it, whose
 //! markers carry each frame's present id.
 //!
-//! Each frame's inputs are the ones the upscaler's dispatch gives frame generation ([`crate::dlssfg::dispatched`]:
+//! Each frame's inputs are the ones the upscaler's dispatch gives frame generation ([`crate::framegen::dispatched`]:
 //! our copies of its depth and motion vectors, its jitter and motion-vector scale, the camera), tagged on the list
 //! that copies the frame into the back buffer ([`tag`]), with the picture before the title's interface planes as the
 //! HUD-less picture: the interface is kept out of the generated frames. Works with any upscaler of the layer's (FSR,
 //! XeSS, DLSS), not with the title's own (no dispatch of ours gives the inputs).
 //!
 //! Ported from MrEikka/jaxe (GPL-3.0, as larp), `crates/jaxe-gpu/src/xefg.rs`. While its swap chain presents,
-//! FSR/DLSS frame generation ([`crate::dlssfg`]) and AMD's swap chain ([`crate::fsrfg`]) stay off: one generator.
+//! FSR/DLSS frame generation ([`crate::framegen`]) and AMD's swap chain ([`crate::fsrfg`]) stay off: one generator.
 
 use std::any::Any;
 use std::collections::VecDeque;
@@ -28,7 +28,7 @@ use windows::Win32::Graphics::Dxgi::{DXGI_SWAP_CHAIN_DESC1, IDXGIFactory2, IDXGI
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::core::{GUID, Interface};
 
-use crate::dlssfg::CameraSource;
+use crate::framegen::CameraSource;
 
 type Handle = *mut c_void;
 type LogFn = unsafe extern "C" fn(*const c_char, u32, *mut c_void);
@@ -369,7 +369,7 @@ struct Running {
     /// The frame id last given to `xellSleep`.
     slept: Option<u32>,
     /// Bounded queue of pooled `Arc<InputCopies>` kept alive across presents
-    /// and retired via `crate::host::retire` so `dlssfg::input_copies` cannot
+    /// and retired via `crate::host::retire` so `framegen::input_copies` cannot
     /// see `Arc::strong_count == 1` and overwrite depth/MV while XeSS-FG reads.
     kept: VecDeque<KeptCopy>,
     meter: Meter,
@@ -804,7 +804,7 @@ pub(crate) fn tag(
     let earlier_camera = r.camera.take();
     let wanted_mult = live_multiplier();
     if wanted_mult < 2 {
-        if let Some(input) = crate::dlssfg::take_for_xefg() {
+        if let Some(input) = crate::framegen::take_for_xefg() {
             crate::host::retire(input.keep);
         }
         set_enabled(api, r, false);
@@ -820,7 +820,7 @@ pub(crate) fn tag(
             CAPPED_TO.store(if wanted_mult > actual { actual } else { 0 }, Relaxed);
         }
     }
-    let Some(input) = crate::dlssfg::take_for_xefg() else {
+    let Some(input) = crate::framegen::take_for_xefg() else {
         r.meter.untagged += 1;
         set_enabled(api, r, false);
         return None;
@@ -855,8 +855,8 @@ pub(crate) fn tag(
         resource: res.as_raw(),
         incoming_state: state.0,
     };
-    let rest = crate::dlssfg::XEFG_INPUT_STATE;
-    crate::dlssfg::note_generated_camera(earlier_camera, camera.source);
+    let rest = crate::framegen::XEFG_INPUT_STATE;
+    crate::framegen::note_generated_camera(earlier_camera, camera.source);
     let constants = FrameConstants {
         view: flat(camera.view),
         projection: flat(camera.projection),

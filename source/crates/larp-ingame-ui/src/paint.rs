@@ -1719,29 +1719,24 @@ fn hud(p: &mut Painter, v: &View) {
 
 pub fn fg_line(st: &PerfStatus) -> (Line<96>, bool) {
     let name = if st.fg_name.is_empty() { "FG" } else { st.fg_name };
-    let mut cap: Line<32> = Line::new();
-    if st.reflex_cap_fps > 0 {
-        cap = Line::format(format_args!(" · Reflex {} fps cap", st.reflex_cap_fps));
-    }
     match st.fg {
         FgHealth::Off => (
-            Line::format(format_args!("Frame generation off{}", cap.as_str())),
+            Line::format(format_args!("Frame generation off")),
             false,
         ),
         FgHealth::Active => (
-            Line::format(format_args!("{name} {}×{}", st.fg_factor, cap.as_str())),
+            Line::format(format_args!("{name} {}×", st.fg_factor)),
             false,
         ),
         FgHealth::Paused => (
             Line::format(format_args!(
-                "{name} {}× paused{}",
-                st.fg_factor,
-                cap.as_str()
+                "{name} {}× paused",
+                st.fg_factor
             )),
             true,
         ),
         FgHealth::Fallback => (
-            Line::format(format_args!("{name} fell back to 1×{}", cap.as_str())),
+            Line::format(format_args!("{name} fell back to 1×")),
             true,
         ),
     }
@@ -2698,20 +2693,17 @@ mod tests {
         let st = PerfStatus {
             fg: FgHealth::Active,
             fg_factor: 2,
-            fg_name: "Skodar",
-            reflex_cap_fps: 118,
+            fg_name: "FSR",
             ..PerfStatus::default()
         };
         let (l, warn) = fg_line(&st);
-        assert_eq!(l.as_str(), "Skodar 2× · Reflex 118 fps cap");
+        assert_eq!(l.as_str(), "FSR 2×");
         assert!(!warn);
-        let (uncapped, uncapped_warn) = fg_line(&PerfStatus { reflex_cap_fps: 0, ..st });
-        assert_eq!((uncapped.as_str(), uncapped_warn), ("Skodar 2×", false));
         for fg in [FgHealth::Paused, FgHealth::Fallback] {
             assert!(fg_line(&PerfStatus { fg, ..st }).1);
         }
         assert!(!fg_line(&PerfStatus { fg: FgHealth::Off, ..st }).1);
-        for (fg_name, label) in [("DLSS", "DLSS"), ("XeSS", "XeSS"), ("Skodar", "Skodar"), ("", "FG")] {
+        for (fg_name, label) in [("FSR", "FSR"), ("XeSS", "XeSS"), ("", "FG")] {
             for fg in [FgHealth::Off, FgHealth::Active, FgHealth::Paused, FgHealth::Fallback] {
                 let status = PerfStatus { fg_name, fg, ..st };
                 let line = fg_line(&status).0;
@@ -2842,13 +2834,13 @@ mod tests {
         v.status = PerfStatus {
             fg: FgHealth::Active,
             fg_factor: 4,
-            fg_name: "Skodar",
-            upscaler: "DLSS",
+            fg_name: "FSR",
+            upscaler: "FSR",
             vram_used_gb: 0.0,
             vram_total_gb: 0.0,
             ram_used_gb: 18.4,
             commit_gb: 28.6,
-            specs: Line::format(format_args!("RTX 5090 | v0.7.0 | 3840x2160")),
+            specs: Line::format(format_args!("RX 9060 XT | v0.7.0 | 3840x2160")),
             ..PerfStatus::default()
         };
 
@@ -2859,7 +2851,7 @@ mod tests {
         assert_eq!(lines[0], "1% low  50->200 FPS");
         assert_eq!(lines.last(), Some(&"Commit  28.6 GB"));
         assert_eq!(lines[1], "CPU  3.4 ms");
-        assert!(lines[2].starts_with("DLSS  |  Skodar 4"), "got: {}", lines[2]);
+        assert!(lines[2].starts_with("FSR  |  FSR 4"), "got: {}", lines[2]);
         assert!(lines.iter().all(|l| !l.contains("VRAM")), "no duplicate VRAM in details: {lines:?}");
         assert!(lines.iter().all(|l| !l.contains("GPU  -")), "no dead GPU - in details: {lines:?}");
 
@@ -3083,8 +3075,8 @@ mod tests {
         let mut status = PerfStatus::default();
         status.fg = FgHealth::Active;
         status.fg_factor = 4;
-        status.fg_name = "Skodar";
-        status.specs = Line::format(format_args!("RTX 5090 | drv 621.01 | v0.7.0 | 3840x2160 | DLSS + Skodar 4x"));
+        status.fg_name = "FSR";
+        status.specs = Line::format(format_args!("RX 9060 XT | drv 26.12.1 | v0.7.0 | 3840x2160 | FSR + MVFG 4x"));
 
         let stats = PerfStats {
             samples: 60,
@@ -3098,7 +3090,7 @@ mod tests {
         let line = rate_line_with_status(&stats, &status);
         assert_eq!(line.as_str(), "60->240 FPS (4x) | 4.2 ms");
         assert_eq!(rate_line_with_status(&stats, &PerfStatus::default()).as_str(), "240 FPS | 4.2 ms");
-        assert!(status.specs.as_str().contains("Skodar 4x"), "got: {}", status.specs.as_str());
+        assert!(status.specs.as_str().contains("MVFG 4x"), "got: {}", status.specs.as_str());
 
         let msg = notice_message(
             ToastKind::Bundle(BundleNotice::saved("bug-repro-20261216.zip")),
@@ -3127,8 +3119,8 @@ mod tests {
         v.status = PerfStatus {
             fg: FgHealth::Active,
             fg_factor: 2,
-            fg_name: "DLSS",
-            upscaler: "DLSS RR",
+            fg_name: "FSR",
+            upscaler: "XeSS",
             rt: true,
             hdr: true,
             vram_used_gb: 15.0,

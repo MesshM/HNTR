@@ -1,4 +1,4 @@
-use larp_gpu::dlssfg::Camera;
+use larp_gpu::framegen::Camera;
 use larp_gpu::upscaler::{self, ObjectConfig, TitleFrame};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::*};
 

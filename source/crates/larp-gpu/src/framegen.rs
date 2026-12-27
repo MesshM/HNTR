@@ -1,24 +1,13 @@
-//! Frame generation between the title's presented frames, by one of two
-//! generators: NVIDIA's DLSS frame generation, or AMD's FSR frame
-//! generation ([`crate::fsrfg`]). How many frames are generated to each of
-//! the title's (none, or one to five: 2x to 6x) and by which
-//! generator are asked for at any time ([`ask`], [`ask_generator`], from the
-//! layer's settings: at the start and from its menu), within what the
-//! generator offers ([`offered`]: DLSS up to five, FSR one); off until
-//! asked. Unless one is named, DLSS generates where NGX offers frame
-//! generation, else FSR where AMD's runtime does. Either generator works
-//! with either of the layer's upscalers: both answer the title's upscaler
-//! dispatch, which gives frame generation its inputs.
+//! Frame generation between the title's presented frames, by one of three
+//! generators: AMD's FSR ([`crate::fsrfg`]), the layer's own from the title's
+//! motion vectors ([`crate::mvfg`]), or DittoSR's on the FSR path
+//! ([`crate::ffx::Library::Ditto`]). How many frames are generated to each of
+//! the title's and by which generator are asked for at any time ([`ask`],
+//! [`ask_generator`]), within what the generator offers ([`offered`]); off
+//! until asked. Unless one is named, FSR generates. Intel's XeSS generation
+//! owns the swap chain itself (`crate::xefg`) and only takes its inputs here.
 //!
-//! DittoSR's generator ([`Generator::Ditto`]) is the FSR path
-//! ([`crate::fsrfg`]) on DittoSR's runtime ([`crate::ffx::Library::Ditto`]),
-//! one frame to each of the title's. It is named, never the default.
-//!
-//! DLSS's feature is NGX's frame generation, made and evaluated through the
-//! same core the upscaler uses ([`crate::dlss`]); nothing of NVIDIA's is
-//! linked. FSR's context is made and driven through AMD's runtime
-//! ([`crate::ffx`]). Both write into the same pictures of ours, and need
-//! the same three things of each of the title's frames:
+//! A generator needs three things of each of the title's frames:
 //!
 //! - its depth and motion vectors, which the title names in its upscaler
 //!   dispatch and may write again before its present: [`dispatched`] copies
@@ -42,42 +31,16 @@
 //! Where the title presents more planes than its picture (`crate::planes`:
 //! its interface, of another size), frames are generated from the picture
 //! alone, at its own size. The other planes are copied into textures of
-//! ours at the present, since the title draws into its own again before
-//! the last of the frame's pictures is shown, and every picture shown is
-//! drawn over the window with those copies blended over it: the generated
-//! ones carry the interface of the frame they lead up to, and no interface
+//! ours at the present and blended over every picture shown, so no interface
 //! goes through the generation.
 //!
-//! A count asked for is taken at the title's next present ([`switch`]),
-//! the one point where nothing of ours is between two of its frames but
-//! what still waits to be shown of the last, which every present catches
-//! up with:
-//!
-//! - on: the presenting side ([`Presenting`]) is made there and the pacer
-//!   started; inputs gathered before are let go, so the first frame
-//!   generated to is one whose dispatch was copied after; the feature is
-//!   made at the first frame with inputs;
-//! - off: what waits of the last frame is caught up with, our lists are
-//!   waited for, and the presenting side, the feature, our pictures and
-//!   input copies are released; the title's presents go the plain way, as
-//!   in a run that never had frame generation;
-//! - from one count to another: the feature stays, since the count is
-//!   given to it with each evaluation (`DLSSG.MultiFrameCount`), not at its
-//!   making; our pictures are made again for the new count and its next
-//!   evaluation starts anew;
-//! - from one generator to the other: the other's feature is made at the
-//!   next frame with inputs, and the one before goes once the lists that
-//!   named it have run; the generation starts anew.
-//!
-//! A generator given up after failures ([`give_up`]) goes off at the next
-//! present and stays off: a count asked of it later is not taken, and
-//! [`offered`] says why; unless one is named, the other generates if it
-//! can. A feature a generator refuses to make is not asked of it again
-//! for the same picture, render size and flags; it steps aside meanwhile,
-//! and the other does not take over.
+//! A count or generator asked for is taken at the title's next present
+//! ([`switch`]), the one point where nothing of ours is between two of its
+//! frames but what still waits to be shown of the last. A generator given up
+//! after failures ([`give_up`]) goes off at the next present and stays off,
+//! and [`offered`] says why.
 
 use std::collections::VecDeque;
-use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, OnceLock};
 use std::time::{Duration, Instant};
@@ -92,19 +55,15 @@ use windows::Win32::Graphics::Direct3D12::{
     ID3D12GraphicsCommandList, ID3D12Resource,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_FORMAT, DXGI_FORMAT_D16_UNORM, DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_R10G10B10A2_UNORM,
-    DXGI_FORMAT_R16_TYPELESS, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_TYPELESS, DXGI_SAMPLE_DESC,
+    DXGI_FORMAT, DXGI_FORMAT_D16_UNORM, DXGI_FORMAT_D32_FLOAT, 
+    DXGI_FORMAT_R16_TYPELESS, DXGI_FORMAT_R32_TYPELESS, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::IDXGISwapChain3;
 use windows::core::Interface;
 
-use crate::dlss::{Map, Params, init_result_text, result_text, succeeded};
 use crate::framewarp;
 use crate::host::{Host, HostList, transition};
 use crate::object::This;
-
-/// `NVSDK_NGX_Feature_FrameGeneration`.
-const NGX_FEATURE_FRAME_GENERATION: i32 = 11;
 
 /// The most frames generated to one of the title's (a 6x rate).
 const MOST_GENERATED: u32 = 5;
@@ -134,10 +93,8 @@ const FSR_MOST: u32 = 1;
 /// What generates the frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Generator {
-    /// NVIDIA's, through NGX.
-    Dlss,
     /// AMD's, through its FidelityFX runtime ([`crate::fsrfg`]).
-    Fsr,
+    Fsr = 1,
     /// The layer's own, from the title's motion vectors ([`crate::mvfg`]).
     Mvfg,
     /// DittoSR's, through its runtime, on the same path as AMD's.
@@ -145,15 +102,14 @@ pub enum Generator {
 }
 
 impl Generator {
-    const ALL: [Generator; 4] = [Generator::Dlss, Generator::Fsr, Generator::Mvfg, Generator::Ditto];
+    const ALL: [Generator; 3] = [Generator::Fsr, Generator::Mvfg, Generator::Ditto];
 
     fn index(self) -> usize {
-        self as usize
+        self as usize - 1
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Generator::Dlss => "DLSS",
             Generator::Fsr => "FSR",
             Generator::Mvfg => "MVFG",
             Generator::Ditto => "DittoSR",
@@ -172,17 +128,13 @@ impl Generator {
 /// The count last given to [`ask`].
 static ASKED: AtomicU32 = AtomicU32::new(0);
 
-/// The generator last given to [`ask_generator`]: 1 DLSS, 2 FSR, 3 MVFG,
-/// 4 DittoSR, 0 the default (legacy 5 Skodar aliases 1 DLSS / unified Streamline).
+/// The generator last given to [`ask_generator`]: 2 FSR, 3 MVFG, 4 DittoSR,
+/// 6 XeSS (`crate::xefg`), 0 the default (FSR).
 static ASKED_GENERATOR: AtomicU32 = AtomicU32::new(0);
-
-static AWAITED_GENERATOR: AtomicU32 = AtomicU32::new(0);
 
 /// [`prepare`]'s findings by generator: the raw hardware/driver most frames
 /// each generates to one of the title's, or why it is not there.
-/// (`crate::mfg::effective_max_generated` is applied dynamically so late
-/// `nvngx_dlssg.dll` loads on Ada/Blackwell are never frozen at 2x.)
-static OFFERED: [OnceLock<Result<u32, String>>; 4] = [const { OnceLock::new() }; 4];
+static OFFERED: [OnceLock<Result<u32, String>>; 3] = [const { OnceLock::new() }; 3];
 
 /// The versions of FSR frame generation AMD's runtime offers on the card,
 /// newest first; and the one it runs for the last context made.
@@ -190,7 +142,7 @@ static FSR_VERSIONS: OnceLock<Vec<String>> = OnceLock::new();
 static FSR_RUNS: Mutex<Option<String>> = Mutex::new(None);
 
 /// Why a generator was given up for the run, once it was.
-static GAVE_UP: [OnceLock<String>; 4] = [const { OnceLock::new() }; 4];
+static GAVE_UP: [OnceLock<String>; 3] = [const { OnceLock::new() }; 3];
 
 /// Frame generation does without [`prepare`] only where the layer does not
 /// answer the title's upscaler.
@@ -211,76 +163,34 @@ fn offered_by(generator: Generator) -> Result<u32, String> {
     if let Some(why) = GAVE_UP[generator.index()].get() {
         return Err(format!("given up for the rest of the run: {why}"));
     }
-    let raw = OFFERED[generator.index()].get().cloned().unwrap_or_else(|| Err(NO_UPSCALER.to_owned()))?;
-    Ok(match generator {
-        Generator::Dlss => crate::mfg::effective_max_generated(raw).clamp(1, MOST_GENERATED),
-        _ => raw,
-    })
+    OFFERED[generator.index()].get().cloned().unwrap_or_else(|| Err(NO_UPSCALER.to_owned()))
 }
 
-/// The generator [`ask_generator`] named; unless it named one, DLSS where it
-/// can generate, else FSR where it can.
+/// The generator [`ask_generator`] named; FSR unless it named one.
 pub fn chosen() -> Generator {
     match ASKED_GENERATOR.load(Relaxed) {
-        1 => Generator::Dlss,
-        2 => Generator::Fsr,
         3 => Generator::Mvfg,
         4 => Generator::Ditto,
-        _ if !can(Generator::Dlss) && can(Generator::Fsr) => Generator::Fsr,
-        _ => Generator::Dlss,
+        _ => Generator::Fsr,
     }
-}
-
-/// DLSS-G can switch on live only when the swap chain has the configured backend.
-pub fn needs_streamline_restart(proxied: bool) -> bool {
-    chosen() == Generator::Dlss && !crate::xefg::presents() && crate::slfg::dlss_edit_needs_restart(proxied)
-}
-
-pub fn generator_crosses_presenter(proxied: bool, which: Option<u32>) -> bool {
-    crosses_presenter(proxied, generator_code(which))
-}
-
-fn crosses_presenter(proxied: bool, generator: u32) -> bool {
-    proxied && !dlss_generator_eligible(generator)
-}
-
-pub fn await_generator(which: Option<u32>) {
-    AWAITED_GENERATOR.store(generator_code(which), Relaxed);
-}
-
-pub fn generator_awaits_restart(proxied: bool) -> bool {
-    awaits_restart(proxied, AWAITED_GENERATOR.load(Relaxed), ASKED_GENERATOR.load(Relaxed))
-}
-
-fn awaits_restart(proxied: bool, awaited: u32, asked: u32) -> bool {
-    awaited != 0 || crosses_presenter(proxied, asked)
 }
 
 fn generator_code(which: Option<u32>) -> u32 {
     match which {
-        Some(n @ (1..=4)) => n,
-        // Legacy `skodar` (choice 5) aliases unified Streamline DLSS-G (`Generator::Dlss`).
-        Some(5) => 1,
-        // Intel XeSS FG (choice 6) owns the swap chain via `crate::xefg` and is distinct from DLSS.
-        Some(6) => 6,
+        Some(n @ (2..=4 | 6)) => n,
         _ => 0,
     }
 }
 
 /// The generator that generates when frames are asked for, and the most
-/// frames it can generate to one of the title's (DLSS 1 to 3, FSR 1); or
+/// frames it can generate to one of the title's (FSR 1); or
 /// why there is no frame generation in this run (no upscaler of the
 /// layer's, no camera hook, an old driver, no AMD runtime, given up after
 /// failures, ...).
 pub fn offered() -> Result<(Generator, u32), String> {
     let generator = chosen();
     offered_by(generator).map(|most| (generator, most)).map_err(|why| {
-        if ASKED_GENERATOR.load(Relaxed) == 0 {
-            let fsr = offered_by(Generator::Fsr).err().unwrap_or_default();
-            format!("DLSS: {why}; FSR: {fsr}")
-        } else {
-            format!("{}: {why}", generator.name())
-        }
+        format!("{}: {why}", generator.name())
     })
 }
 
@@ -302,109 +212,17 @@ pub fn ask(count: u32) -> u32 {
     wanted().1
 }
 
-/// Asks for a generator (1 DLSS, 2 FSR, 3 MVFG, 4 DittoSR; legacy 5 Skodar
-/// aliases unified Streamline DLSS-G; `None`: the default, DLSS where it can
-/// generate, else FSR), from any thread at any time; taken at the title's next
-/// present.
+/// Asks for a generator (2 FSR, 3 MVFG, 4 DittoSR; `None`: the default,
+/// FSR), from any thread at any time; taken at the title's next present.
 pub fn ask_generator(which: Option<u32>) {
-    if which == Some(5) {
-        static SAID_SKODAR: Once = Once::new();
-        SAID_SKODAR.call_once(|| {
-            tracing::info!("frame generation: 'skodar' is retired and now aliases the unified Streamline DLSS-G backend");
-        });
-    }
     let code = generator_code(which);
-    AWAITED_GENERATOR.store(0, Relaxed);
     if ASKED_GENERATOR.swap(code, Relaxed) != code {
         invalidate_inputs(true);
     }
 }
 
-pub fn dlss_generator_selected() -> bool {
-    dlss_generator_eligible(ASKED_GENERATOR.load(Relaxed))
-}
-
 pub(crate) fn asked_at_start() -> bool {
     asked() > 0
-}
-
-pub(crate) fn asked_of_dlss() -> u32 {
-    asked_while(dlss_generator_selected(), asked())
-}
-
-fn asked_while(selected: bool, asked: u32) -> u32 {
-    if selected { asked } else { 0 }
-}
-
-fn dlss_generator_eligible(asked: u32) -> bool {
-    asked == 0 || asked == Generator::Dlss as u32 + 1
-}
-
-#[cfg(test)]
-#[test]
-fn only_the_default_or_dlss_generator_takes_streamline_by_default() {
-    assert!(dlss_generator_eligible(0));
-    for generator in Generator::ALL {
-        assert_eq!(dlss_generator_eligible(generator as u32 + 1), generator == Generator::Dlss, "{}", generator.name());
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn only_a_generator_other_than_dlss_crosses_the_streamline_proxy() {
-    for which in [None, Some(0), Some(Generator::Dlss as u32 + 1), Some(5), Some(7)] {
-        assert!(!generator_crosses_presenter(true, which), "{which:?}");
-        assert!(!generator_crosses_presenter(false, which), "{which:?}");
-    }
-    // XeSS FG (choice 6) is distinct from DLSS and crosses the Streamline proxy.
-    assert!(generator_crosses_presenter(true, Some(6)));
-    assert!(!generator_crosses_presenter(false, Some(6)));
-    for generator in Generator::ALL.into_iter().filter(|g| *g != Generator::Dlss) {
-        let which = Some(generator as u32 + 1);
-        assert!(generator_crosses_presenter(true, which), "{}", generator.name());
-        assert!(!generator_crosses_presenter(false, which), "{}", generator.name());
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn a_generator_awaits_the_restart_once_named_for_it_or_selected_over_the_proxy() {
-    let (dlss, fsr) = (Generator::Dlss as u32 + 1, Generator::Fsr as u32 + 1);
-    for proxied in [false, true] {
-        assert!(!awaits_restart(proxied, 0, 0));
-        assert!(!awaits_restart(proxied, 0, dlss));
-        assert!(awaits_restart(proxied, fsr, dlss));
-        assert_eq!(awaits_restart(proxied, 0, fsr), proxied);
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn streamline_is_asked_for_frames_only_while_dlss_is_the_selected_generator() {
-    for asked in 0..=MOST_GENERATED {
-        assert_eq!(asked_while(true, asked), asked);
-        assert_eq!(asked_while(false, asked), 0);
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn streamline_is_asked_for_no_frames_once_another_generator_is_selected() {
-    const CHILD: &str = "LARP_TEST_ASKED_OF_DLSS";
-    if std::env::var_os(CHILD).is_none() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "dlssfg::streamline_is_asked_for_no_frames_once_another_generator_is_selected"])
-            .env(CHILD, "1")
-            .status()
-            .unwrap();
-        assert!(status.success());
-        return;
-    }
-    ASKED.store(2, Relaxed);
-    for (generator, of_dlss) in [(None, 2), (Some(1), 2), (Some(2), 0), (Some(3), 0), (Some(4), 0), (Some(5), 2), (Some(1), 2)] {
-        ask_generator(generator);
-        assert_eq!((asked(), asked_of_dlss()), (2, of_dlss), "{generator:?}");
-    }
 }
 
 /// For the settings menu: how frame generation stands against what was
@@ -422,16 +240,13 @@ pub fn status() -> String {
     if asked == 0 {
         return String::new();
     }
-    if let Some(said) = crate::slfg::status() {
-        return said;
-    }
     let (generator, most) = match offered() {
         Ok(found) => found,
         Err(why) => return larp_core::i18n::format("status.not_there", &[&why]),
     };
     // The layer's upscaler, whose dispatch gives the inputs: as the title
     // was last told, without fixing what it is told first.
-    if !crate::dlss::on() {
+    if !crate::upscaling::on() {
         return larp_core::i18n::text("status.fg_needs_upscaler").to_owned();
     }
     let count = asked.min(most);
@@ -439,7 +254,6 @@ pub fn status() -> String {
         larp_core::i18n::format("status.fg_next_present", &[&generator.name()])
     } else {
         match generator {
-            Generator::Dlss => larp_core::i18n::format("status.fg_dlss_active", &[&count, &(count + 1)]),
             Generator::Fsr => larp_core::i18n::format("status.fg_fsr_active", &[&count, &(count + 1), &fsr_version()]),
             Generator::Mvfg => larp_core::i18n::format("status.fg_mvfg_active", &[&count, &(count + 1)]),
             Generator::Ditto => larp_core::i18n::format("status.fg_ditto_active", &[&count, &(count + 1)]),
@@ -448,12 +262,6 @@ pub fn status() -> String {
     if asked > most {
         said.push(' ');
         said.push_str(&larp_core::i18n::format("status.fg_most", &[&(most + 1)]));
-    }
-    if generator == Generator::Dlss
-        && let Some(note) = crate::mfg::status_note()
-    {
-        said.push(' ');
-        said.push_str(&note);
     }
     said
 }
@@ -554,14 +362,6 @@ impl DisplayCap {
         if self.output != Some(key) {
             self.refresh = query();
             self.output = Some(key);
-        }
-    }
-
-    pub(crate) fn dynamic_target(&self) -> Option<u32> {
-        match rate_policy().0 {
-            TargetRate::Fixed => None,
-            TargetRate::Display => Some(0), // Streamline detects the monitor's refresh itself.
-            TargetRate::Fps(_) => Some(self.target()),
         }
     }
 
@@ -693,15 +493,13 @@ pub(crate) fn title_camera() -> Option<Camera> {
 }
 
 /// Asks each generator whether it is there, and keeps the answers for
-/// [`offered`]: NGX, once [`crate::dlss::prepare`] made it ready, and AMD's
-/// runtime, once [`crate::ffx::prepare`] loaded it. The lines to print:
+/// [`offered`]: AMD's runtime, once [`crate::ffx::prepare`] loaded it. The lines to print:
 /// each generator's answer, and what frame generation starts with.
 pub fn prepare() -> Vec<String> {
     crate::hudless::update_wanted();
     let mut lines = Vec::new();
     for generator in Generator::ALL {
         let _ = OFFERED[generator.index()].get_or_init(|| match generator {
-            Generator::Dlss => available_dlss(),
             Generator::Fsr => available_fsr(),
             Generator::Mvfg => available_mvfg(),
             Generator::Ditto => available_ditto(),
@@ -713,7 +511,7 @@ pub fn prepare() -> Vec<String> {
                 "frame generation by {name} available: at most {most} generated to each frame of the title ({}x){}",
                 most + 1,
                 match generator {
-                    Generator::Dlss | Generator::Mvfg | Generator::Ditto => String::new(),
+                    Generator::Mvfg | Generator::Ditto => String::new(),
                     Generator::Fsr => format!("; versions {}", FSR_VERSIONS.get().map_or(String::new(), |v| v.join(", "))),
                 }
             ),
@@ -731,302 +529,6 @@ pub fn prepare() -> Vec<String> {
         },
     ));
     lines
-}
-
-/// The most frames NGX's feature generates to one of the title's, or why
-/// it is not there.
-fn available_dlss() -> Result<u32, String> {
-    let ngx = crate::dlss::ngx().ok_or("NGX is not ready (DLSS's line says why)")?;
-    let _held = crate::dlss::lock();
-    let mut caps = std::ptr::null_mut();
-    // SAFETY: the core's export; it writes the map's pointer.
-    let result = unsafe { (ngx.capability)(&mut caps) };
-    if !succeeded(result) || caps.is_null() {
-        return Err(format!(
-            "NGX gave no capability parameters ({})",
-            result_text(result)
-        ));
-    }
-    let map = Map { params: caps, layout: ngx.layout };
-    let available = map.get_i32(c"FrameGeneration.Available");
-    let old_driver = map.get_i32(c"FrameGeneration.NeedsUpdatedDriver");
-    let init_result = map.get_i32(c"FrameGeneration.FeatureInitResult");
-    let driver = (map.get_u32(c"FrameGeneration.MinDriverVersionMajor"), map.get_u32(c"FrameGeneration.MinDriverVersionMinor"));
-    let most = map.get_u32(c"DLSSG.MultiFrameCountMax");
-    // SAFETY: a map from the capability call, which the caller destroys.
-    unsafe { (ngx.destroy)(caps) };
-    if old_driver.is_some_and(|v| v != 0) {
-        return Err(format!("frame generation needs a newer driver (at least {:?}.{:?})", driver.0, driver.1));
-    }
-    if available != Some(1) {
-        let legacy_hint = if matches!(crate::mfg::arch(), crate::mfg::Arch::AmpereTuring)
-            && !crate::mfg::external_loaded()
-        {
-            "; RTX 20/30 lacks hardware DLSS Frame Generation — switch to FSR FG, XeSS FG, MVFG, or enable external MFG Unlocker with Streamline"
-        } else {
-            ""
-        };
-        return Err(format!(
-            "frame generation is not available (FrameGeneration.Available {available:?}, FeatureInitResult \
-             {}; the model nvngx_dlssg.dll is looked for in {}{legacy_hint})",
-            init_result_text(init_result),
-            models_place(crate::dlss::model_folder().is_some())
-        ));
-    }
-    if let Some(note) = count_note(most, crate::dlss::model_folder().is_some(), dlssg_version) {
-        tracing::info!("{note}");
-    }
-    crate::mfg::try_unlock_loaded_providers();
-    Ok(most.unwrap_or(1).clamp(1, MOST_GENERATED))
-}
-
-/// Where NGX looks for the model `nvngx_dlssg.dll`, as a message says it:
-/// `folder_named` is whether `LARP_DLSS_PATH` names a model folder
-/// (`crate::dlss::model_folder`); without one NGX has the program's own.
-fn models_place(folder_named: bool) -> &'static str {
-    let named = folder_named;
-    if named {
-        "the model folder LARP_DLSS_PATH"
-    } else {
-        "larp.exe's folder, as LARP_DLSS_PATH names no model folder"
-    }
-}
-
-/// What is said where NGX reports no maximum of generated frames and 1 is
-/// taken: `most` is its `DLSSG.MultiFrameCountMax`, none where it has none.
-/// Nothing where it reports one. `folder_named` is as for [`models_place`];
-/// `dlssg_version` gives what is said of the model's version
-/// ([`dlssg_version`]), and is asked only for a note.
-fn count_note(
-    most: Option<u32>,
-    folder_named: bool,
-    dlssg_version: impl FnOnce() -> String,
-) -> Option<String> {
-    most.is_none().then(|| {
-        format!(
-            "frame generation by DLSS: NGX reports no maximum number of generated frames \
-             (DLSSG.MultiFrameCountMax), so at most 1 is generated to each frame of the title (2x)\n  3x and 4x may \
-             need a newer nvngx_dlssg.dll in {}; {}",
-            models_place(folder_named),
-            dlssg_version()
-        )
-    })
-}
-
-/// The file version of a program file (a DLL), as its version resource
-/// holds it: major, minor, build and revision. Read from the resource's
-/// `VS_FIXEDFILEINFO`, found by its signature with the structure version
-/// 1.0 behind it (`verrsrc.h`); the signature alone is also in the code of
-/// a file that reads version resources itself.
-pub(crate) fn file_version(file: &[u8]) -> Option<[u16; 4]> {
-    // The signature, then the structure's version where the whole is sought.
-    let start = [0xFEEF_04BD_u32.to_le_bytes(), 0x0001_0000_u32.to_le_bytes()].concat();
-    let at = file.windows(start.len()).position(|w| w == start)?;
-    let u32_at = |at: usize| Some(u32::from_le_bytes(file.get(at..at + 4)?.try_into().ok()?));
-    let (most, least) = (u32_at(at + 8)?, u32_at(at + 12)?);
-    Some([
-        (most >> 16) as u16,
-        most as u16,
-        (least >> 16) as u16,
-        least as u16,
-    ])
-}
-
-/// What a message says of the version of DLSS frame generation's model,
-/// `nvngx_dlssg.dll`: `loaded` is the version of the file the process has
-/// loaded by that name, `in_folder` that of the file in the model folder.
-/// NGX may load a model from elsewhere (one it downloaded, under a name of
-/// its own), so only a loaded file's version is said to be the one in use.
-fn dlssg_version_said(loaded: Option<[u16; 4]>, in_folder: Option<[u16; 4]>) -> String {
-    let dotted = |v: [u16; 4]| format!("{}.{}.{}.{}", v[0], v[1], v[2], v[3]);
-    match (loaded, in_folder) {
-        (Some(version), _) => format!("the nvngx_dlssg.dll loaded is version {}", dotted(version)),
-        (None, Some(version)) => format!(
-            "the nvngx_dlssg.dll in the model folder is version {}; NGX may have loaded another",
-            dotted(version)
-        ),
-        (None, None) => {
-            "no nvngx_dlssg.dll is loaded by that name or in the model folder: its version is not known".to_owned()
-        }
-    }
-}
-
-/// [`dlssg_version_said`] of this process and its model folder; the
-/// folder's file is read only where none is loaded.
-fn dlssg_version() -> String {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
-    const FILE: &str = "nvngx_dlssg.dll";
-    let loaded = || {
-        let name: Vec<u16> = FILE.encode_utf16().chain(Some(0)).collect();
-        // SAFETY: a terminated name.
-        let module = unsafe { GetModuleHandleW(name.as_ptr()) };
-        if module.is_null() {
-            return None;
-        }
-        let mut path = [0u16; 1024];
-        // SAFETY: a module's handle and a buffer of the length given.
-        let length =
-            unsafe { GetModuleFileNameW(module, path.as_mut_ptr(), path.len() as u32) } as usize;
-        // The whole buffer: a path cut short.
-        let path = path
-            .get(..length)
-            .filter(|p| !p.is_empty() && p.len() < 1024)?;
-        file_version(&std::fs::read(std::ffi::OsString::from_wide(path)).ok()?)
-    };
-    let in_folder = || {
-        for folder in crate::dlss::model_folders() {
-            if let Ok(bytes) = std::fs::read(std::path::Path::new(&folder).join(FILE)) {
-                if let Some(v) = file_version(&bytes) {
-                    return Some(v);
-                }
-            }
-        }
-        None
-    };
-    let loaded = loaded();
-    let in_folder = if loaded.is_none() { in_folder() } else { None };
-    dlssg_version_said(loaded, in_folder)
-}
-
-#[cfg(test)]
-mod dlssg_version_tests {
-    use super::{count_note, dlssg_version, dlssg_version_said, file_version, models_place};
-
-    /// A `VS_FIXEDFILEINFO` up to its file version.
-    fn fixed(structure: u32, version: [u16; 4]) -> Vec<u8> {
-        let [major, minor, build, revision] = version.map(u32::from);
-        [
-            0xFEEF_04BD,
-            structure,
-            (major << 16) | minor,
-            (build << 16) | revision,
-        ]
-        .into_iter()
-        .flat_map(u32::to_le_bytes)
-        .collect()
-    }
-
-    #[test]
-    fn a_file_version_is_read_from_the_version_resource() {
-        let mut file = vec![0x4D, 0x5A, 0x90, 0x00, 0x03];
-        file.extend(fixed(0x0001_0000, [310, 2, 1, 0]));
-        file.extend([0u8; 16]);
-        assert_eq!(file_version(&file), Some([310, 2, 1, 0]));
-    }
-
-    /// The driver's `nvngx_dlssg.dll` 310.2.1 has the signature three times
-    /// in its code before its resource, each with other bytes behind it.
-    #[test]
-    fn the_signature_in_code_before_the_resource_is_passed_over() {
-        let mut file = fixed(0x00D8_850F, [442, 0, 18432, 0]);
-        file.extend([0xCC; 3]);
-        file.extend(fixed(0x0001_0000, [310, 9, 16, 0]));
-        assert_eq!(file_version(&file), Some([310, 9, 16, 0]));
-    }
-
-    #[test]
-    fn a_file_without_a_version_resource_has_no_version() {
-        assert_eq!(file_version(b"MZ, and nothing of a version"), None);
-        assert_eq!(file_version(&fixed(0x00D8_850F, [442, 0, 18432, 0])), None);
-        // The resource cut short of its version.
-        assert_eq!(
-            file_version(&fixed(0x0001_0000, [310, 2, 1, 0])[..12]),
-            None
-        );
-        assert_eq!(file_version(&[]), None);
-    }
-
-    #[test]
-    fn the_loaded_file_is_the_one_whose_version_is_said_to_be_in_use() {
-        let said = dlssg_version_said(Some([310, 2, 1, 0]), Some([310, 9, 16, 0]));
-        assert_eq!(said, "the nvngx_dlssg.dll loaded is version 310.2.1.0");
-    }
-
-    #[test]
-    fn the_folders_file_is_not_said_to_be_the_one_in_use() {
-        let said = dlssg_version_said(None, Some([310, 9, 16, 0]));
-        assert_eq!(
-            said,
-            "the nvngx_dlssg.dll in the model folder is version 310.9.16.0; NGX may have loaded another"
-        );
-    }
-
-    #[test]
-    fn no_file_found_is_said_so() {
-        let said = dlssg_version_said(None, None);
-        assert_eq!(
-            said,
-            "no nvngx_dlssg.dll is loaded by that name or in the model folder: its version is not known"
-        );
-    }
-
-    /// Whatever this process and its environment have, one of the three is said.
-    #[test]
-    fn something_is_said_of_this_process() {
-        let said = dlssg_version();
-        assert!(said.contains("nvngx_dlssg.dll"), "{said}");
-    }
-
-    #[test]
-    fn a_missing_most_count_is_noted_with_the_models_version() {
-        let note = count_note(None, true, || {
-            "the nvngx_dlssg.dll loaded is version 310.2.1.0".to_owned()
-        })
-        .expect("a note");
-        assert!(
-            note.contains("at most 1 is generated to each frame of the title (2x)"),
-            "{note}"
-        );
-        assert!(note.starts_with("frame generation by DLSS: "), "{note}");
-        assert!(note.contains("DLSSG.MultiFrameCountMax"), "{note}");
-        assert!(
-            note.contains("3x and 4x may need a newer nvngx_dlssg.dll"),
-            "{note}"
-        );
-        assert!(
-            note.ends_with(
-                "in the model folder LARP_DLSS_PATH; the nvngx_dlssg.dll loaded is version 310.2.1.0"
-            ),
-            "{note}"
-        );
-    }
-
-    #[test]
-    fn without_a_model_folder_the_note_names_the_programs_own() {
-        let note =
-            count_note(None, false, || "its version is not known".to_owned()).expect("a note");
-        assert!(
-            note.ends_with(
-                "nvngx_dlssg.dll in larp.exe's folder, as LARP_DLSS_PATH names no model folder; its version is not known"
-            ),
-            "{note}"
-        );
-        assert!(!note.contains("the model folder LARP_DLSS_PATH"), "{note}");
-    }
-
-    #[test]
-    fn the_models_place_is_the_folder_named_or_the_programs_own() {
-        assert_eq!(models_place(true), "the model folder LARP_DLSS_PATH");
-        assert_eq!(
-            models_place(false),
-            "larp.exe's folder, as LARP_DLSS_PATH names no model folder"
-        );
-    }
-
-    #[test]
-    fn a_most_count_ngx_reports_is_not_noted_and_no_file_is_read() {
-        for most in [1, 3] {
-            assert_eq!(
-                count_note(Some(most), true, || panic!("the version was asked for")),
-                None
-            );
-            assert_eq!(
-                count_note(Some(most), false, || panic!("the version was asked for")),
-                None
-            );
-        }
-    }
 }
 
 /// The most frames FSR generates to one of the title's, or why it is not
@@ -1056,8 +558,7 @@ fn available_ditto() -> Result<u32, String> {
     Ok(FSR_MOST)
 }
 
-/// What the layer's answer to the title's upscaler dispatch (DLSS's or
-/// FSR's) knows of the frame.
+/// What the layer's answer to the title's upscaler dispatch  knows of the frame.
 pub(crate) struct Dispatched {
     /// The title's depth and motion vector textures.
     pub depth: This,
@@ -1200,7 +701,6 @@ pub(crate) fn invalidate_inputs(boundary: bool) {
     let old = std::mem::take(&mut *pending);
     PENDING_ANY.store(false, Relaxed);
     let submitted = held(&SUBMITTED).take();
-    held(&SL_EARLIER).take();
     WATCHDOG_RESET_PENDING.store(true, Release);
     TRIM.store(true, Release);
     drop(pending);
@@ -1349,7 +849,7 @@ fn carry_reset<T>(
 
 fn wants_inputs() -> bool {
     generated_each() != 0
-        || ((native_armed() || crate::slfg::live()) && asked() != 0)
+        || (native_armed() && asked() != 0)
         || shared_inputs()
 }
 
@@ -1364,11 +864,11 @@ fn capture_epoch() -> Option<u64> {
 
 // Since the last report.
 /// By generator ([`Generator::index`]).
-static GENERATED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static GENERATED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static PRESENTED: AtomicU64 = AtomicU64::new(0);
 static TITLE_FRAMES: AtomicU64 = AtomicU64::new(0);
 /// By generator.
-static FAILED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static FAILED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static NO_INPUTS: AtomicU64 = AtomicU64::new(0);
 static NO_CAMERA: AtomicU64 = AtomicU64::new(0);
 static STEPPED_ASIDE: AtomicU64 = AtomicU64::new(0);
@@ -1378,7 +878,7 @@ static DROPPED: AtomicU64 = AtomicU64::new(0);
 static COPIED: AtomicU64 = AtomicU64::new(0);
 static UNSUBMITTED: AtomicU64 = AtomicU64::new(0);
 /// Since the start; by generator.
-static FEATURES: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static FEATURES: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static COPIES_MADE: AtomicU64 = AtomicU64::new(0);
 static COPIES_REFUSED: AtomicU64 = AtomicU64::new(0);
 
@@ -1544,7 +1044,7 @@ pub(crate) const CARD_INPUTS: &str = "layer: frame generation's copies of depth 
 /// `title_list`: the frame's depth and motion vectors are copied where the
 /// dispatch stands, and its camera is read.
 pub(crate) fn dispatched(list: &HostList, title_list: This, d: &Dispatched) {
-    // Streamline (`crate::slfg`) and Intel XeSS FG (`crate::xefg`) tag the same copies.
+    // Intel XeSS FG (`crate::xefg`) tags the same copies.
     let Some(epoch) = capture_epoch() else {
         return;
     };
@@ -2114,50 +1614,22 @@ struct Made {
     /// The pictures' width, height and format.
     picture: (u32, u32, i32),
     render: [u32; 2],
-    /// FSR's creation flags ([`crate::fsrfg::flags`]); 0 for DLSS.
+    /// FSR's creation flags ([`crate::fsrfg::flags`]); 0 for MVFG.
     flags: u32,
 }
 
-/// A generator's feature: NGX's, or AMD's context.
+/// A generator's context.
 struct Feature {
     of: Of,
     made_for: Made,
 }
 
 enum Of {
-    Ngx(NgxFeature),
     Fsr(crate::fsrfg::Context),
     Mvfg(crate::mvfg::Context),
 }
 
-/// NGX's feature and the map it is evaluated with.
-struct NgxFeature {
-    handle: usize,
-    params: usize,
-}
-
-static NGX_FEATURE_VRAM_BYTES: AtomicU64 = AtomicU64::new(0);
-static LAST_NGX_ERROR: AtomicU32 = AtomicU32::new(0);
 static NATIVE_TAG_DROPS: AtomicU64 = AtomicU64::new(0);
-static NATIVE_REARMS: AtomicU64 = AtomicU64::new(0);
-
-impl Drop for NgxFeature {
-    fn drop(&mut self) {
-        NGX_FEATURE_VRAM_BYTES.store(0, Relaxed);
-        let Some(ngx) = crate::dlss::ngx() else { return };
-        let _held = crate::dlss::lock();
-        // SAFETY: a handle and a map from the core; every list of ours that
-        // evaluated the feature has run ([`Presenting::retire`], or waited
-        // for when frame generation goes off: [`switch`]).
-        unsafe {
-            let result = (ngx.release)(self.handle as *mut c_void);
-            if !succeeded(result) {
-                tracing::warn!(result = %result_text(result), "DLSS frame generation: the feature could not be released");
-            }
-            (ngx.destroy)(self.params as *mut Params);
-        }
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Shown {
@@ -2213,7 +1685,6 @@ fn reuse_by(present: Instant, interval: Duration, step: Duration) -> Instant {
 struct Batch {
     pictures: Arc<Pictures>,
     eval: u64,
-    reflex_frame: u64,
     present: u64,
     last: u32,
     step: Duration,
@@ -2295,7 +1766,6 @@ struct Presenting {
     /// The last frame's camera, if the frame before this one was generated to.
     earlier: Option<View>,
     earlier_source: CameraSource,
-    anchor: Option<[f64; 3]>,
     /// Active configured multiplier/generator from `switch()`, preserved across Map-screen pauses.
     configured_each: u32,
     configured_generator: Option<Generator>,
@@ -2313,18 +1783,11 @@ struct Presenting {
     /// The time between the title's last two presents.
     step: Duration,
     failures: u32,
-    /// True after a single transient `0xBAD0_0002` (`PlatformError`) evaluation
-    /// triggered a clean NGX feature recreate with `DLSSG.Reset = 1`.
-    platform_error_retried: bool,
 }
 
 // SAFETY: host objects that are free-threaded (a swap chain, a fence, lists
 // used by whoever holds the lock) and plain values.
 unsafe impl Send for Presenting {}
-// SAFETY: two integers that name NGX objects, used under `crate::dlss::lock`.
-unsafe impl Send for NgxFeature {}
-// SAFETY: as above.
-unsafe impl Sync for NgxFeature {}
 
 static PRESENTING: Mutex<Option<Presenting>> = Mutex::new(None);
 /// Set when a native FG toggle-off drain timed out and kept `PRESENTING` alive
@@ -2558,10 +2021,6 @@ fn own_list(host: &Host) -> windows::core::Result<OwnList> {
     }
 }
 
-fn reflex_frame_or_active(frame: u64) -> u64 {
-    if frame != 0 { frame } else { crate::reflex::active_present_frame() }
-}
-
 impl Presenting {
     fn new(
         host: &Host,
@@ -2603,7 +2062,6 @@ impl Presenting {
             interval: Duration::from_micros(33_333),
             earlier: None,
             earlier_source: CameraSource::Projection,
-            anchor: None,
             configured_each: 0,
             configured_generator: None,
             untagged_streak: 0,
@@ -2615,7 +2073,6 @@ impl Presenting {
             anew: true,
             step: Duration::from_micros(33_333),
             failures: 0,
-            platform_error_retried: false,
         })
     }
 
@@ -2714,7 +2171,6 @@ impl Presenting {
         &mut self,
         host: &Host,
         eval: u64,
-        frame_id: u64,
         record: impl FnOnce(&ID3D12GraphicsCommandList) -> bool,
     ) -> RunOutcome {
         if self.is_quarantined() {
@@ -2768,22 +2224,8 @@ impl Presenting {
                 RunOutcome::NotSubmitted
             }
             Ok(Some(cmd)) => {
-                if frame_id != 0 {
-                    crate::reflex::async_frame_marker(
-                        queue,
-                        frame_id,
-                        crate::reflex::AsyncKind::OutOfBandRenderSubmitStart,
-                    );
-                }
                 // SAFETY: closed, validated command list submitted on the owning queue.
                 unsafe { queue.ExecuteCommandLists(&[Some(cmd)]) };
-                if frame_id != 0 {
-                    crate::reflex::async_frame_marker(
-                        queue,
-                        frame_id,
-                        crate::reflex::AsyncKind::OutOfBandRenderSubmitEnd,
-                    );
-                }
                 // SAFETY: monotonic signal behind the submitted list on the owning queue.
                 let sig = unsafe { queue.Signal(&self.shown_fence, next) };
                 match sig {
@@ -2899,7 +2341,7 @@ impl Presenting {
     fn copy_and_present(&mut self, host: &Host, slot: usize, shown: Shown) {
         let Some(batch) = self.batches[slot].as_mut() else { return };
         let pictures = batch.pictures.clone();
-        let (eval, frame_id, present) = (batch.eval, reflex_frame_or_active(batch.reflex_frame), batch.present);
+        let (eval, present) = (batch.eval, batch.present);
         let warp_batch = batch.warp.take();
         let source = match shown {
             Shown::Kept => &pictures.kept,
@@ -3034,7 +2476,7 @@ impl Presenting {
             true
         };
         let run_outcome = if on_present_queue {
-            self.run_on_present_queue(host, eval, frame_id, &mut record)
+            self.run_on_present_queue(host, eval, &mut record)
         } else {
             self.run(host, 0, &mut record)
         };
@@ -3076,7 +2518,7 @@ impl Presenting {
                 self.warp_read = self.shown_sent;
             }
         }
-        self.present(host, on_present_queue, frame_id, staged.map(|s| (buffer, s)));
+        self.present(host, on_present_queue, staged.map(|s| (buffer, s)));
     }
 
     fn restore_warp(&mut self, slot: usize, warp: Option<WarpBatch>) {
@@ -3089,7 +2531,6 @@ impl Presenting {
         &self,
         host: &Host,
         on_present_queue: bool,
-        frame_id: u64,
         staged: Option<(ID3D12Resource, ID3D12Resource)>,
     ) -> bool {
         let _zone = larp_tracy::zone!("frame generation: swap chain Present");
@@ -3102,15 +2543,15 @@ impl Presenting {
                     return false;
                 };
                 let copied = host.with_queue(crate::queues::GRAPHICS, |g| {
-                    turn.copy_to_back_for(frame_id, &host.device, g, buffer, staging)
+                    turn.copy_to_back(&host.device, g, buffer, staging)
                 });
                 if !copied {
                     crate::pacing::unpaced!(warn, "frame generation: skipping Present after failed staging->backbuffer copy");
                     return false;
                 }
             }
-            // SAFETY: current buffer was written on PresentQueue (either directly or via copy_to_back_for).
-            let hr = turn.present_swap_chain_for(frame_id, || unsafe {
+            // SAFETY: current buffer was written on PresentQueue (either directly or via copy_to_back).
+            let hr = turn.present_swap_chain(|| unsafe {
                 self.swap_chain.Present(sync_interval, flags)
             });
             crate::host::presented(hr);
@@ -3280,20 +2721,16 @@ fn pictures_vram_bytes(p: &Pictures) -> u64 {
     pic_bytes.saturating_add(over_bytes)
 }
 
-/// Makes the feature `made` names (NGX's on `list`).
+/// Makes the context `made` names.
 #[inline(never)]
-fn make_feature(list: &ID3D12GraphicsCommandList, made: Made) -> Result<Feature, MakeFailed> {
+fn make_feature(made: Made) -> Result<Feature, MakeFailed> {
     let _zone = larp_tracy::zone!("frame generation: make the feature");
     let (picture, render) = (made.picture, made.render);
     // (What the feature takes of the card is in no pool of the account:
     // the system's figures around its making say it.)
     let host = crate::host::host();
     let before = host.map_or([None; 2], |host| host.feature_video_memory());
-    let local_vram_before = host
-        .and_then(|h| h.video_memory_segments()[0])
-        .map(|s| s[1]);
     let of = match made.generator {
-        Generator::Dlss => make_ngx(list, picture, render).map(Of::Ngx),
         generator @ (Generator::Fsr | Generator::Ditto) => match crate::fsrfg::Context::make(
             generator.library(),
             [picture.0, picture.1],
@@ -3329,23 +2766,8 @@ fn make_feature(list: &ID3D12GraphicsCommandList, made: Made) -> Result<Feature,
         host.log_feature_video_memory("frame_generation", before);
     }
     let of = of?;
-    if matches!(&of, Of::Ngx(_)) {
-        let local_vram_after = host
-            .and_then(|h| h.video_memory_segments()[0])
-            .map(|s| s[1]);
-        let measured = local_vram_before
-            .zip(local_vram_after)
-            .map_or(0, |(b, a)| a.saturating_sub(b));
-        NGX_FEATURE_VRAM_BYTES.store(measured, Relaxed);
-    }
     FEATURES[made.generator.index()].fetch_add(1, Relaxed);
     match &of {
-        Of::Ngx(_) => tracing::info!(
-            picture = format_args!("{}x{} format {}", picture.0, picture.1, picture.2),
-            render = format_args!("{}x{}", render[0], render[1]),
-            generated_each = generated_each(),
-            "DLSS frame generation: feature made"
-        ),
         Of::Fsr(context) => {
             if made.generator == Generator::Fsr {
                 *held(&FSR_RUNS) = Some(context.provider.clone());
@@ -3371,268 +2793,16 @@ fn make_feature(list: &ID3D12GraphicsCommandList, made: Made) -> Result<Feature,
     Ok(Feature { of, made_for: made })
 }
 
-/// Makes NGX's feature on `list` for pictures of `picture` and inputs of
-/// `render`.
-#[inline(never)]
-fn make_ngx(list: &ID3D12GraphicsCommandList, picture: (u32, u32, i32), render: [u32; 2]) -> Result<NgxFeature, MakeFailed> {
-    let ngx = crate::dlss::ngx().ok_or(MakeFailed::Refused)?;
-    let _held = crate::dlss::lock();
-    let mut params = std::ptr::null_mut();
-    // SAFETY: the export; it writes the map's pointer.
-    let result = unsafe { (ngx.allocate)(&mut params) };
-    if !succeeded(result) || params.is_null() {
-        tracing::error!(result = %result_text(result), "DLSS frame generation: no parameter map");
-        return Err(MakeFailed::Refused);
-    }
-    let map = Map { params, layout: ngx.layout };
-    map.set_u32(c"CreationNodeMask", 1);
-    map.set_u32(c"VisibilityNodeMask", 1);
-    map.set_i32(c"FreeMemOnReleaseFeature", 1);
-    map.set_u32(c"Width", picture.0);
-    map.set_u32(c"Height", picture.1);
-    map.set_u32(c"DLSSG.BackbufferFormat", picture.2 as u32);
-    map.set_u32(c"DLSSG.InternalWidth", render[0]);
-    map.set_u32(c"DLSSG.InternalHeight", render[1]);
-    map.set_u32(c"DLSSG.DynamicResolution", 1);
-    crate::mfg::try_unlock_loaded_providers();
-    let mut handle = std::ptr::null_mut();
-    // SAFETY: an open list of ours, a map of the core's and its out pointer.
-    let result = unsafe { (ngx.create)(list.as_raw(), NGX_FEATURE_FRAME_GENERATION, params, &mut handle) };
-    crate::mfg::try_unlock_loaded_providers();
-    if !succeeded(result) || handle.is_null() {
-        LAST_NGX_ERROR.store(if !succeeded(result) { result } else { NGX_FAIL_PLATFORM_ERROR }, Relaxed);
-        // SAFETY: a map from `allocate`.
-        unsafe { (ngx.destroy)(params) };
-        tracing::error!(
-            result = %result_text(result),
-            picture = format_args!("{}x{} format {}", picture.0, picture.1, picture.2),
-            render = format_args!("{}x{}", render[0], render[1]),
-            "DLSS frame generation: the feature could not be made; the title's frames are presented as they are"
-        );
-        if result == NGX_FAIL_PLATFORM_ERROR {
-            tracing::warn!(
-                result = %result_text(result),
-                "DLSS frame generation: NGX returned 0xbad00002 (PlatformError); {PLATFORM_ERROR_HINT}"
-            );
-            let failed = platform_create_failure(PLATFORM_CREATE_FAILS.fetch_add(1, Relaxed) + 1);
-            if failed == MakeFailed::Refused {
-                give_up(
-                    Generator::Dlss,
-                    format_args!("NGX would not make the feature ({})", result_text(result)),
-                    || Some(PLATFORM_ERROR_HINT.to_owned()),
-                );
-            }
-            return Err(failed);
-        } else if refused_at_any_size(result) {
-            give_up(
-                Generator::Dlss,
-                format_args!("NGX would not make the feature ({})", result_text(result)),
-                || {
-                    to_try(
-                        Generator::Dlss,
-                        crate::dlss::model_folder().is_some(),
-                        dlssg_version,
-                    )
-                },
-            );
-        }
-        return Err(MakeFailed::Refused);
-    }
-    PLATFORM_CREATE_FAILS.store(0, Relaxed);
-    LAST_NGX_ERROR.store(0, Relaxed);
-    Ok(NgxFeature { handle: handle as usize, params: params as usize })
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MakeFailed {
     Refused,
     Transient,
 }
 
-fn platform_create_failure(consecutive: u32) -> MakeFailed {
-    if repeated_platform_create_failure(consecutive) {
-        MakeFailed::Refused
-    } else {
-        MakeFailed::Transient
-    }
-}
-
 fn remember_refusal(refused: &mut Option<Made>, wanted: Made, failed: MakeFailed) {
     if failed == MakeFailed::Refused {
         *refused = Some(wanted);
     }
-}
-
-const NGX_FAIL_PLATFORM_ERROR: u32 = 0xBAD0_0002;
-const PLATFORM_ERROR_HINT: &str =
-    "check Windows Hardware-Accelerated GPU Scheduling (HAGS) is enabled and no conflicting overlay/hook is intercepting NvAPI/D3D12";
-static PLATFORM_CREATE_FAILS: AtomicU32 = AtomicU32::new(0);
-
-#[inline]
-fn repeated_platform_create_failure(consecutive: u32) -> bool {
-    consecutive >= 2
-}
-
-#[inline]
-fn should_recreate_on_eval_platform_error(result: Option<u32>, already_retried: bool) -> bool {
-    result == Some(NGX_FAIL_PLATFORM_ERROR) && !already_retried
-}
-
-/// Whether NGX's `result` for making the frame generation feature says this
-/// system cannot run it at any size or format (`FeatureNotSupported`,
-/// `FeatureNotFound`): then it is given up for the run, where other refusals
-/// are kept for the pictures they were for, as other ones may be made.
-fn refused_at_any_size(result: u32) -> bool {
-    matches!(result, 0xBAD0_0001 | 0xBAD0_0004)
-}
-
-/// What one of NGX's evaluations is told, besides its index.
-struct Evaluation<'a> {
-    feature: &'a NgxFeature,
-    pictures: &'a Pictures,
-    inputs: &'a Inputs,
-    view: &'a View,
-    camera_pos: [f32; 3],
-    clip_to_earlier: [[f32; 4]; 4],
-    earlier_to_clip: [[f32; 4]; 4],
-    reset: bool,
-    count: u32,
-    input_picture: &'a ID3D12Resource,
-    /// Optional separate HUD-less tag for NGX's own recomposition.
-    hudless: Option<&'a ID3D12Resource>,
-    /// Optional verified straight-alpha SDR UI plane (`LARP_FG_UI_ALPHA=1`).
-    ui: Option<&'a ID3D12Resource>,
-}
-
-/// Direct NGX uses signed pixel scales. Streamline normalizes separately.
-fn ngx_motion_params(
-    vectors_scale: [f32; 2],
-    vectors_size: [u32; 2],
-    jitter: [f32; 2],
-) -> [(&'static std::ffi::CStr, f32); 4] {
-    let [mvec_x, mvec_y] = [0, 1].map(|i| {
-        if vectors_scale[i] == 0.0 { vectors_size[i] as f32 } else { vectors_scale[i] }
-    });
-    [
-        (c"DLSSG.JitterOffsetX", jitter[0]),
-        (c"DLSSG.JitterOffsetY", jitter[1]),
-        (c"DLSSG.MvecScaleX", mvec_x),
-        (c"DLSSG.MvecScaleY", mvec_y),
-    ]
-}
-
-/// RGB10 carries PQ only when the swap chain is presenting HDR10.
-fn ngx_color_buffers_hdr(format: DXGI_FORMAT, hdr_active: bool) -> bool {
-    format == DXGI_FORMAT_R16G16B16A16_FLOAT || (format == DXGI_FORMAT_R10G10B10A2_UNORM && hdr_active)
-}
-
-#[cfg(test)]
-#[test]
-fn ngx_color_buffers_hdr_distinguishes_hdr10_from_sdr_rgb10() {
-    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
-
-    assert!(ngx_color_buffers_hdr(DXGI_FORMAT_R10G10B10A2_UNORM, true));
-    assert!(!ngx_color_buffers_hdr(DXGI_FORMAT_R10G10B10A2_UNORM, false));
-    assert!(ngx_color_buffers_hdr(DXGI_FORMAT_R16G16B16A16_FLOAT, false));
-    assert!(ngx_color_buffers_hdr(DXGI_FORMAT_R16G16B16A16_FLOAT, true));
-    assert!(!ngx_color_buffers_hdr(DXGI_FORMAT_R8G8B8A8_UNORM, true));
-    assert!(!ngx_color_buffers_hdr(DXGI_FORMAT_R8G8B8A8_UNORM, false));
-}
-
-/// Evaluates NGX's generated frame `index` (from 1) on `list`; the result
-/// code.
-fn evaluate(list: &ID3D12GraphicsCommandList, e: &Evaluation, index: u32) -> u32 {
-    let Some(ngx) = crate::dlss::ngx() else { return 0xBAD0_0000 };
-    let map = Map { params: e.feature.params as *mut Params, layout: ngx.layout };
-    let (inputs, view) = (e.inputs, e.view);
-    let to_clip = single(&view.to_clip);
-    let from_clip = single(&view.from_clip);
-    let identity = single(&[[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]);
-    let [right, up, forward, _] = view.axes();
-    let at = e.camera_pos;
-    let _held = crate::dlss::lock();
-    map.set_resource(c"DLSSG.Backbuffer", e.input_picture.as_raw());
-    map.set_resource(c"DLSSG.MVecs", inputs.copies.vectors.as_raw());
-    map.set_resource(c"DLSSG.Depth", inputs.copies.depth.as_raw());
-    map.set_resource(
-        c"DLSSG.HUDLess",
-        e.hudless.map_or(std::ptr::null_mut(), |t| t.as_raw() as *mut c_void),
-    );
-    map.set_resource(
-        c"DLSSG.UI",
-        e.ui.map_or(std::ptr::null_mut(), |t| t.as_raw() as *mut c_void),
-    );
-    map.set_resource(c"DLSSG.UIAlpha", std::ptr::null_mut());
-    map.set_resource(c"DLSSG.BidirectionalDistortionField", std::ptr::null_mut());
-    map.set_resource(c"DLSSG.OutputInterpolated", e.pictures.generated[index as usize - 1].as_raw());
-    map.set_resource(c"DLSSG.OutputReal", std::ptr::null_mut());
-    map.set_resource(c"DLSSG.OutputDisableInterpolation", std::ptr::null_mut());
-    map.set_u32(c"DLSSG.MultiFrameCount", e.count);
-    map.set_u32(c"DLSSG.MultiFrameIndex", index);
-    map.set_pointer(c"DLSSG.CameraViewToClip", to_clip.as_ptr().cast());
-    map.set_pointer(c"DLSSG.ClipToCameraView", from_clip.as_ptr().cast());
-    map.set_pointer(c"DLSSG.ClipToLensClip", identity.as_ptr().cast());
-    map.set_pointer(c"DLSSG.ClipToPrevClip", e.clip_to_earlier.as_ptr().cast());
-    map.set_pointer(c"DLSSG.PrevClipToClip", e.earlier_to_clip.as_ptr().cast());
-    for (name, value) in ngx_motion_params(inputs.vectors_scale, inputs.vectors_size, inputs.jitter) {
-        map.set_f32(name, value);
-    }
-    map.set_f32(c"DLSSG.CameraPinholeOffsetX", 0.0);
-    map.set_f32(c"DLSSG.CameraPinholeOffsetY", 0.0);
-    for (names, v) in [
-        ([c"DLSSG.CameraPosX", c"DLSSG.CameraPosY", c"DLSSG.CameraPosZ"], at),
-        ([c"DLSSG.CameraUpX", c"DLSSG.CameraUpY", c"DLSSG.CameraUpZ"], up),
-        ([c"DLSSG.CameraRightX", c"DLSSG.CameraRightY", c"DLSSG.CameraRightZ"], right),
-        ([c"DLSSG.CameraFwdX", c"DLSSG.CameraFwdY", c"DLSSG.CameraFwdZ"], forward),
-    ] {
-        for (name, value) in names.into_iter().zip(v) {
-            map.set_f32(name, value);
-        }
-    }
-    map.set_f32(c"DLSSG.CameraNear", view.near);
-    map.set_f32(c"DLSSG.CameraFar", view.far);
-    map.set_f32(c"DLSSG.CameraFOV", view.fov);
-    map.set_f32(c"DLSSG.CameraAspectRatio", view.aspect);
-    map.set_u32(
-        c"DLSSG.ColorBuffersHDR",
-        u32::from(ngx_color_buffers_hdr(DXGI_FORMAT(e.pictures.made_for.2), crate::hdr::hdr_active())),
-    );
-    map.set_u32(c"DLSSG.DepthInverted", u32::from(inputs.depth_inverted));
-    map.set_u32(c"DLSSG.CameraMotionIncluded", 1);
-    map.set_u32(c"DLSSG.Reset", u32::from(e.reset && index == 1));
-    map.set_u32(c"DLSSG.NotRenderingGameFrames", 0);
-    map.set_u32(c"DLSSG.OrthoProjection", 0);
-    map.set_u32(c"DLSSG.MvecDilated", 0);
-    map.set_u32(c"DLSSG.MvecJittered", u32::from(inputs.vectors_jittered));
-    map.set_u32(c"DLSSG.MenuDetectionEnabled", 0);
-    // The title's textures may be larger than the part a frame uses.
-    for (base, size, used) in [
-        ([c"DLSSG.MVecsSubrectBaseX", c"DLSSG.MVecsSubrectBaseY"], [c"DLSSG.MVecsSubrectWidth", c"DLSSG.MVecsSubrectHeight"], inputs.vectors_size),
-        ([c"DLSSG.DepthSubrectBaseX", c"DLSSG.DepthSubrectBaseY"], [c"DLSSG.DepthSubrectWidth", c"DLSSG.DepthSubrectHeight"], inputs.render),
-    ] {
-        map.set_u32(base[0], 0);
-        map.set_u32(base[1], 0);
-        map.set_u32(size[0], used[0]);
-        map.set_u32(size[1], used[1]);
-    }
-    // SAFETY: an open list of ours, a live feature and its map; the
-    // matrices the map points to live until the call returns.
-    unsafe { (ngx.evaluate)(list.as_raw(), e.feature.handle as *const c_void, map.params, std::ptr::null()) }
-}
-
-/// Why a generation failed where NGX's evaluation returned the failure
-/// `result`.
-fn evaluation_failure(result: u32) -> String {
-    format!("an evaluation returned {}", result_text(result))
-}
-
-#[cfg(test)]
-#[test]
-fn a_failed_evaluation_names_its_result() {
-    assert!(
-        evaluation_failure(0xBAD0_0005)
-            .starts_with("an evaluation returned 0xbad00005 (InvalidParameter: ")
-    );
 }
 
 #[test]
@@ -3648,53 +2818,38 @@ fn a_first_create_time_platform_error_is_retried_and_the_second_disables() {
     assert_eq!(other, Some(wanted));
 }
 
-#[test]
-fn ngx_platform_error_recreates_once_and_disables_on_repeated_create_failure() {
-    assert!(!repeated_platform_create_failure(1));
-    assert!(repeated_platform_create_failure(2));
-    assert!(should_recreate_on_eval_platform_error(Some(NGX_FAIL_PLATFORM_ERROR), false));
-    assert!(!should_recreate_on_eval_platform_error(Some(NGX_FAIL_PLATFORM_ERROR), true));
-    assert!(!should_recreate_on_eval_platform_error(Some(0xBAD0_0005), false));
-    assert!(!should_recreate_on_eval_platform_error(None, false));
-}
-
 /// A plane the title lays over its picture (a title texture's host copy)
 /// and the format it is read in.
 pub(crate) type Over<'a> = (&'a crate::resource::HostTexture, DXGI_FORMAT);
 
 /// `generator` goes off at the title's next present ([`switch`]) and stays
 /// off: what failed would fail again.
-///
-/// `to_try` gives what the player can do about it, if anything; it is asked
-/// only where this is the call that gives the generator up.
 #[inline(never)]
 fn give_up(
     generator: Generator,
     why: std::fmt::Arguments,
-    to_try: impl FnOnce() -> Option<String>,
 ) {
     let why = why.to_string();
     if GAVE_UP[generator.index()].set(why.clone()).is_ok() {
         let named = ASKED_GENERATOR.load(Relaxed) != 0;
         tracing::error!(
             "{}",
-            give_up_line(generator, &why, named, to_try().as_deref())
+            give_up_line(generator, &why, named)
         );
     }
 }
 
 /// The line that says `generator` is given up for the run: why, what
 /// follows (`named`: a generator was asked for by name, so no other takes
-/// over) and, on a line of its own, what to try.
-fn give_up_line(generator: Generator, why: &str, named: bool, to_try: Option<&str>) -> String {
+/// over).
+fn give_up_line(generator: Generator, why: &str, named: bool) -> String {
     let after = if named {
         "the title's frames are presented as they are"
     } else {
-        "the other generator takes over where it can"
+        "another generator can be chosen in the layer's menu"
     };
-    let to_try = to_try.map_or(String::new(), |what| format!("\n  to try: {what}"));
     format!(
-        "{} frame generation is off for the rest of the run: {why}; {after}{to_try}",
+        "{} frame generation is off for the rest of the run: {why}; {after}",
         generator.name()
     )
 }
@@ -3709,27 +2864,6 @@ fn gives_up(failures: u32) -> bool {
 /// for `why`.
 fn failures_in_a_row(why: &str) -> String {
     format!("{FAILURES_TO_GIVE_UP} generations failed in a row, the last: {why}")
-}
-
-/// What a player can try once `generator` is given up after failed
-/// generations: for DLSS, whose failures are NGX's refusals, another model
-/// or another generator. `folder_named` is as for [`models_place`];
-/// `dlssg_version` gives what is said of the model's version
-/// ([`dlssg_version`]), and is asked only for DLSS.
-fn to_try(
-    generator: Generator,
-    folder_named: bool,
-    dlssg_version: impl FnOnce() -> String,
-) -> Option<String> {
-    (generator == Generator::Dlss).then(|| {
-        format!(
-            "another version of nvngx_dlssg.dll in {} ({}), or another generator: \
-             LARP_FRAME_GENERATOR=fsr, mvfg or ditto, or the layer's menu (with none named, FSR takes over where it \
-             can)",
-            models_place(folder_named),
-            dlssg_version()
-        )
-    })
 }
 
 #[cfg(test)]
@@ -3756,55 +2890,6 @@ mod give_up_tests {
     }
 
     #[test]
-    fn what_to_try_is_said_for_dlss_with_the_models_version_and_the_other_generators() {
-        let said = to_try(Generator::Dlss, true, || {
-            "the nvngx_dlssg.dll loaded is version 310.2.1.0".to_owned()
-        })
-        .expect("advice");
-        assert!(
-            said.starts_with(
-                "another version of nvngx_dlssg.dll in the model folder LARP_DLSS_PATH (the nvngx_dlssg.dll loaded \
-                 is version 310.2.1.0), or another generator"
-            ),
-            "{said}"
-        );
-        assert!(
-            said.contains("with none named, FSR takes over where it can"),
-            "{said}"
-        );
-        assert!(
-            said.contains("LARP_FRAME_GENERATOR=fsr, mvfg or ditto"),
-            "{said}"
-        );
-    }
-
-    #[test]
-    fn without_a_model_folder_what_to_try_names_the_programs_own() {
-        let said = to_try(Generator::Dlss, false, || {
-            "its version is not known".to_owned()
-        })
-        .expect("advice");
-        assert!(
-            said.starts_with(
-                "another version of nvngx_dlssg.dll in larp.exe's folder, as LARP_DLSS_PATH names no model folder (its \
-                 version is not known), or another generator"
-            ),
-            "{said}"
-        );
-    }
-
-    #[test]
-    fn nothing_to_try_is_said_for_the_other_generators_and_no_file_is_read() {
-        for generator in [Generator::Fsr, Generator::Mvfg, Generator::Ditto] {
-            assert_eq!(
-                to_try(generator, true, || panic!("the version was asked for")),
-                None,
-                "{generator:?}"
-            );
-        }
-    }
-
-    #[test]
     fn the_line_says_the_generator_why_and_what_follows() {
         assert_eq!(
             give_up_line(Generator::Fsr, "no fence", false, None),
@@ -3816,22 +2901,6 @@ mod give_up_tests {
         );
     }
 
-    #[test]
-    fn what_to_try_is_on_a_second_indented_line() {
-        let line = give_up_line(
-            Generator::Dlss,
-            "8 failed, the last: 0xbad00005",
-            true,
-            Some("another model"),
-        );
-        let lines: Vec<&str> = line.lines().collect();
-        assert_eq!(lines.len(), 2, "{line}");
-        assert!(
-            lines[0].contains("0xbad00005") && lines[0].ends_with("presented as they are"),
-            "{line}"
-        );
-        assert_eq!(lines[1], "  to try: another model");
-    }
 }
 
 /// Inputs gathered so far are let go: no present takes them.
@@ -3882,41 +2951,6 @@ const fn step_untagged(paused: bool, each: u32, streak: u32, grace: u32) -> (boo
     (now_paused, next_streak, !paused)
 }
 
-/// Returns the backing depth allocation extent `[w, h]` (clamped `>= render`) so
-/// Dynamic Resolution Scaling (DRS) subrect variations evaluate via
-/// `DLSSG.DynamicResolution = 1` + `DepthSubrectWidth/Height` without recreating
-/// an ~800 MB `NgxFeature` every frame.
-const fn backing_render_extent(render: [u32; 2], depth_made_for: (u64, u32, i32)) -> [u32; 2] {
-    let bw = if depth_made_for.0 > u32::MAX as u64 {
-        u32::MAX
-    } else {
-        depth_made_for.0 as u32
-    };
-    let w = if bw > render[0] { bw } else { render[0] };
-    let h = if depth_made_for.1 > render[1] { depth_made_for.1 } else { render[1] };
-    [w, h]
-}
-
-fn ngx_status_token(code: u32) -> String {
-    match code {
-        0 | 1 => "ok".to_owned(),
-        0xBAD0_0001 => "FeatureNotSupported(0xbad00001)".to_owned(),
-        0xBAD0_0002 => "PlatformError(0xbad00002)".to_owned(),
-        0xBAD0_0003 => "FeatureAlreadyExists(0xbad00003)".to_owned(),
-        0xBAD0_0004 => "FeatureNotFound(0xbad00004)".to_owned(),
-        0xBAD0_0005 => "InvalidParameter(0xbad00005)".to_owned(),
-        0xBAD0_0006 => "ScratchBufferTooSmall(0xbad00006)".to_owned(),
-        0xBAD0_0007 => "NotInitialized(0xbad00007)".to_owned(),
-        0xBAD0_0008 | 0xBAD0_000E => format!("UnsupportedFormat(0x{code:08x})"),
-        0xBAD0_0009 => "RWFlagMissing(0xbad00009)".to_owned(),
-        0xBAD0_000A => "MissingInput(0xbad0000a)".to_owned(),
-        0xBAD0_000B => "UnableToInitializeFeature(0xbad0000b)".to_owned(),
-        0xBAD0_000C => "OutOfDate(0xbad0000c)".to_owned(),
-        0xBAD0_000D => "OutOfGPUMemory(0xbad0000d)".to_owned(),
-        _ => format!("NgxError(0x{code:08x})"),
-    }
-}
-
 static NATIVE_FG_WIN_REAL: AtomicU64 = AtomicU64::new(0);
 static NATIVE_FG_WIN_PLAIN: AtomicU64 = AtomicU64::new(0);
 static NATIVE_FG_LAST_PRESENTED: AtomicU64 = AtomicU64::new(0);
@@ -3960,17 +2994,11 @@ fn maybe_emit_native_fg_state(
     let paced_delta = cur_presented.saturating_sub(prev_presented);
     let total_presented = paced_delta.saturating_add(plain).max(real);
     let backend = match generator {
-        Generator::Dlss => "ngx",
         Generator::Fsr => "fsr",
         Generator::Mvfg => "mvfg",
         Generator::Ditto => "ditto",
     };
-    let last_err = if generator == Generator::Dlss { LAST_NGX_ERROR.load(Relaxed) } else { 0 };
-    let status_owned;
-    let status_str = if last_err != 0 && !succeeded(last_err) {
-        status_owned = ngx_status_token(last_err);
-        status_owned.as_str()
-    } else if GAVE_UP[generator.index()].get().is_some() {
+    let status_str = if GAVE_UP[generator.index()].get().is_some() {
         "given_up"
     } else if paused_no_inputs {
         "paused_no_inputs"
@@ -3979,30 +3007,21 @@ fn maybe_emit_native_fg_state(
     } else {
         "off"
     };
-    let eff_mult = if !paused_no_inputs && active_each > 0 && (last_err == 0 || succeeded(last_err)) {
+    let eff_mult = if !paused_no_inputs && active_each > 0 {
         active_each + 1
     } else {
         1
     };
-    let vram_bytes = NGX_FEATURE_VRAM_BYTES
-        .load(Relaxed)
-        .saturating_add(pictures_bytes)
+    let vram_bytes = pictures_bytes
         .saturating_add(input_copies_vram_bytes())
         .saturating_add(crate::hudless::estimated_vram_bytes());
-    let snap = crate::slfg::abi::FgStateSnapshot {
-        backend,
-        req_mult: if asked_raw > 0 { asked_raw + 1 } else { 1 },
-        eff_mult,
-        presented_per_real: (total_presented as f64) / (real as f64),
-        status: status_str,
-        vram_est_mib: vram_bytes / (1024 * 1024),
-        tag_drops: NATIVE_TAG_DROPS.load(Relaxed),
-        watchdog_rearms: NATIVE_REARMS.load(Relaxed),
-        ui_recomp: false,
-        ui_tagged: 0,
-        ui_missing: 0,
-    };
-    tracing::info!("{}", crate::slfg::abi::format_fg_state_line(&snap));
+    let requested = if asked_raw > 0 { asked_raw + 1 } else { 1 };
+    tracing::info!(
+        "fg_state backend={backend} req_mult={requested} eff_mult={eff_mult} presented_per_real={:.2} status={status_str} vram_est_mib={} tag_drops={}",
+        total_presented as f64 / real as f64,
+        vram_bytes / (1024 * 1024),
+        NATIVE_TAG_DROPS.load(Relaxed),
+    );
 }
 
 /// Takes up `wanted`, the generator and count asked for, at this present
@@ -4048,8 +3067,6 @@ fn switch(
             PENDING_RETIRE.store(false, Relaxed);
         }
         NATIVE_ARMED.store(false, Relaxed);
-        NGX_FEATURE_VRAM_BYTES.store(0, Relaxed);
-        LAST_NGX_ERROR.store(0, Relaxed);
         set_generated_each(0);
         RUNNING.store(0, Relaxed);
         forget_inputs();
@@ -4086,7 +3103,7 @@ fn switch(
             // Of frames before it was on, and maybe of one long before.
             forget_inputs();
             let Some(mut made) = Presenting::new(host, swap_chain, present_queue.cloned(), window) else {
-                give_up(generator, format_args!("no fence"), || None);
+                give_up(generator, format_args!("no fence"));
                 return 0;
             };
             made.configured_each = wanted;
@@ -4365,16 +3382,12 @@ fn present_frame(
     }
     let failed = &FAILED[generator.index()];
     let picture = (size[0], size[1], format.0);
-    let feature_render = match generator {
-        Generator::Dlss => backing_render_extent(inputs.render, inputs.copies.made_for[0]),
-        _ => inputs.render,
-    };
     let wanted = Made {
         generator,
         picture,
-        render: feature_render,
+        render: inputs.render,
         flags: match generator {
-            Generator::Dlss | Generator::Mvfg => 0,
+            Generator::Mvfg => 0,
             Generator::Fsr | Generator::Ditto => {
                 crate::fsrfg::flags(inputs.depth_inverted, inputs.vectors_jittered, inputs.vectors_at_output, format)
             }
@@ -4394,9 +3407,7 @@ fn present_frame(
     let Some(pictures) = p.pictures_for(slot, size, format, each as usize, over) else {
         give_up(
             generator,
-            format_args!("no textures for the generated frames"),
-            || None,
-        );
+            format_args!("no textures for the generated frames"));
         let out = aside(p, failed);
         drop(presenting);
         maybe_emit_native_fg_state(generator, asked_raw, each, false, cur_pic_bytes);
@@ -4465,13 +3476,9 @@ fn present_frame(
         }
     }
     let base_reset = p.anew || inputs.reset || p.earlier.is_none() || gap;
-    let earlier = p.earlier.filter(|_| source.reprojects_from(p.earlier_source));
-    let previous_source = p.earlier_source;
-    let previous_anchor = p.anchor;
-    let mut next_anchor = None;
     let mut feature = p.feature.clone().filter(|f| each != 0 && f.made_for == wanted);
-    // Drain and release any superseded `NgxFeature` BEFORE creating the replacement
-    // so two ~800 MB NGX heaps never overlap in VRAM (`FreeMemOnReleaseFeature = 1`).
+    // Drain and release a superseded context before making the next, so two
+    // never overlap in VRAM.
     if each != 0 && feature.is_none() && p.feature.is_some() {
         let drain = p.wait(Some(host));
         if drain == crate::present_queue::DrainOutcome::Drained {
@@ -4483,18 +3490,11 @@ fn present_frame(
     let mut made = None;
     // Why the generation failed, if it did.
     let mut failure: Option<String> = None;
-    let mut ngx_eval_error: Option<u32> = None;
     let swap_chain = p.swap_chain.as_raw();
     let frame_ms = p.step.as_secs_f32() * 1000.0;
     // The colour without the interface is only wanted where the interface is no
     // plane of the present ([`crate::hudless`]).
     let ordinary_hudless = hudless.as_deref().filter(|_| over.is_empty());
-    let opt_ui_plane = (!bare_used_allows_no_ui(warp_wanted)
-        && crate::hudless::native_ui_alpha_enabled()
-        && !crate::hdr::hdr_active()
-        && pictures.over.len() == 1
-        && pictures.over_for.first().is_some_and(|&(w, h, _)| w == u64::from(size[0]) && h == size[1]))
-    .then(|| &pictures.over[0].0);
     let fence = unsafe {
         [
             framewarp::Due {
@@ -4520,7 +3520,7 @@ fn present_frame(
     let after_shown = slot_read.max(p.warp_read);
     let run_outcome = p.run(host, after_shown, |list| {
         if each != 0 && feature.is_none() {
-            made = Some(make_feature(list, wanted).map(Arc::new));
+            made = Some(make_feature(wanted).map(Arc::new));
             feature = made.clone().and_then(Result::ok);
             reset |= feature.is_some();
         }
@@ -4567,7 +3567,6 @@ fn present_frame(
             } else {
                 ordinary_hudless
             };
-            let ui_for_eval = if bare_used { None } else { opt_ui_plane };
             if let Some(feature) = &feature {
                 let to_write: Vec<_> = generated_slice
                     .iter()
@@ -4581,45 +3580,7 @@ fn present_frame(
                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                     )]);
                 }
-                if let Some(ui_tex) = ui_for_eval {
-                    list.ResourceBarrier(&[transition(
-                        ui_tex,
-                        OVER_REST,
-                        D3D12_RESOURCE_STATES(
-                            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0
-                                | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0,
-                        ),
-                    )]);
-                }
                 match &feature.of {
-                    Of::Ngx(ngx) => {
-                        let [clip_to_earlier, earlier_to_clip] = fg_reprojection(&view, earlier.as_ref(), reset);
-                        let (anchor, camera_pos) = local_camera_anchor(&view, source, previous_source, previous_anchor, reset);
-                        next_anchor = anchor;
-                        let evaluation = Evaluation {
-                            camera_pos,
-                            feature: ngx,
-                            pictures: &pictures,
-                            inputs: &inputs,
-                            view: &view,
-                            clip_to_earlier,
-                            earlier_to_clip,
-                            reset,
-                            count: each,
-                            hudless: if bare_used { None } else { hudless },
-                            ui: ui_for_eval,
-                            input_picture: if bare_used { hudless.unwrap_or(&pictures.kept) } else { &pictures.kept },
-                        };
-                        for index in 1..=each {
-                            let result = evaluate(list, &evaluation, index);
-                            if !succeeded(result) {
-                                ngx_eval_error = Some(result);
-                                LAST_NGX_ERROR.store(result, Relaxed);
-                                failure = Some(evaluation_failure(result));
-                                break;
-                            }
-                        }
-                    }
                     Of::Fsr(context) => {
                         // DittoSR's generation ignores the picture without the
                         // interface its configuration names, and moves all it is
@@ -4686,16 +3647,6 @@ fn present_frame(
                     .map(|g| transition(g, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, PICTURE_REST))
                     .collect();
                 list.ResourceBarrier(&to_show);
-                if let Some(ui_tex) = ui_for_eval {
-                    list.ResourceBarrier(&[transition(
-                        ui_tex,
-                        D3D12_RESOURCE_STATES(
-                            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE.0
-                                | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0,
-                        ),
-                        OVER_REST,
-                    )]);
-                }
                 if let Some(hudless) = hudless {
                     list.ResourceBarrier(&[transition(
                         hudless,
@@ -4793,7 +3744,6 @@ fn present_frame(
         p.batches[slot] = Some(Batch {
             pictures: pictures.clone(),
             eval: p.sent,
-            reflex_frame: crate::reflex::active_present_frame(),
             present: title_frame,
             last: each,
             step,
@@ -4821,9 +3771,7 @@ fn present_frame(
         // Nothing of ours ran: the caller's copy shows the frame.
         give_up(
             generator,
-            format_args!("a list of ours did not run"),
-            || None,
-        );
+            format_args!("a list of ours did not run"));
         let out = aside(p, failed);
         drop(presenting);
         maybe_emit_native_fg_state(generator, asked_raw, each, false, pic_bytes);
@@ -4833,7 +3781,6 @@ fn present_frame(
     if each == 0 {
         p.earlier = Some(view);
         p.earlier_source = source;
-        p.anchor = next_anchor;
         p.release_all(host);
         p.show_now(host, slot);
         drop(presenting);
@@ -4843,42 +3790,16 @@ fn present_frame(
     if feature.is_none() || failure.is_some() {
         failed.fetch_add(1, Relaxed);
         if let Some(why) = failure {
-            if should_recreate_on_eval_platform_error(ngx_eval_error, p.platform_error_retried) {
-                p.platform_error_retried = true;
-                NATIVE_REARMS.fetch_add(1, Relaxed);
-                if let Some(old) = p.feature.take() {
-                    p.retire(Box::new(old));
-                }
-                p.refused = None;
-                tracing::warn!(
-                    "DLSS frame generation: {why}; recreating NGX feature once with DLSSG.Reset=1 ({PLATFORM_ERROR_HINT})"
+            static SAID: [AtomicBool; 3] = [const { AtomicBool::new(false) }; 3];
+            if !SAID[generator.index()].swap(true, Relaxed) {
+                tracing::error!(
+                    "{} frame generation: {why}; the frame is presented as it is (said once; counted)",
+                    generator.name()
                 );
-            } else {
-                static SAID: [AtomicBool; 5] = [const { AtomicBool::new(false) }; 5];
-                if !SAID[generator.index()].swap(true, Relaxed) {
-                    tracing::error!(
-                        "{} frame generation: {why}; the frame is presented as it is (said once; counted)",
-                        generator.name()
-                    );
-                }
-                p.failures += 1;
-                if gives_up(p.failures) {
-                    give_up(
-                        generator,
-                        format_args!("{}", failures_in_a_row(&why)),
-                        || {
-                            if ngx_eval_error == Some(NGX_FAIL_PLATFORM_ERROR) {
-                                Some(PLATFORM_ERROR_HINT.to_owned())
-                            } else {
-                                to_try(
-                                    generator,
-                                    crate::dlss::model_folder().is_some(),
-                                    dlssg_version,
-                                )
-                            }
-                        },
-                    );
-                }
+            }
+            p.failures += 1;
+            if gives_up(p.failures) {
+                give_up(generator, format_args!("{}", failures_in_a_row(&why)));
             }
         }
         // The title's picture is in ours: shown from there, once.
@@ -4891,13 +3812,10 @@ fn present_frame(
         maybe_emit_native_fg_state(generator, asked_raw, each, false, pic_bytes);
         return true;
     }
-    LAST_NGX_ERROR.store(0, Relaxed);
     p.failures = 0;
-    p.platform_error_retried = false;
     p.anew = false;
     p.earlier = Some(view);
     p.earlier_source = source;
-    p.anchor = next_anchor;
     RESETS.fetch_add(u64::from(reset), Relaxed);
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
     p.queue_batch(slot, each);
@@ -4928,7 +3846,6 @@ pub(crate) fn before_resize(
     use crate::present_queue::DrainOutcome;
     display_changed();
     invalidate_inputs(true);
-    crate::reflex::provider_reset();
     let mut overall = DrainOutcome::Drained;
     let fg = drain_outside_lock(
         &PRESENTING,
@@ -5196,7 +4113,7 @@ pub(crate) fn report(frames: f64) {
     }
     let take = |v: &AtomicU64| v.swap(0, Relaxed) as f64;
     let per_second = |v: f64| if seconds > 0.0 { v / seconds } else { 0.0 };
-    let [dlss, fsr, mvfg, ditto] = Generator::ALL.map(|g| g.index());
+    let [fsr, mvfg, ditto] = Generator::ALL.map(|g| g.index());
     for (name, index) in [("MVFG", mvfg), ("DittoSR", ditto)] {
         tracing::debug!(
             "  frame generation by {name}: per second {:.1} frames generated; per frame of the title {:.2} failed; \
@@ -5208,17 +4125,15 @@ pub(crate) fn report(frames: f64) {
     }
     let (presented, title) = (take(&PRESENTED), take(&TITLE_FRAMES));
     tracing::debug!(
-        "  frame generation {}: per second {:.1} frames generated by DLSS and {:.1} by FSR, {:.1} presented by \
+        "  frame generation {}: per second {:.1} frames generated by FSR, {:.1} presented by \
          it, {:.1} of the title's frames; per frame of the title {:.2} input copies, {:.2} presented as they are \
-         for no submitted dispatch, {:.2} for no camera, {:.2} read back at once, {:.2} failed with DLSS and \
-         {:.2} with FSR (generation, feature or list), {:.2} resets, {:.2} of its own pictures shown late (the \
+         for no submitted dispatch, {:.2} for no camera, {:.2} read back at once, {:.2} failed with FSR (generation, feature or list), {:.2} resets, {:.2} of its own pictures shown late (the \
          next frame was there), {:.2} generated pictures let go; {} inputs of lists never submitted; since the \
-         start {} DLSS features and {} FSR contexts made, {} input copy pairs, {} refused with every pair in flight",
+         start {} FSR contexts made, {} input copy pairs, {} refused with every pair in flight",
         match (running(), generated_each()) {
             (Some(generator), n) if n != 0 => format!("{} {}x", generator.name(), n + 1),
             _ => "off".to_owned(),
         },
-        per_second(take(&GENERATED[dlss])),
         per_second(take(&GENERATED[fsr])),
         per_second(presented),
         per_second(title),
@@ -5226,13 +4141,11 @@ pub(crate) fn report(frames: f64) {
         take(&NO_INPUTS) / frames,
         take(&NO_CAMERA) / frames,
         take(&STEPPED_ASIDE) / frames,
-        take(&FAILED[dlss]) / frames,
         take(&FAILED[fsr]) / frames,
         take(&RESETS) / frames,
         take(&LATE) / frames,
         take(&DROPPED) / frames,
         UNSUBMITTED.swap(0, Relaxed),
-        FEATURES[dlss].load(Relaxed),
         FEATURES[fsr].load(Relaxed),
         COPIES_MADE.load(Relaxed),
         COPIES_REFUSED.load(Relaxed),
@@ -5241,32 +4154,9 @@ pub(crate) fn report(frames: f64) {
 
 
 /// The frames asked to be generated to each of the title's (0 off, up to
-/// five), for Streamline's frame generation (`crate::slfg`), which says
-/// itself what the card gives.
+/// five).
 pub fn asked_count() -> u32 {
     asked()
-}
-
-/// A frame's inputs for Streamline's frame generation: the copies of its
-/// depth and motion vectors and what its constants are made of.
-pub(crate) struct ForStreamline {
-    pub depth: ID3D12Resource,
-    pub vectors: ID3D12Resource,
-    pub depth_format: i32,
-    pub vectors_format: i32,
-    pub render: [u32; 2],
-    pub vectors_size: [u32; 2],
-    pub camera: CameraSource,
-    pub history: StreamlineHistory,
-    earlier: Option<(View, CameraSource)>,
-    prev_anchor: Option<[f64; 3]>,
-    jitter: [f32; 2],
-    vectors_scale: [f32; 2],
-    reset: bool,
-    depth_inverted: bool,
-    vectors_jittered: bool,
-    /// Held until a later present (the copies the tags name).
-    pub keep: Box<dyn std::any::Any + Send>,
 }
 
 const GAP_FLOOR_US: u64 = 100_000;
@@ -5304,11 +4194,6 @@ fn inputs_gap() -> bool {
     true
 }
 
-/// The last accepted Streamline frame, including its local camera origin.
-type StreamlineEarlier = (View, CameraSource, Option<[f64; 3]>);
-
-static SL_EARLIER: Mutex<Option<StreamlineEarlier>> = Mutex::new(None);
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum CameraSource {
     #[default]
@@ -5331,21 +4216,6 @@ impl CameraSource {
     fn reprojects_from(self, earlier: Self) -> bool {
         self.recorded() && earlier.recorded()
     }
-}
-
-fn local_camera_anchor(
-    view: &View,
-    source: CameraSource,
-    earlier_source: CameraSource,
-    prev_anchor: Option<[f64; 3]>,
-    reset: bool,
-) -> (Option<[f64; 3]>, [f32; 3]) {
-    if !source.recorded() {
-        return (None, [0.0; 3]);
-    }
-    let eye = [0, 1, 2].map(|i| view.to_world[3][i]);
-    let anchor = prev_anchor.filter(|_| !reset && source.reprojects_from(earlier_source)).unwrap_or(eye);
-    (Some(anchor), [0, 1, 2].map(|i| (eye[i] - anchor[i]) as f32))
 }
 
 fn note_camera_source_change(was: CameraSource, now: CameraSource) {
@@ -5523,46 +4393,12 @@ impl View {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct StreamlineHistory {
-    view: View,
-    camera: CameraSource,
-    anchor: Option<[f64; 3]>,
-    epoch: u64,
-}
-
-impl StreamlineHistory {
-    pub(crate) fn commit(self) {
-        if let Some(mut slot) = current_inputs(&SL_EARLIER, &INPUT_EPOCH, self.epoch) {
-            *slot = Some((self.view, self.camera, self.anchor));
-        }
-    }
-}
-
-fn take_streamline_frame<T>(
-    submitted: &Mutex<Option<Option<T>>>,
-    earlier: &Mutex<Option<StreamlineEarlier>>,
-) -> (Option<T>, Option<StreamlineEarlier>) {
-    let inputs = held(submitted).take().flatten();
-    let previous = held(earlier).take();
-    (inputs, previous)
-}
-
 fn eligible_streamline_earlier(
     previous: Option<(View, CameraSource)>,
     camera: CameraSource,
     reset: bool,
 ) -> Option<(View, CameraSource)> {
     previous.filter(|&(_, was)| !reset && was.keeps_history(camera))
-}
-
-fn camera_cut(uses: &CameraUses, view: &View, earlier: Option<&View>, source: CameraSource, was: CameraSource) -> bool {
-    let cut = source == CameraSource::Real && was == CameraSource::Real
-        && earlier.is_some_and(|earlier| !view.continues(earlier));
-    if cut {
-        uses.cuts.fetch_add(1, Relaxed);
-    }
-    cut
 }
 
 pub(crate) const FG_IDENTITY: [[f32; 4]; 4] = [
@@ -5572,118 +4408,13 @@ pub(crate) const FG_IDENTITY: [[f32; 4]; 4] = [
     [0.0, 0.0, 0.0, 1.0],
 ];
 
-fn fg_reprojection(view: &View, earlier: Option<&View>, reset: bool) -> [[[f32; 4]; 4]; 2] {
-    match earlier.filter(|_| !reset) {
-        Some(earlier) => [single(&view.clip_to_clip_of(earlier)), single(&earlier.clip_to_clip_of(view))],
-        None => [FG_IDENTITY; 2],
+fn camera_cut(uses: &CameraUses, view: &View, earlier: Option<&View>, source: CameraSource, was: CameraSource) -> bool {
+    let cut = source == CameraSource::Real && was == CameraSource::Real
+        && earlier.is_some_and(|earlier| !view.continues(earlier));
+    if cut {
+        uses.cuts.fetch_add(1, Relaxed);
     }
-}
-
-/// The inputs of the frame last submitted, taken (each frame's once), for
-/// Streamline's frame generation. Always consumes the submitted frame even
-/// while generation is off so stale inputs do not leak across toggles.
-pub(crate) fn for_streamline(enabled: bool) -> Option<ForStreamline> {
-    let epoch = INPUT_EPOCH.load(Acquire);
-    // Taking the old view makes a dropped candidate equivalent to a gap.
-    let (inputs, previous) = take_streamline_frame(&SUBMITTED, &SL_EARLIER);
-    let inputs = inputs.filter(|_| enabled && INPUT_EPOCH.load(Acquire) == epoch)?;
-    let gap = inputs_gap();
-    streamline_frame(inputs, previous, gap, epoch, fg_camera_mode(), &FG_CAMERAS)
-}
-
-fn streamline_frame(
-    inputs: Inputs,
-    previous: Option<StreamlineEarlier>,
-    gap: bool,
-    epoch: u64,
-    mode: FgCameraMode,
-    uses: &CameraUses,
-) -> Option<ForStreamline> {
-    for (size, (width, height, _)) in [inputs.render, inputs.vectors_size].into_iter().zip(inputs.copies.made_for) {
-        if size.contains(&0) || u64::from(size[0]) > width || size[1] > height {
-            return None;
-        }
-    }
-    if !inputs.jitter.iter().chain(&inputs.vectors_scale).all(|v| v.is_finite()) {
-        return None;
-    }
-    let recorded = mode.pick(inputs.synced_view.as_ref().and_then(SyncedView::get), || {
-        inputs.camera.as_ref().and_then(|camera| View::of(camera, &inputs))
-    });
-    let projection = || View::projection_only(inputs.planes, inputs.fov, inputs.render, inputs.depth_inverted);
-    let Some((view, camera)) = recorded.or_else(|| projection().map(|view| (view, CameraSource::Projection))) else {
-        NO_CAMERA.fetch_add(1, Relaxed);
-        return None;
-    };
-    if let Some((_, was, _)) = previous.filter(|&(_, was, _)| was != camera) {
-        note_camera_source_change(was, camera);
-    }
-    uses.note(camera.recorded());
-    let earlier = eligible_streamline_earlier(previous.map(|(view, source, _)| (view, source)), camera, inputs.reset || gap)
-        .filter(|(earlier, was)| !camera_cut(uses, &view, Some(earlier), camera, *was));
-    TITLE_FRAMES.fetch_add(1, Relaxed);
-    Some(ForStreamline {
-        depth: inputs.copies.depth.clone(),
-        vectors: inputs.copies.vectors.clone(),
-        depth_format: inputs.copies.made_for[0].2,
-        vectors_format: inputs.copies.made_for[1].2,
-        render: inputs.render,
-        vectors_size: inputs.vectors_size,
-        camera,
-        history: StreamlineHistory { view, camera, anchor: None, epoch },
-        earlier,
-        prev_anchor: previous.and_then(|(_, _, anchor)| anchor),
-        jitter: inputs.jitter,
-        vectors_scale: inputs.vectors_scale,
-        reset: inputs.reset || gap || earlier.is_none(),
-        depth_inverted: inputs.depth_inverted,
-        vectors_jittered: inputs.vectors_jittered,
-        keep: Box::new(inputs.copies.clone()),
-    })
-}
-
-impl ForStreamline {
-    pub(crate) fn constants(&mut self, reset_history: bool) -> crate::slfg::abi::Constants {
-        use crate::slfg::abi;
-        let view = &self.history.view;
-        let [right, up, forward, _] = view.axes();
-        let reset = self.reset || reset_history;
-        let earlier_source = self.earlier.as_ref().map_or(CameraSource::Projection, |(_, source)| *source);
-        let (anchor, camera_pos) = local_camera_anchor(view, self.camera, earlier_source, self.prev_anchor, reset);
-        self.history.anchor = anchor;
-        let earlier = self.earlier.as_ref()
-            .filter(|(_, was)| self.camera.reprojects_from(*was))
-            .map(|(view, _)| view);
-        let [clip_to_prev, prev_to_clip] = fg_reprojection(view, earlier, reset);
-        abi::Constants {
-            base: abi::BaseStructure::new(abi::CONSTANTS, 2),
-            camera_view_to_clip: single(&view.to_clip),
-            clip_to_camera_view: single(&view.from_clip),
-            clip_to_lens_clip: FG_IDENTITY,
-            clip_to_prev_clip: clip_to_prev,
-            prev_clip_to_clip: prev_to_clip,
-            jitter_offset: self.jitter,
-            mvec_scale: streamline_mvec_scale(self.vectors_scale, self.vectors_size),
-            camera_pinhole_offset: [0.0, 0.0],
-            camera_pos,
-            camera_up: up,
-            camera_right: right,
-            camera_fwd: forward,
-            camera_near: view.near,
-            camera_far: view.far,
-            camera_fov: view.fov,
-            camera_aspect_ratio: view.aspect,
-            motion_vectors_invalid_value: f32::MAX, // Streamline's INVALID_FLOAT.
-            depth_inverted: abi::boolean(self.depth_inverted),
-            camera_motion_included: abi::TRUE,
-            motion_vectors_3d: abi::FALSE,
-            reset: abi::boolean(reset),
-            orthographic_projection: abi::FALSE,
-            motion_vectors_dilated: abi::FALSE,
-            motion_vectors_jittered: abi::boolean(self.vectors_jittered),
-            min_relative_linear_depth_object_separation: 40.0,
-        }
-    }
+    cut
 }
 
 #[cfg(test)]
@@ -5869,25 +4600,6 @@ mod camera_math_tests {
 
         // Valid 16:9 camera with mismatched FOV.
         assert!(View::synced(&main_camera, planes, 1.2, render, true, [0.0; 2]).is_none());
-    }
-
-    #[test]
-    fn native_ngx_motion_vectors_scale_to_signed_pixels() {
-        let size = [2560, 1440];
-        let jitter = [0.25, -0.375];
-        for grid in [size, [3840, 2160]] {
-            let [_, _, x, y] = ngx_motion_params([0.0, 0.0], grid, jitter).map(|(_, v)| v);
-            assert_eq!([x, y], grid.map(|v| v as f32));
-        }
-        assert_eq!(ngx_motion_params([2560.0, 1440.0], size, jitter), [
-            (c"DLSSG.JitterOffsetX", 0.25),
-            (c"DLSSG.JitterOffsetY", -0.375),
-            (c"DLSSG.MvecScaleX", 2560.0),
-            (c"DLSSG.MvecScaleY", 1440.0),
-        ]);
-        assert_eq!(ngx_motion_params([-1280.0, 720.0], size, jitter).map(|(_, value)| value), [
-            0.25, -0.375, -1280.0, 720.0,
-        ]);
     }
 
 
@@ -6349,69 +5061,6 @@ fn fg_spin_us_parses_default_and_clamps_range() {
     assert_eq!(parse_fg_spin_us(Some("9999")), 3000);
 }
 
-/// Streamline `mvecScale` from FidelityFX pixel-space motion-vector scale and
-/// motion-vector dimensions: matches `skodar.rs` by returning `1.0` (rather than
-/// `1.0 / vectors_size[i]`) when `vectors_scale[i] == 0.0`.
-fn streamline_mvec_scale(vectors_scale: [f32; 2], vectors_size: [u32; 2]) -> [f32; 2] {
-    [0, 1].map(|i| {
-        if vectors_scale[i] == 0.0 {
-            1.0
-        } else {
-            vectors_scale[i] / vectors_size[i].max(1) as f32
-        }
-    })
-}
-
-#[cfg(test)]
-#[test]
-fn streamline_mvec_scale_returns_one_when_vectors_scale_is_zero() {
-    assert_eq!(streamline_mvec_scale([0.0, 0.0], [2560, 1440]), [1.0, 1.0]);
-    assert_eq!(streamline_mvec_scale([0.0, -720.0], [1920, 1080]), [1.0, -720.0 / 1080.0]);
-    assert_eq!(streamline_mvec_scale([1920.0, 1080.0], [1920, 1080]), [1.0, 1.0]);
-    assert_eq!(streamline_mvec_scale([0.0, 0.0], [0, 0]), [1.0, 1.0]);
-}
-
-
-#[cfg(test)]
-#[test]
-fn streamline_clears_earlier_view_on_rejection_and_drop() {
-    let view = View::projection_only([0.1, 100.0], 1.0, [1920, 1080], false).unwrap();
-    let earlier = Mutex::new(Some((view, CameraSource::Real, None)));
-    let submitted = Mutex::new(Some(Some(())));
-
-    // Valid capture, rejected token or tags: the candidate never commits.
-    let (input, previous) = take_streamline_frame(&submitted, &earlier);
-    assert!(input.is_some() && previous.is_some());
-    assert!(earlier.lock().unwrap().is_none());
-
-    // Next frame carries an explicit missed-upscale marker.
-    *submitted.lock().unwrap() = Some(None);
-    let (input, previous) = take_streamline_frame(&submitted, &earlier);
-    assert!(input.is_none() && previous.is_none());
-
-    *submitted.lock().unwrap() = Some(Some(()));
-    let (input, previous) = take_streamline_frame(&submitted, &earlier);
-    assert!(input.is_some());
-    assert!(previous.is_none());
-}
-
-#[cfg(test)]
-#[test]
-fn fg_reprojection_is_exact_identity_on_reset_and_reciprocal_in_steady_history() {
-    let previous = View::projection_only([0.1, 100.0], 1.0, [1920, 1080], false).unwrap();
-    let current = View::projection_only([0.2, 200.0], 1.1, [1920, 1080], false).unwrap();
-    for (base_reset, force_reset, recreated) in [(true, false, false), (false, true, false), (false, false, true)] {
-        assert_eq!(
-            fg_reprojection(&current, Some(&previous), base_reset || force_reset || recreated),
-            [FG_IDENTITY; 2],
-        );
-    }
-    let [forward, reverse] = fg_reprojection(&current, Some(&previous), false);
-    assert_eq!(forward, single(&current.clip_to_clip_of(&previous)));
-    assert_eq!(reverse, single(&previous.clip_to_clip_of(&current)));
-    assert_ne!(forward, reverse);
-    assert_ne!(forward, FG_IDENTITY);
-}
 
 #[cfg(test)]
 #[test]
@@ -7144,14 +5793,6 @@ mod resize_drain_tests {
         assert_eq!(walk(500, (false, 0)).2, 3, "the next menu counts anew");
     }
 
-    #[test]
-    fn backing_render_extent_stabilizes_ngx_feature_key_across_drs_subrects() {
-        let backing_1440p = (2560u64, 1440u32, 41i32);
-        assert_eq!(super::backing_render_extent([2560, 1440], backing_1440p), [2560, 1440]);
-        assert_eq!(super::backing_render_extent([2176, 1224], backing_1440p), [2560, 1440]);
-        assert_eq!(super::backing_render_extent([1707, 960], backing_1440p), [2560, 1440]);
-    }
-
     fn run_frames_in_flight(limit: usize, in_flight: usize, frames: usize) -> (usize, usize, usize) {
         use std::collections::VecDeque;
         use std::sync::Arc;
@@ -7246,32 +5887,6 @@ mod resize_drain_tests {
         assert_eq!(*retired[0], 10);
         assert!(!retry.load(Acquire), "empty pool clears retry");
         assert!(pool.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn ngx_status_token_and_fg_state_line_have_zero_whitespace_in_status() {
-        let ok_tok = super::ngx_status_token(1);
-        assert_eq!(ok_tok, "ok");
-        let err_tok = super::ngx_status_token(super::NGX_FAIL_PLATFORM_ERROR);
-        assert_eq!(err_tok, "PlatformError(0xbad00002)");
-        assert!(!err_tok.contains(' '));
-        let line = crate::slfg::abi::format_fg_state_line(&crate::slfg::abi::FgStateSnapshot {
-            backend: "ngx",
-            req_mult: 4,
-            eff_mult: 1,
-            presented_per_real: 1.0,
-            status: &err_tok,
-            vram_est_mib: 612,
-            tag_drops: 5,
-            watchdog_rearms: 1,
-            ui_recomp: false,
-            ui_tagged: 0,
-            ui_missing: 0,
-        });
-        assert_eq!(
-            line,
-            "fg_state backend=ngx req_mult=4 eff_mult=1 presented_per_real=1.00 status=PlatformError(0xbad00002) vram_est_mib=612 tag_drops=5 watchdog_rearms=1 ui_recomp=false ui_tagged=0 ui_missing=0"
-        );
     }
 
     #[test]

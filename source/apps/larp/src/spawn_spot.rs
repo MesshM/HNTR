@@ -466,7 +466,7 @@ pub fn format_larp_spawn_spot_env(ped: &PedSpot) -> String {
 
 pub fn format_spawn_spot_json(
     ped: Option<&PedSpot>,
-    camera: Option<&larp_hle::dlssfg::Camera>,
+    camera: Option<&larp_hle::framegen::Camera>,
     weather: Option<&WeatherState>,
     env_line: Option<&str>,
 ) -> String {
@@ -573,7 +573,7 @@ mod tests {
             minute: Some(45),
             second: Some(12),
         };
-        let cam = larp_hle::dlssfg::Camera {
+        let cam = larp_hle::framegen::Camera {
             matrix: [
                 [1.0, 0.0, 0.0, 0.0],
                 [0.0, 1.0, 0.0, 0.0],

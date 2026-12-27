@@ -447,16 +447,16 @@ fn dlss_auto_and_all_four_presets_round_trip_through_menu_style() {
 
 #[test]
 fn an_unset_upscaler_shows_the_effective_backend_and_a_configured_choice_stays_editable() {
-    use larp_gpu::dlss;
-    assert_eq!(upscaler_index(dlss::DLSS), Some(value::UPSCALER_DLSS));
-    assert_eq!(upscaler_index(dlss::DLSS_RR), Some(value::UPSCALER_DLSS_RR));
-    assert_eq!(upscaler_index(dlss::FSR), Some(1));
-    assert_eq!(upscaler_index(dlss::XESS), Some(2));
-    assert_eq!(upscaler_index(dlss::OWN), Some(3));
-    assert_eq!(upscaler_index(dlss::DITTO), Some(5), "DittoSR has its own row");
+    use larp_gpu::upscaling;
+    assert_eq!(upscaler_index(upscaling::DLSS), Some(value::UPSCALER_DLSS));
+    assert_eq!(upscaler_index(upscaling::DLSS_RR), Some(value::UPSCALER_DLSS_RR));
+    assert_eq!(upscaler_index(upscaling::FSR), Some(1));
+    assert_eq!(upscaler_index(upscaling::XESS), Some(2));
+    assert_eq!(upscaler_index(upscaling::OWN), Some(3));
+    assert_eq!(upscaler_index(upscaling::DITTO), Some(5), "DittoSR has its own row");
 
     let s = fresh(scratch("fallback").join("settings.ini"));
-    let effective = upscaler_index(dlss::effective_upscaler());
+    let effective = upscaler_index(upscaling::effective_upscaler());
     assert_eq!(boot_from(&s).known(SettingId::Upscaler), effective);
     assert_ne!(effective, Some(value::UPSCALER_DLSS), "with no DLSS runtime an unset upscaler is not shown as DLSS");
     let path = scratch("fallback-dlss").join("settings.ini");
@@ -466,11 +466,11 @@ fn an_unset_upscaler_shows_the_effective_backend_and_a_configured_choice_stays_e
 
 #[test]
 fn a_pending_upscaler_choice_survives_reopening_until_it_is_taken_back() {
-    assert!(!larp_gpu::dlss::live(), "with no frame reset hook the upscaler waits for the next start");
+    assert!(!larp_gpu::upscaling::live(), "with no frame reset hook the upscaler waits for the next start");
     let mut s = fresh(scratch("pending-upscaler").join("settings.ini"));
     let running = boot_from(&s).known(SettingId::Upscaler);
-    assert_eq!(running, upscaler_index(larp_gpu::dlss::effective_upscaler()));
-    let fsr = upscaler_index(larp_gpu::dlss::FSR).expect("fsr row");
+    assert_eq!(running, upscaler_index(larp_gpu::upscaling::effective_upscaler()));
+    let fsr = upscaler_index(larp_gpu::upscaling::FSR).expect("fsr row");
     assert_ne!(running, Some(fsr));
     assert_eq!(change(&mut s, SettingId::Upscaler, fsr), Ok(Takes::Start));
     assert_eq!(boot_from(&s).known(SettingId::Upscaler), Some(fsr), "reopening shows the choice waiting for the restart");
@@ -489,7 +489,7 @@ fn texture_detail_motion_blur_and_the_rr_mode_round_trip_through_settings_ini() 
     assert_eq!(fresh_boot.label(SettingId::RrMode), "Auto");
     assert_eq!(change(&mut s, SettingId::TextureDetail, 2), Ok(Takes::Now));
     assert_eq!(change(&mut s, SettingId::MotionBlur, 6), Ok(Takes::Reset));
-    let rr_takes = if larp_gpu::dlss::live() { Takes::Reset } else { Takes::Start };
+    let rr_takes = if larp_gpu::upscaling::live() { Takes::Reset } else { Takes::Start };
     assert_eq!(change(&mut s, SettingId::RrMode, 3), Ok(rr_takes), "a frame reset where DLSS is live, else the next start");
     assert_eq!(wanted(&s, "texture_detail"), Some("2 levels down"));
     assert_eq!(wanted(&s, "motion_blur"), Some("on"));
@@ -1025,13 +1025,13 @@ fn a_generator_edit_across_the_streamline_proxy_waits_for_the_restart_with_its_m
     let saved = |key: &str| LmbDocument::load_file(&cfg).unwrap().get_str("graphics", key);
 
     assert_eq!(host.timing(SettingId::FrameGen), Takes::Now);
-    assert_eq!(larp_gpu::dlssfg::asked_count(), 1);
+    assert_eq!(larp_gpu::framegen::asked_count(), 1);
     assert_eq!(host.apply_live_setting(SettingId::FrameGen, 0, Takes::Now), Ok(Takes::Now));
     assert_eq!(multiplier_running(), Some("off"));
-    assert_eq!(larp_gpu::dlssfg::asked_count(), 0);
+    assert_eq!(larp_gpu::framegen::asked_count(), 0);
 
     assert_eq!(select_generator("fsr"), (Takes::Start, Some("dlss")));
-    assert!(larp_gpu::dlssfg::dlss_generator_selected(), "the running generator is kept until the restart");
+    assert!(larp_gpu::framegen::dlss_generator_selected(), "the running generator is kept until the restart");
     assert_eq!(saved("frame_generator").as_deref(), Some("fsr"));
 
     assert_eq!(host.timing(SettingId::FrameGen), Takes::Start);
@@ -1039,8 +1039,8 @@ fn a_generator_edit_across_the_streamline_proxy_waits_for_the_restart_with_its_m
     host.persist_setting(SettingId::FrameGen, value::FG_2X).unwrap();
     assert_eq!(saved("frame_generation").as_deref(), Some("2x"));
     assert_eq!(multiplier_running(), Some("off"));
-    assert_eq!(larp_gpu::dlssfg::asked_count(), 0, "DLSS-G is not started for the FSR selection");
-    assert!(larp_gpu::dlssfg::dlss_generator_selected());
+    assert_eq!(larp_gpu::framegen::asked_count(), 0, "DLSS-G is not started for the FSR selection");
+    assert!(larp_gpu::framegen::dlss_generator_selected());
 
     assert_eq!(host.apply_live_setting(SettingId::FrameGen, 0, Takes::Now), Ok(Takes::Now));
     assert_eq!(select_generator("mvfg"), (Takes::Start, Some("dlss")));
@@ -1050,7 +1050,7 @@ fn a_generator_edit_across_the_streamline_proxy_waits_for_the_restart_with_its_m
     assert_eq!(host.timing(SettingId::FrameGen), Takes::Now);
     assert_eq!(host.apply_live_setting(SettingId::FrameGen, value::FG_2X, Takes::Now), Ok(Takes::Now));
     assert_eq!(multiplier_running(), Some("2x"));
-    assert_eq!(larp_gpu::dlssfg::asked_count(), 1);
+    assert_eq!(larp_gpu::framegen::asked_count(), 1);
 
 }
 
@@ -1117,7 +1117,7 @@ pad_chord = false
         assert!(std::env::var("LARP_FG_BACKEND").is_err(), "streamline=auto leaves LARP_FG_BACKEND unset ({scenario})");
     }
     super::super::prime_frame_generation();
-    assert_eq!(larp_gpu::dlssfg::asked_count(), u32::from(!cold));
+    assert_eq!(larp_gpu::framegen::asked_count(), u32::from(!cold));
     assert_eq!(larp_gpu::slfg::backend_streamline(), armed, "{scenario}");
     super::super::load(ini.clone());
     assert_eq!(perf::size(), Size::Small);
@@ -1143,12 +1143,12 @@ pad_chord = false
         let s = guard.as_ref().unwrap();
         let o = &s.opts[super::opt(s, "frame_generation").unwrap()];
         assert_eq!(o.running.unwrap(), if live { v as usize } else { 0 });
-        assert_eq!(larp_gpu::dlssfg::asked_count(), if live { u32::from(v) } else { 0 });
+        assert_eq!(larp_gpu::framegen::asked_count(), if live { u32::from(v) } else { 0 });
     }
     if armed {
         for (v, generated) in [(value::FG_3X, 2), (value::FG_4X, 3), (value::FG_2X, 1)] {
             assert_eq!(host.apply_live_setting(SettingId::FrameGen, v, Takes::Now), Ok(Takes::Now));
-            assert_eq!(larp_gpu::dlssfg::asked_count(), generated);
+            assert_eq!(larp_gpu::framegen::asked_count(), generated);
         }
     }
     assert!(std::fs::read_to_string(ini).unwrap().contains("frame_generation = off"));
@@ -1592,7 +1592,7 @@ fn a_locked_prerequisite_refuses_path_tracing_before_it_is_asked() {
     };
     let locked = locks.into_iter().find(|(name, _)| *name == var).expect("a known lock").1;
     let mut s = fresh(scratch("pt-locked").join("settings.ini"));
-    apply(&mut s, SettingId::Upscaler, upscaler_index(larp_gpu::dlss::FSR).unwrap()).unwrap();
+    apply(&mut s, SettingId::Upscaler, upscaler_index(larp_gpu::upscaling::FSR).unwrap()).unwrap();
     s.store.lock_policy = super::extra::LockPolicy::startup();
     super::extra::record_override(&var);
     let before = SettingId::ALL.map(|id| super::shown(&s, id));

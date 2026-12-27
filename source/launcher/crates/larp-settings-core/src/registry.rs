@@ -208,17 +208,13 @@ macro_rules! registry {
 registry! {
     Graphics / Standard / Both {
         GraphicsPreset, "meta", "profile", "Graphics preset", FrameReset, UserPersonal, choices!("custom", "ps5_pro", "series_x", "series_s", "low_spec_8gb", "high_end_pc", "low-end", "performance", "restore"), "custom", Engine("graphics_preset");
-        Upscaler, "graphics", "upscaler", "Upscaler", FrameReset, Quality, choices!("off", "dlss", "fsr", "dittosr", "xess"), "dlss", Engine("LARP_UPSCALER");
+        Upscaler, "graphics", "upscaler", "Upscaler", FrameReset, Quality, choices!("off", "fsr", "dittosr", "xess"), "fsr", Engine("LARP_UPSCALER");
         UpscalerMode, "graphics", "upscaler_mode", "Upscaling quality", FrameReset, Quality, choices!("native", "ultra-quality", "quality", "balanced", "perf", "ultra-perf"), "quality", Engine("LARP_UPSCALER_SCALE");
-        DlssPreset, "graphics", "dlss_preset", "DLSS model preset", FrameReset, Quality, choices!("default", "j", "k", "l", "m"), "default", Engine("LARP_DLSS_PRESET");
-        RayReconstruction, "graphics", "ray_reconstruction", "Ray Reconstruction", FrameReset, Quality, Kind::Bool, "off", Engine("LARP_UPSCALER");
-        RrMode, "graphics", "rr_mode", "Ray Reconstruction quality", FrameReset, Quality, choices!("default", "native", "quality", "balanced", "perf", "ultra-perf"), "default", Engine("LARP_DLSS_RR_SCALE");
         FgCamera, "graphics", "fg_camera", "FG camera mode", Live, Quality, choices!("projection", "real"), "real", Engine("LARP_FG_CAMERA");
-        FgBackend, "graphics", "fg_backend", "Frame generation backend", Restart, Quality, choices!("auto", "off", "dlss_streamline", "dlss_ngx", "fsr", "xess", "mvfg"), "auto", Engine("LARP_FG_BACKEND");
+        FgBackend, "graphics", "fg_backend", "Frame generation backend", Restart, Quality, choices!("auto", "off", "fsr", "xess", "mvfg"), "auto", Engine("LARP_FG_BACKEND");
         FgMultiplier, "graphics", "fg_multiplier", "Frame generation multiplier", FrameReset, Quality, choices!("off", "2x", "3x", "4x", "5x", "6x"), "off", Engine("LARP_FRAME_GENERATION");
-        LatencyMode, "graphics", "latency_mode", "Latency mode", Live, Quality, choices!("off", "reflex", "reflex_boost", "frame_warp"), "reflex", Engine("LARP_REFLEX");
+        LatencyMode, "graphics", "latency_mode", "Latency mode", Live, Quality, choices!("off", "frame_warp"), "off", Engine("LARP_FRAME_WARP");
         Sharpening, "graphics", "sharpening", "Sharpening", Live, Quality, floats(&[0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]), "0", Engine("LARP_SHARPENING");
-        SharpenMode, "graphics", "sharpen_mode", "Sharpening mode", Live, Quality, choices!("nis", "cas"), "cas", Engine("LARP_SHARPEN_MODE");
         TextureDetail, "graphics", "texture_detail", "Texture detail", Live, Quality, choices!("full", "1 level down", "2 levels down"), "full", Engine("LARP_TEXTURE_DETAIL");
         TextureBias, "graphics", "texture_bias", "Texture LOD bias", Live, Quality, choices!("auto", "0", "0.25", "0.5", "0.75", "1", "1.25", "1.5", "2"), "auto", Engine("LARP_TEXTURE_BIAS");
         RtUltra, "graphics", "rt_ultra", "Ray tracing quality", FrameReset, Quality, choices!("off", "auto", "crisp", "max", "raw", "rr"), "off", Engine("LARP_RT_ULTRA");
@@ -296,16 +292,8 @@ registry! {
         AchievementsEnabled, "achievements", "enabled", "Achievements", Live, UserPersonal, Kind::Bool, "on", Engine("achievements_enabled");
     }
     Experimental / Experimental / Both {
-        DlssNr, "graphics", "dlss_nr", "DLSS 5 Neural Rendering", Restart, Quality, Kind::Bool, "off", Engine("LARP_DLSS_NR");
-        DlssNrIntensity, "graphics", "dlss_nr_intensity", "DLSS 5 NR intensity", Live, Quality, int(0, 100, 1, "%"), "100", Engine("LARP_DLSS_NR_INTENSITY");
-        DlssNrStructure, "graphics", "dlss_nr_structure", "DLSS 5 NR structure", Live, Quality, int(0, 100, 1, "%"), "50", Engine("LARP_DLSS_NR_STRUCTURE");
-        DlssNrTone, "graphics", "dlss_nr_tone", "DLSS 5 NR tone", Live, Quality, int(0, 100, 1, "%"), "50", Engine("LARP_DLSS_NR_TONE");
-        DlssNrSkin, "graphics", "dlss_nr_skin", "DLSS 5 NR skin", Live, Quality, int(0, 100, 1, "%"), "50", Engine("LARP_DLSS_NR_SKIN");
-        DlssNrBuild, "graphics", "dlss_nr_build", "DLSS 5 model build", Restart, Quality, choices!("auto", "fp8", "fp16"), "auto", Engine("LARP_DLSS_NR_BUILD");
         RtGiUltra, "graphics", "rt_gi_ultra", "Ultra ray-traced GI", FrameReset, Quality, Kind::Bool, "off", Engine("LARP_RT_GI_ULTRA");
-        PathTracing, "graphics", "path_tracing", "Path Tracing", FrameReset, Quality, choices!("off", "lite", "full"), "off", Engine("LARP_PT_LITE");
         FrameWarpWithFg, "graphics", "frame_warp_with_fg", "Allow Frame Warp with frame generation", FrameReset, Quality, Kind::Bool, "off", Engine("LARP_FRAME_WARP_WITH_FG");
-        MfgUnlocker, "graphics", "mfg_unlocker", "MFG Unlocker", Restart, Quality, choices!("auto", "off"), "auto", Engine("LARP_MFG_UNLOCKER");
         FirstPersonFov, "controls", "first_person_fov", "First-person FOV (Experimental)", Live, UserPersonal, int(60, 120, 1, "°"), "0", Engine("first_person_fov");
         WeatherFix, "graphics", "weather_fix", "Weather fix", Restart, Quality, Kind::Bool, "on", Engine("LARP_WEATHER_FIX");
         RainFix, "graphics", "rain_fix", "Rain fix", Live, Quality, Kind::Bool, "on", Engine("LARP_RAIN_FIX");
@@ -321,9 +309,6 @@ registry! {
         CompileSpeed, "graphics", "compile_speed", "Compile threads", Live, UserPersonal, choices!("auto", "max", "high", "low"), "auto", Backend::LauncherOnly;
         VramLimit, "graphics", "vram_limit", "VRAM cap", Live, Quality, choices!("off", "50", "55", "60", "65", "70", "75", "80", "85", "90", "95"), "off", Engine("LARP_CARD_BUDGET_PERCENT");
         ShaderReplace, "graphics", "shader_replace", "Shader replacements", Restart, UserPersonal, choices!("auto", "on", "off"), "auto", Backend::LauncherOnly;
-        Sm86Fg, "graphics", "sm86_fg", "SM86 frame generation", Restart, UserPersonal, choices!("off", "on"), "off", Engine("LARP_SM86_FG");
-        Sm86FgEngine, "graphics", "sm86_fg_engine", "SM86 engine", Restart, UserPersonal, choices!("xess", "dlss"), "xess", Engine("LARP_SM86_FG_ENGINE");
-        Sm86FgHud, "graphics", "sm86_fg_hud", "SM86 debug HUD", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_SM86_FG_HUD");
         UiHalf, "graphics", "ui_half", "HUD and UI resolution", Restart, Quality, choices!("default", "off"), "default", Backend::LauncherOnly;
         CheckUpdates, "updates", "check_on_startup", "Check for updates", Live, UserPersonal, Kind::Bool, "on", Backend::LauncherOnly;
         UpdateChannel, "updates", "channel", "Update channel", Live, UserPersonal, choices!("auto", "stable", "experimental"), "auto", Backend::LauncherOnly;

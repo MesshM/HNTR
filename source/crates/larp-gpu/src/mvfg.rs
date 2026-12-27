@@ -1,4 +1,4 @@
-//! The layer's own frame generation from the title's motion vectors and depth: the third of [`crate::dlssfg`]'s
+//! The layer's own frame generation from the title's motion vectors and depth: the third of [`crate::framegen`]'s
 //! generators, beside NVIDIA's and AMD's. It needs neither vendor's runtime, so it runs on any card, and it generates
 //! one to five frames to each of the title's (2x to 6x).
 //!
@@ -13,9 +13,9 @@
 //! depth and motion vectors, copied at the end of each generation into textures of its own. The first frame after it
 //! is made, or after a reset, has no frame before: the generated frames are the title's picture.
 //!
-//! The passes are recorded on [`crate::dlssfg`]'s list, with a root signature, pipelines and a shader-visible heap of
+//! The passes are recorded on [`crate::framegen`]'s list, with a root signature, pipelines and a shader-visible heap of
 //! their own; the shaders are compiled by `D3DCompile` when the first context is made (`crate::host::compile`,
-//! cs_5_1). A failure there makes no context, and [`crate::dlssfg`] says why.
+//! cs_5_1). A failure there makes no context, and [`crate::framegen`] says why.
 //!
 //! [`interface`] is a pass of the same shader for any generator given the title's picture without its interface
 //! ([`crate::hudless`]): it puts the interface back, unmoved, over the frames generated from such pictures.

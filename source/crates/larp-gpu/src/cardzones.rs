@@ -105,7 +105,7 @@ use windows::core::Interface;
 pub(crate) const START: &str = "list start, before a draw or dispatch";
 
 /// The mark behind the layer's answer to the title's upscaler dispatch
-/// ([`own`]; `crate::dlss`, `crate::fsr`): what the title records from
+/// ([`own`]; `crate::upscaling`, `crate::fsr`): what the title records from
 /// there to its next draw or dispatch (copies, clears, barriers), which
 /// the stretches of the upscaler and of the layer's work with it would
 /// hold otherwise.
@@ -1083,10 +1083,10 @@ mod name_tests {
     fn the_upscalers_and_the_work_around_them_have_card_names_of_their_own() {
         let names = [
             START,
-            crate::dlss::CARD_UPSCALING,
+            crate::upscaling::CARD_UPSCALING,
             crate::fsr::card_name(Library::Amd),
             crate::fsr::card_name(Library::Ditto),
-            crate::dlssfg::CARD_INPUTS,
+            crate::framegen::CARD_INPUTS,
             AFTER_UPSCALER,
             crate::hudless::CARD_COPY,
         ];

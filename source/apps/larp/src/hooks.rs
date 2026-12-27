@@ -3091,9 +3091,9 @@ static INGAME_TICK: AtomicUsize = AtomicUsize::new(0);
 extern "system" fn ingame_ticking(state: usize) -> usize {
     // SAFETY: the function as it was; its caller passes the state alone.
     let original: extern "system" fn(usize) -> usize = unsafe { std::mem::transmute(INGAME_TICK.load(Ordering::Acquire)) };
-    larp_hle::reflex::tick_begin();
+    larp_hle::ticks::tick_begin();
     let result = original(state);
-    larp_hle::reflex::tick_end();
+    larp_hle::ticks::tick_end();
     result
 }
 
@@ -3103,13 +3103,13 @@ static POST_FRAME_TOKEN: AtomicUsize = AtomicUsize::new(0);
 /// In place of `frame_post_frame_token(token)`, which the render thread
 /// calls as it begins a frame: the frame takes its number
 /// (`larp_gpu::reflex`), a change of upscaler not yet taken asks for the
-/// title's frame reset (`larp_gpu::dlss` `render_frame_begins`), then
+/// title's frame reset (`larp_gpu::upscaling` `render_frame_begins`), then
 /// the function, which posts the item the submit thread runs.
 extern "system" fn frame_token_posting(token: u64) -> u64 {
     // SAFETY: the function as it was.
     let original: extern "system" fn(u64) -> u64 = unsafe { std::mem::transmute(POST_FRAME_TOKEN.load(Ordering::Acquire)) };
-    larp_hle::reflex::frame_posted(token);
-    larp_hle::dlss::render_frame_begins(token);
+    larp_hle::ticks::frame_posted();
+    larp_hle::upscaling::render_frame_begins(token);
     crate::hud_virtual::frame_begins();
     original(token)
 }
@@ -3152,7 +3152,7 @@ pub fn reflex(blake3_hex: &str, base: usize, trace_jobs: bool, known: bool) {
             Ok(()) => {
                 tracing::debug!("hook: {name} at title+{:#x} (Reflex)", f.rva);
                 if std::ptr::eq(original, &POST_FRAME_TOKEN) {
-                    larp_hle::dlss::render_thread_hooked();
+                    larp_hle::upscaling::render_thread_hooked();
                 }
             }
             Err(e) => tracing::warn!("hook: {name} at title+{:#x} not placed: {e}; {without}", f.rva),
@@ -3798,7 +3798,7 @@ fn map_upscaler_mode(picked: u32, caps: u8, pc_upscaler_answers: bool) -> u32 {
 /// not a Series S, FidelityFX (7) under the same condition on the caps as
 /// its Series S branch (0x40), read after the call (it fills them on first
 /// use), while the settings have DLSS or FSR as the title last took them
-/// (`larp_gpu::dlss` `answers`). FidelityFX is then answered by that.
+/// (`larp_gpu::upscaling` `answers`). FidelityFX is then answered by that.
 /// When no PC upscaler answers (or the settings chose the title's own),
 /// a native Series S FidelityFX pick (7) falls back to the title's own
 /// TAA2 (6) so the console's un-translatable FSR4 shaders are not invoked.
@@ -3809,14 +3809,14 @@ extern "system" fn upscaler_mode_picked() -> u32 {
     let picked = original();
     // SAFETY: the title's global, a byte in its mapped image.
     let caps = unsafe { (UPSCALER_CAPS.load(Ordering::Relaxed) as *const u8).read_volatile() };
-    let answered = map_upscaler_mode(picked, caps, larp_hle::dlss::answers());
-    larp_hle::dlss::mode_picked(picked, answered);
+    let answered = map_upscaler_mode(picked, caps, larp_hle::upscaling::answers());
+    larp_hle::upscaling::mode_picked(picked, answered);
     answered
 }
 
 /// The title's viewport records, as addresses ([`camera_source`]).
 static VIEWPORTS: std::sync::OnceLock<(larp_game::hooks::Viewports, usize, u32)> = std::sync::OnceLock::new();
-static LAST_CAMERA: std::sync::Mutex<Option<larp_hle::dlssfg::Camera>> = std::sync::Mutex::new(None);
+static LAST_CAMERA: std::sync::Mutex<Option<larp_hle::framegen::Camera>> = std::sync::Mutex::new(None);
 
 /// The calling thread's block of the title's static thread-local data.
 /// The title's code reads it as slot 0 of the thread's TLS array (it was
@@ -3840,9 +3840,9 @@ pub(crate) fn title_tls_block() -> Option<usize> {
 /// The camera of the frame the calling thread draws, from the title's
 /// viewport record: the one `pass_postfx_chain_q` takes its upscaler's
 /// planes and field of view from, picked as it picks it (by the thread's
-/// flags). For frame generation (`larp_gpu::dlssfg`), which checks it
+/// flags). For frame generation (`larp_gpu::framegen`), which checks it
 /// against the dispatch.
-fn camera() -> Option<larp_hle::dlssfg::Camera> {
+fn camera() -> Option<larp_hle::framegen::Camera> {
     let (v, base, tls_index) = VIEWPORTS.get()?;
     let array: usize;
     // SAFETY: reads the TEB's pointer to the calling thread's TLS array.
@@ -3867,7 +3867,7 @@ fn camera() -> Option<larp_hle::dlssfg::Camera> {
         let record = base + v.table + index as usize * v.record;
         let matrix = ((record + v.camera) as *const [[f32; 4]; 4]).read_volatile();
         let [near, far, fov_degrees, aspect] = ((record + v.perspective) as *const [f32; 4]).read_volatile();
-        let cam = larp_hle::dlssfg::Camera { matrix, near, far, fov_degrees, aspect };
+        let cam = larp_hle::framegen::Camera { matrix, near, far, fov_degrees, aspect };
         if let Ok(mut guard) = LAST_CAMERA.try_lock() {
             *guard = Some(cam);
         }
@@ -3894,13 +3894,13 @@ pub fn camera_source(blake3_hex: &str, base: usize) -> bool {
         return false;
     };
     let _ = VIEWPORTS.set((viewports, base, tls_index));
-    larp_hle::dlssfg::set_camera_source(camera);
+    larp_hle::framegen::set_camera_source(camera);
     true
 }
 
 /// Returns the most recently observed title camera (for `state/spawn_spot.json`), falling back
 /// to a volatile read of viewport slot 0 if `camera()` has not run on an upscaler thread yet.
-pub fn latest_camera() -> Option<larp_hle::dlssfg::Camera> {
+pub fn latest_camera() -> Option<larp_hle::framegen::Camera> {
     if let Some(cam) = *LAST_CAMERA.lock().unwrap_or_else(|e| e.into_inner()) {
         return Some(cam);
     }
@@ -3920,7 +3920,7 @@ pub fn latest_camera() -> Option<larp_hle::dlssfg::Camera> {
         if ![near, far, fov_degrees, aspect].into_iter().all(f32::is_finite) {
             return None;
         }
-        Some(larp_hle::dlssfg::Camera { matrix, near, far, fov_degrees, aspect })
+        Some(larp_hle::framegen::Camera { matrix, near, far, fov_degrees, aspect })
     }
 }
 
@@ -3944,7 +3944,7 @@ pub fn frame_reset_for_hud(base: usize, mode: &larp_game::hooks::UpscalerMode) -
     // SAFETY: this verified build's function is patched before title threads start.
     match unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, reset_sizes as *const () as usize, &RESET_SIZES) } {
         Ok(()) => {
-            larp_hle::dlss::reset_hooked(base + mode.reset_request);
+            larp_hle::upscaling::reset_hooked(base + mode.reset_request);
             true
         }
         Err(e) => {
@@ -3955,12 +3955,12 @@ pub fn frame_reset_for_hud(base: usize, mode: &larp_game::hooks::UpscalerMode) -
 }
 
 /// In place of `frame_reset_cb_output_render_size()`: what the settings ask
-/// of the upscaler is taken (`larp_gpu::dlss` `resetting`), then the function
+/// of the upscaler is taken (`larp_gpu::upscaling` `resetting`), then the function
 /// itself, which asks the upscaler's pick and render size, as does every
 /// callback of the reset after it.
 extern "system" fn reset_sizes() {
     crate::subrender::reset_frame(|| {
-        larp_hle::dlss::resetting();
+        larp_hle::upscaling::resetting();
         crate::hud_virtual::resetting();
         // SAFETY: what the detour stored, which takes and returns nothing.
         let original: extern "system" fn() = unsafe { std::mem::transmute(RESET_SIZES.load(Ordering::Acquire)) };
@@ -3975,7 +3975,7 @@ extern "system" fn reset_sizes() {
 /// both consoles, its Series S branch here too) and whose render targets
 /// the title's write-combined heap has no room for.
 /// The render size on the path DLSS or FSR answers is the part of the output size
-/// the settings ask for, on the title's grid (`larp_gpu::dlss`
+/// the settings ask for, on the title's grid (`larp_gpu::upscaling`
 /// `render_size`); the title's own on its consoles is 0.6667, DLSS Quality.
 extern "system" fn fsr_render_size(fsr: usize, width: *mut i32, height: *mut i32, out_width: i32, out_height: i32) -> i32 {
     type Original = extern "system" fn(usize, *mut i32, *mut i32, i32, i32) -> i32;
@@ -3983,7 +3983,7 @@ extern "system" fn fsr_render_size(fsr: usize, width: *mut i32, height: *mut i32
     // function as it was.
     let original: Original = unsafe { std::mem::transmute(FSR_RENDER_SIZE.load(Ordering::Acquire)) };
     original(fsr, width, height, out_width, out_height);
-    let (w, h) = larp_hle::dlss::render_size(out_width, out_height);
+    let (w, h) = larp_hle::upscaling::render_size(out_width, out_height);
     // SAFETY: the two results the title's function has just written.
     unsafe {
         width.write(w);
@@ -4037,7 +4037,7 @@ pub fn upscaler_mode(base: usize, mode: &larp_game::hooks::UpscalerMode) -> bool
         ),
         Err(e) => {
             println!("dlss           not used: frame_upscaler_fsr_render_size at title+{:#x} not placed: {e}", f.rva);
-            larp_hle::dlss::not_used("a hook of the title's upscaler was not placed");
+            larp_hle::upscaling::not_used("a hook of the title's upscaler was not placed");
             return false;
         }
     }
@@ -4058,7 +4058,7 @@ pub fn upscaler_mode(base: usize, mode: &larp_game::hooks::UpscalerMode) -> bool
             // SAFETY: as above.
             match unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &RESET_SIZES) } {
                 Ok(()) => {
-                    larp_hle::dlss::reset_hooked(base + mode.reset_request);
+                    larp_hle::upscaling::reset_hooked(base + mode.reset_request);
                     tracing::debug!(
                         "hook: frame_reset_cb_output_render_size at title+{:#x} (LARP_UPSCALER): the settings' \
                          upscaler and render size taken at the title's frame reset",
@@ -4075,7 +4075,7 @@ pub fn upscaler_mode(base: usize, mode: &larp_game::hooks::UpscalerMode) -> bool
         }
         Err(e) => {
             println!("dlss           not used: frame_upscaler_pick_mode at title+{:#x} not placed: {e}", f.rva);
-            larp_hle::dlss::not_used("a hook of the title's upscaler was not placed");
+            larp_hle::upscaling::not_used("a hook of the title's upscaler was not placed");
             false
         }
     }

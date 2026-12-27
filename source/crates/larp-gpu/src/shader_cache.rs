@@ -162,14 +162,12 @@ fn program_flags(container: &[u8]) -> u8 {
 
 #[cfg(feature = "runtime-shader-compiler")]
 pub(crate) fn program_inputs(container: &[u8]) -> [u8; 32] {
-    crate::nvapi::qualify_rt_positions();
     let _ = crate::pipeline::cs_canon::cs_bank0();
     program_inputs_of(program_flags(container), &larp_shader::emit::rules_for(container), container)
 }
 
 #[cfg(not(feature = "runtime-shader-compiler"))]
 pub(crate) fn program_inputs(container: &[u8]) -> [u8; 32] {
-    crate::nvapi::qualify_rt_positions();
     let _ = crate::pipeline::cs_canon::cs_bank0();
     program_inputs_of(0, alias_build(), container)
 }
@@ -301,7 +299,6 @@ fn settle_host() {
     // Resolve HDR join settings and device capabilities before capturing any host-dependent inputs.
     let _ = crate::hdr::hdr_enabled();
     let _ = crate::host::host();
-    crate::nvapi::qualify_rt_positions();
     assert!(
         larp_shader::emit::sites::host_rt_initialized(),
         "host ray tracing capabilities must be initialized before shader cache lookup"
@@ -745,7 +742,6 @@ fn translation(
     rules: impl FnOnce() -> [u8; 32],
     translate: impl Fn(&[u8]) -> Result<HostShader, String> + Send + Sync,
 ) -> Result<Translation, String> {
-    crate::nvapi::qualify_rt_positions();
     match CACHE.get() {
         Some(cache) => cached(
             cache,
@@ -1045,7 +1041,6 @@ type Packed = (HostShader, Option<CacheEntry>, Option<NativeFacts>);
 
 #[cfg(not(feature = "runtime-shader-compiler"))]
 pub(crate) fn packed(hash: &str, container: &[u8], variant: Variant) -> Result<Packed, String> {
-    crate::nvapi::qualify_rt_positions();
     let cache = CACHE.get().ok_or("shader pack-only: the shader cache is not open")?;
     if larp_shader::emit::root_overrides_active() {
         return Err("shader pack-only: a translation with scoped root settings needs the runtime shader compiler".to_owned());

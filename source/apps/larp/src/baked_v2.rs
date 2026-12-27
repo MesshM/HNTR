@@ -1451,13 +1451,13 @@ fn engine(
         let mode = field!(upscaler_mode);
         UPSCALER_CAPS.store(base + mode.caps, Release);
         if upscale {
-            larp_hle::dlss::reset_hooked(base + mode.reset_request);
+            larp_hle::upscaling::reset_hooked(base + mode.reset_request);
         }
     }
     // Both PSO lookup and the fast scan resolve guest state through this base.
     opt::TITLE_BASE.store(base, Release);
     opt::PSO_CACHE_VERIFY.store(opt::env_opt_in("LARP_PSO_CACHE_VERIFY"), Release);
-    larp_hle::dlss::render_thread_hooked();
+    larp_hle::upscaling::render_thread_hooked();
     larp_hle::bvh::arena_at(base + field!(bvh_arena), hooks.bvh_alloc_fail.map(|rva| base + rva));
     larp_hle::bvh::now_hooked();
     larp_hle::settings::hooked(hooks.settings.as_ref().context("settings")?, true);
@@ -2926,7 +2926,7 @@ mod tests {
         assert_eq!(heap::TABLE.get().unwrap().1, base);
         assert!(larp_gpu::rootsize::is_hooked() && larp_gpu::bvh::hooked());
         assert!(larp_gpu::pager::hooks_ready());
-        assert!(larp_gpu::dlss::render_hook_ready());
+        assert!(larp_gpu::upscaling::render_hook_ready());
         assert!(larp_hle::settings::live() && larp_hle::rainrange::is_hooked());
         #[cfg(feature = "diagnostics")]
         assert!(larp_gpu::texevents::mips::is_hooked());

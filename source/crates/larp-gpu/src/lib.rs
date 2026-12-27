@@ -28,9 +28,6 @@ pub mod ttpf_packs;
 pub mod uma_harvest;
 pub mod framewaits;
 pub mod framewarp;
-pub mod nr;
-#[cfg(feature = "aftermath")]
-mod aftermath;
 mod allocators;
 mod askwhy;
 mod texheap;
@@ -76,9 +73,9 @@ mod shows;
 #[cfg(feature = "diagnostics")]
 pub mod tableslots;
 pub mod bvh;
-pub use crate::upscaler::control as dlss;
+pub use crate::upscaler::control as upscaling;
 pub mod upscaler;
-pub mod dlssfg;
+pub mod framegen;
 mod present_queue;
 mod gbuffer;
 mod probes;
@@ -94,8 +91,6 @@ pub mod qa_remote;
 pub mod mv_flicker;
 /// The programs of the title's depth of field, listed; nothing acts on them yet.
 pub mod dof;
-pub mod mfg;
-pub mod slfg;
 pub mod ffx;
 pub mod fsr;
 mod fsrfg;
@@ -163,7 +158,6 @@ pub mod tonemap;
 pub(crate) mod hudless;
 mod host;
 pub use host::probe_primary_gpu;
-pub mod nvapi;
 mod indirect;
 mod inlinecheck;
 pub mod list;
@@ -189,7 +183,7 @@ mod test_images;
 mod uber_dump;
 mod uber_guard;
 mod uber_spec;
-pub mod reflex;
+pub mod ticks;
 pub mod regions;
 mod residency;
 #[allow(dead_code)]
@@ -376,7 +370,7 @@ fn submit_and_present_pgo_boundaries_preserve_zen5_l1i_budget() {
         (include_str!("overlay/painted.rs"), &["fn paint_loop("]),
         (include_str!("overlay/painted/small.rs"), &["pub(super) fn paint("]),
         (include_str!("overlay/painted/canvas.rs"), &["    pub fn text("]),
-        (include_str!("dlssfg.rs"), &[
+        (include_str!("framegen.rs"), &[
             "pub(crate) fn present(",
             "fn make_feature(",
             "fn make_ngx(",

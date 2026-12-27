@@ -80,8 +80,7 @@ pub struct Runtime {
     pub weather_mode: String,
     pub mip_bias_curve: String,
     pub mip_bias: Option<f32>,
-    pub dlss_scale: f32,
-    pub rr_preset: String,
+    pub upscaler_scale: f32,
     pub lod_scale: Option<f32>,
     pub view_distance: Option<f32>,
     pub sync_interval: Option<u32>,
@@ -202,7 +201,7 @@ unsafe fn guarded_from(block: *const u8) -> Guarded {
         .map(|(name, key)| (*name, field_of(key).map(|(at, kind)| (unsafe { super::read(block, at, kind) }) as i64)))
         .collect();
     let lod_scale = field_of("lod_scale").map(|(at, kind)| (unsafe { super::read(block, at, kind) }) as f32);
-    Guarded { values, lod_scale, upscaler_mode: mode_label(larp_gpu::dlss::current_render_scale()).map(str::to_owned) }
+    Guarded { values, lod_scale, upscaler_mode: mode_label(larp_gpu::upscaling::current_render_scale()).map(str::to_owned) }
 }
 
 fn mode_label(scale: f32) -> Option<&'static str> {
@@ -227,17 +226,16 @@ fn collect() -> Audit {
         .as_ref()
         .and_then(|path| std::fs::read_to_string(path).ok())
         .map_or_else(LmbDoc::new, |text| LmbDoc::parse(&text));
-    let (offset, nvidia) = larp_gpu::sampler::effective_bias_state();
+    let offset = larp_gpu::sampler::effective_bias_state();
     let swapchain = settings_facts::present_facts();
     let view_distance = std::env::var("LARP_LOD_SCALE_DEFAULT").ok().and_then(|v| v.trim().parse::<f32>().ok());
     let runtime = Runtime {
         skip_intro: std::env::var("LARP_SKIP_INTRO").is_ok_and(|value| truthy(&value)),
         vignette_hooked: larp_gpu::tonemap::vignette_switchable_at_runtime(),
         weather_mode: std::env::var("LARP_WEATHER").unwrap_or_else(|_| "default".to_owned()),
-        mip_bias_curve: bias_curve(offset, nvidia).to_owned(),
+        mip_bias_curve: if offset >= 0.0 { "explicit" } else { "auto" }.to_owned(),
         mip_bias: (offset >= 0.0).then_some(offset),
-        dlss_scale: larp_gpu::dlss::current_render_scale(),
-        rr_preset: larp_gpu::dlss::effective_rr_preset().to_owned(),
+        upscaler_scale: larp_gpu::upscaling::current_render_scale(),
         lod_scale: super::requested_lod_scale(),
         view_distance,
         sync_interval: swapchain.explicit_sync_interval,
@@ -262,24 +260,13 @@ fn truthy(value: &str) -> bool {
     matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes")
 }
 
-fn bias_curve(offset: f32, nvidia: bool) -> &'static str {
-    match (offset >= 0.0, nvidia) {
-        (true, _) => "explicit",
-        (false, true) => "nvidia",
-        (false, false) => "auto",
-    }
-}
-
 fn fg_actual() -> FgActual {
-    use larp_gpu::dlssfg::Generator;
-    let running = larp_gpu::dlssfg::running();
-    let generated = larp_gpu::dlssfg::generated_each();
+    let running = larp_gpu::framegen::running();
+    let generated = larp_gpu::framegen::generated_each();
     let active = running.is_some() && generated > 0;
     let backend = match running {
         None => "off".to_owned(),
-        Some(Generator::Dlss) if larp_gpu::slfg::backend_streamline() => "dlss_streamline".to_owned(),
-        Some(Generator::Dlss) => "dlss_ngx".to_owned(),
-        Some(other) => snake(&format!("{other:?}")),
+        Some(generator) => snake(&format!("{generator:?}")),
     };
     FgActual { active, backend, effective_multiplier: if active { generated + 1 } else { 1 } }
 }
@@ -423,7 +410,7 @@ fn runtime_json(runtime: &Runtime) -> String {
         ("weather_mode", text(&runtime.weather_mode)),
         ("mip_bias_curve", text(&runtime.mip_bias_curve)),
         ("mip_bias", or_null(runtime.mip_bias, number)),
-        ("dlss_scale", number(runtime.dlss_scale)),
+        ("upscaler_scale", number(runtime.upscaler_scale)),
         ("rr_preset", text(&runtime.rr_preset)),
         ("lod_scale", or_null(runtime.lod_scale, number)),
         ("view_distance", or_null(runtime.view_distance, number)),

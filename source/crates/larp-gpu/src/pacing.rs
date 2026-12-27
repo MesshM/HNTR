@@ -1,8 +1,7 @@
 //! Shown-frame cap (`LARP_FRAME_CAP`): one owner paces the base frame so
-//! base x (generated + 1) stays at the shown limit, Reflex's frame limiter
-//! when the driver takes it, else the frame clock.
+//! base x (generated + 1) stays at the shown limit, by the frame clock.
 
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -88,7 +87,6 @@ impl Unresolved {
 pub enum Owner {
     Off,
     Title,
-    Reflex,
     FallbackClock,
 }
 
@@ -97,7 +95,6 @@ impl Owner {
         match self {
             Self::Off => "off",
             Self::Title => "title",
-            Self::Reflex => "reflex",
             Self::FallbackClock => "clock",
         }
     }
@@ -185,20 +182,15 @@ pub struct OwnerInputs {
     pub resolved: bool,
     pub vendor_pacer: bool,
     pub dynamic_target: bool,
-    pub reflex_can_limit: bool,
     pub title_interval_ns: u64,
     pub cap_interval_ns: u64,
 }
-
-pub const UNLIMITED_TITLE_NS: u64 = 1_000_000;
 
 pub fn choose_owner(i: OwnerInputs) -> Owner {
     if !i.resolved || i.vendor_pacer || i.dynamic_target {
         Owner::Off
     } else if i.title_interval_ns >= i.cap_interval_ns {
         Owner::Title
-    } else if i.reflex_can_limit && i.title_interval_ns <= UNLIMITED_TITLE_NS {
-        Owner::Reflex
     } else {
         Owner::FallbackClock
     }
@@ -215,13 +207,6 @@ pub struct CapPlan {
 }
 
 impl CapPlan {
-    pub fn reflex_interval_us(&self) -> u32 {
-        match (self.owner, self.resolved) {
-            (Owner::Reflex, Ok(r)) => r.interval_us,
-            _ => 0,
-        }
-    }
-
     pub fn clock_override(&self) -> Option<Duration> {
         match (self.owner, self.resolved) {
             (Owner::FallbackClock, Ok(r)) => Some(Duration::from_nanos(r.fallback_ns)),
@@ -237,7 +222,6 @@ pub struct Observed {
     pub confirmed_generated: u32,
     pub vendor_pacer: bool,
     pub dynamic_target: bool,
-    pub reflex_can_limit: bool,
     pub title_interval_ns: u64,
 }
 
@@ -261,7 +245,6 @@ pub fn plan(request: CapRequest, seen: Observed, epoch: u64, policy: CapPolicy) 
         resolved: resolved.is_ok(),
         vendor_pacer: seen.vendor_pacer,
         dynamic_target: seen.dynamic_target,
-        reflex_can_limit: seen.reflex_can_limit,
         title_interval_ns: seen.title_interval_ns,
         cap_interval_ns: resolved.map_or(0, |r| r.fallback_ns),
     });
@@ -474,7 +457,7 @@ pub(crate) fn gate_upshift(accepted: u32, wanted: u32) -> u32 {
 
 fn report_held(accepted: u32, wanted: u32) {
     let narrow = |n: u32| u8::try_from(n).unwrap_or(u8::MAX);
-    let frame = crate::reflex::presenting();
+    let frame = crate::frame::current();
     let record = transitions::Record {
         cause: transitions::Cause::Held,
         ok: false,
@@ -504,11 +487,6 @@ struct Last {
 }
 
 static LAST: Mutex<Option<Last>> = Mutex::new(None);
-static LAST_REFLEX_CAP_FPS: AtomicU16 = AtomicU16::new(0);
-
-pub(crate) fn last_reflex_cap_fps() -> u16 {
-    LAST_REFLEX_CAP_FPS.load(Relaxed)
-}
 
 pub(crate) fn refresh_plan(request: CapRequest, seen: Observed, names: Names) -> (CapPlan, bool) {
     let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
@@ -526,11 +504,6 @@ pub(crate) fn refresh_plan(request: CapRequest, seen: Observed, names: Names) ->
     } else if let Some((p, _)) = previous {
         next.epoch = p.epoch;
     }
-    let cap = match (next.owner, next.resolved) {
-        (Owner::Reflex, Ok(r)) => ((r.shown_millihz + 500) / 1000) as u16,
-        _ => 0,
-    };
-    LAST_REFLEX_CAP_FPS.store(cap, Relaxed);
     *last = Some(Last { seen, names, plan: next });
     (next, changed)
 }

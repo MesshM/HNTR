@@ -391,7 +391,7 @@ fn raw_display() -> RawDisplay {
         return None;
     }
     thread_local! { static OUTPUT: DisplayCache = DisplayCache::default(); }
-    let key = (hwnd, crate::dlssfg::display_revision());
+    let key = (hwnd, crate::framegen::display_revision());
     OUTPUT.with(|cache| cache.get(key, || {
         let Some(d) = output_desc(hwnd) else {
             tracing::warn!("HDR: could not query DXGI output");

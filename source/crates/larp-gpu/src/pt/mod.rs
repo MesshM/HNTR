@@ -991,7 +991,7 @@ fn dispatch_half_res_rtao(
     let trace_size = camera::trace_size(frame.size);
     let epoch = frontdoor::current_epoch();
     let half_epoch = switches::rtao_half_epoch();
-    let rr_denoising = crate::upscaler::control::rr_denoising();
+    let rr_denoising = false;
     let (old, dispatch) = {
         let mut guard = HALF_AO_STATE.lock().unwrap_or_else(|e| e.into_inner());
         if !uses_half_ao(frontdoor::indirect_owner(), switches::rtao_half_res_enabled()) {

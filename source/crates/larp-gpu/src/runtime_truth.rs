@@ -3,7 +3,7 @@
 //! Collects:
 //! - Every `perf_flags.rs` switch with effective value + source (`default` | `env` | `lmb_toml`)
 //! - Requested vs effective clamped F10/engine settings
-//! - Live `dlss` / `dlssfg` / `skodar` / `slfg` / `xefg` / `reflex` status & counters
+//! - Live `dlss` / `framegen` / `skodar` / `slfg` / `xefg` / `reflex` status & counters
 //! - `shader_replace` BLAKE3 identity + `loaded[]` / `refused[]` / `skipped[]` / `excluded_nvidia[]`
 //! - Scrubbed loaded DLL/mod inventory (`name`, canonical bucket `<INSTALL>|<MODS>|<SYS32>|<DRIVER>|<EXTERNAL>`,
 //!   `file_version`, `size`, `sha256`, `winmm_proxy` flag)
@@ -72,7 +72,7 @@ pub(crate) fn canonicalize_module_path(path: &Path, install_root: &Path) -> (&'s
 }
 
 /// Enumerates loaded process modules on Windows via `EnumProcessModules` + `GetModuleFileNameExW`,
-/// computing PE file version (`dlssfg::file_version`) and SHA-256 for non-system DLLs.
+/// computing PE file version (`framegen::file_version`) and SHA-256 for non-system DLLs.
 #[cfg(windows)]
 pub(crate) fn enumerate_loaded_modules(install_root: &Path) -> Vec<LoadedModule> {
     use windows_sys::Win32::Foundation::HMODULE;
@@ -113,15 +113,14 @@ pub(crate) fn enumerate_loaded_modules(install_root: &Path) -> Vec<LoadedModule>
             .unwrap_or_default();
         let (bucket, location) = canonicalize_module_path(path, install_root);
         let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        // Hash and parse PE version for non-system DLLs (and Streamline/NV/DLSS/proxy DLLs up to 64 MiB).
+        // Hash and parse PE version for non-system DLLs (and proxy DLLs up to 64 MiB).
         let is_interesting = bucket != "<SYS32>"
             || name.to_ascii_lowercase().contains("winmm")
-            || name.to_ascii_lowercase().contains("nvngx")
-            || name.to_ascii_lowercase().contains("sl.");
+            ;
         let (file_version, sha256) = if is_interesting && size > 0 && size <= (64 << 20) {
             match std::fs::read(path) {
                 Ok(bytes) => {
-                    let ver = crate::dlssfg::file_version(&bytes)
+                    let ver = file_version(&bytes)
                         .map(|[a, b, c, d]| format!("{a}.{b}.{c}.{d}"));
                     let hash = sha256_hex(&bytes);
                     (ver, Some(hash))
@@ -259,7 +258,7 @@ pub(crate) fn build_json(
                 "      \"{}\": \"{}\"{comma}",
                 json_escape(id.spec().label),
                 json_escape(if *id == SettingId::Upscaler {
-                    crate::dlss::active_upscaler_label()
+                    crate::upscaling::active_upscaler_label()
                 } else {
                     snap.label(*id)
                 })
@@ -273,32 +272,21 @@ pub(crate) fn build_json(
     let _ = writeln!(out, "  }},");
 
     // 3. Live upscaler / FG / Reflex status & counters
-    let sl_counts = crate::slfg::driving_counts();
-    let dlssfg_running = crate::dlssfg::running().map(|g| g.name());
+    let framegen_running = crate::framegen::running().map(|g| g.name());
     let xefg_status = crate::xefg::status();
     let _ = writeln!(out, "  \"upscaler_and_fg\": {{");
-    let _ = writeln!(out, "    \"dlss\": {{\"wanted\": {}, \"live\": {}, \"effective_upscaler\": {}, \"requested_upscaler\": {}, \"rr_active\": {}, \"status\": \"{}\"}},",
-        crate::dlss::wanted(),
-        crate::dlss::live(),
-        crate::dlss::upscaler_mode(),
-        crate::dlss::requested_upscaler(),
-        crate::dlss::rr_active(),
-        json_escape(&crate::dlss::status()),
+    let _ = writeln!(out, "    \"upscaler\": {{\"wanted\": {}, \"live\": {}, \"effective_upscaler\": {}, \"requested_upscaler\": {}, \"status\": \"{}\"}},",
+        crate::upscaling::wanted(),
+        crate::upscaling::live(),
+        crate::upscaling::upscaler_mode(),
+        crate::upscaling::requested_upscaler(),
+        json_escape(&crate::upscaling::status()),
     );
-    let _ = writeln!(out, "    \"dlssfg\": {{\"running\": {}, \"generated_each\": {}, \"skodar_asked\": {}, \"status\": \"{}\", \"counters\": {}}},",
-        dlssfg_running.map_or_else(|| "null".to_owned(), |n| format!("\"{n}\"")),
-        crate::dlssfg::generated_each(),
-        false,
-        json_escape(&crate::dlssfg::status()),
-        crate::dlssfg::counters_json(),
-    );
-    let _ = writeln!(out, "    \"slfg\": {{\"live\": {}, \"ready\": {}, \"is_on\": {}, \"shown_per_frame\": {}, \"status\": {}, \"driving_counts\": [{}, {}, {}, {}, {}]}},",
-        crate::slfg::live(),
-        crate::slfg::ready(),
-        crate::slfg::is_on(),
-        crate::slfg::shown_per_frame(),
-        crate::slfg::status().map_or_else(|| "null".to_owned(), |s| format!("\"{}\"", json_escape(&s))),
-        sl_counts[0], sl_counts[1], sl_counts[2], sl_counts[3], sl_counts[4],
+    let _ = writeln!(out, "    \"framegen\": {{\"running\": {}, \"generated_each\": {}, \"status\": \"{}\", \"counters\": {}}},",
+        framegen_running.map_or_else(|| "null".to_owned(), |n| format!("\"{n}\"")),
+        crate::framegen::generated_each(),
+        json_escape(&crate::framegen::status()),
+        crate::framegen::counters_json(),
     );
     let _ = writeln!(out, "    \"xefg\": {{\"on\": {}, \"presents\": {}, \"shown_each\": {}, \"status\": {}}},",
         crate::xefg::on(),
@@ -306,8 +294,7 @@ pub(crate) fn build_json(
         crate::xefg::shown_each(),
         xefg_status.map_or_else(|| "null".to_owned(), |(s, c)| format!("{{\"label\": \"{}\", \"count\": {c}}}", json_escape(&s))),
     );
-    let _ = writeln!(out, "    \"reflex\": {{\"status\": \"{}\", \"frame_warp_wanted\": {}}}",
-        json_escape(&crate::reflex::status()),
+    let _ = writeln!(out, "    \"frame_warp\": {{\"wanted\": {}}}",
         crate::framewarp::wanted(),
     );
     let _ = writeln!(out, "  }},");
@@ -398,6 +385,21 @@ fn write_json_str_list(out: &mut String, key: &str, items: &[String], trailing: 
         let _ = write!(out, "\"{}\"", json_escape(item));
     }
     let _ = writeln!(out, "]{trailing}");
+}
+
+/// The file version in a PE's version resource.
+fn file_version(file: &[u8]) -> Option<[u16; 4]> {
+    // The signature, then the structure's version where the whole is sought.
+    let start = [0xFEEF_04BD_u32.to_le_bytes(), 0x0001_0000_u32.to_le_bytes()].concat();
+    let at = file.windows(start.len()).position(|w| w == start)?;
+    let u32_at = |at: usize| Some(u32::from_le_bytes(file.get(at..at + 4)?.try_into().ok()?));
+    let (most, least) = (u32_at(at + 8)?, u32_at(at + 12)?);
+    Some([
+        (most >> 16) as u16,
+        most as u16,
+        (least >> 16) as u16,
+        least as u16,
+    ])
 }
 
 #[cfg(test)]

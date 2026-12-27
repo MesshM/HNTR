@@ -58,16 +58,14 @@ impl std::error::Error for PresetError {}
 
 pub static BUILTIN_PRESETS: LazyLock<[Preset; 5]> = LazyLock::new(|| {
     [
-        builtin("ps5_pro", "series-x", "balanced", true, true, PS5_PRO_GAME),
-        builtin("series_x", "series-x", "quality", false, true, &[]),
-        builtin("series_s", "series-s", "balanced", false, false, &[]),
-        builtin("low_spec_8gb", "series-s", "quality", false, false, &[]),
+        builtin("ps5_pro", "series-x", "balanced", PS5_PRO_GAME),
+        builtin("series_x", "series-x", "quality", &[]),
+        builtin("series_s", "series-s", "balanced", &[]),
+        builtin("low_spec_8gb", "series-s", "quality", &[]),
         builtin(
             "high_end_pc",
             "series-x",
             "balanced",
-            true,
-            true,
             HIGH_END_GAME,
         ),
     ]
@@ -92,8 +90,6 @@ fn builtin(
     name: &str,
     console: &str,
     mode: &str,
-    rr: bool,
-    boost: bool,
     game: &[(&'static str, &str)],
 ) -> Preset {
     let mut doc = LmbDoc::new();
@@ -101,25 +97,19 @@ fn builtin(
     let crisp = matches!(name, "ps5_pro" | "high_end_pc");
     doc.set("meta", "console", console);
     for (key, value) in [
-        ("upscaler", "dlss"),
+        ("upscaler", "fsr"),
         ("upscaler_mode", mode),
-        ("rr_mode", "default"),
         ("fg_backend", "auto"),
         ("fg_multiplier", "2x"),
-        (
-            "latency_mode",
-            if boost { "reflex_boost" } else { "reflex" },
-        ),
+        ("latency_mode", "off"),
         ("low_memory", if low_spec { "on" } else { "auto" }),
         ("ui_half", "default"),
         ("vram_limit", if low_spec { "85" } else { "off" }),
         ("rt_ultra", if crisp { "crisp" } else { "off" }),
-        ("dlss_preset", "default"),
     ] {
         doc.set("graphics", key, value);
     }
     for (key, value) in [
-        ("ray_reconstruction", rr),
         ("tree_tessellation", false),
         ("rt_gi_ultra", false),
         ("hair_tile_shadows", true),
@@ -483,7 +473,7 @@ mod tests {
 
     #[test]
     fn no_built_in_preset_turns_an_experimental_ray_tracing_switch_on() {
-        for key in ["path_tracing", "standalone_rtao", "rt_distant_full"] {
+        for key in ["standalone_rtao", "rt_distant_full"] {
             let row = REGISTRY.iter().find(|def| def.key == key).unwrap();
             assert_eq!(row.default, "off");
             for preset in BUILTIN_PRESETS.iter() {

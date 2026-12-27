@@ -155,7 +155,7 @@ struct List {
 
 impl Drop for List {
     fn drop(&mut self) {
-        crate::dlssfg::discard_recording(std::ptr::from_ref(self).cast());
+        crate::framegen::discard_recording(std::ptr::from_ref(self).cast());
     }
 }
 
@@ -3181,7 +3181,7 @@ extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT
     }
     larp_tracy::title_thread_name("title: records lists");
     let _zone = larp_tracy::zone!("list: reset");
-    crate::dlssfg::discard_recording(this);
+    crate::framegen::discard_recording(this);
     // Every submission of the list has run (submissions are waited for).
     // SAFETY: the title passes one of our lists.
     let uploads = unsafe { &(*this.cast::<List>()).uploads };
@@ -4472,7 +4472,7 @@ pub(crate) fn clear_depth_texture(
     };
     if private.is_none()
         && clear_flags & windows::Win32::Graphics::Direct3D12::D3D12_CLEAR_FLAG_DEPTH.0 != 0
-        && crate::dlssfg::wants_synced_camera()
+        && crate::framegen::wants_synced_camera()
         && let Some(depth) = crate::resource::host_copy(resource)
     {
         list.start_depth_render(depth);
@@ -5615,7 +5615,7 @@ static THIN_FUNCTIONS: Table<160> = Table(thin::table(false));
 static NEWER_THIN_FUNCTIONS: Table<160> = Table(thin::table(true));
 
 mod thin;
-pub(crate) use thin::{Recording as ThinRecording, defer_rr_evaluate, is_front as is_deferred_front, retain_until_translated, tail_layout0};
+pub(crate) use thin::{Recording as ThinRecording, defer_rr_evaluate, is_front as is_deferred_front, tail_layout0};
 
 /// Whether list calls are deferred through `thin` (`LARP_DEFER_LISTS=1|auto`).
 pub fn thin_on() -> bool {
@@ -5659,7 +5659,7 @@ pub(crate) fn submitted_as(this: This) -> This {
 }
 
 /// Returns the submission key for `this`, materializing a thin front's back list
-/// if no chunk has translated yet (used by `crate::dlssfg::pending_input`).
+/// if no chunk has translated yet (used by `crate::framegen::pending_input`).
 pub(crate) fn submitted_key(this: This) -> This {
     if thin::on() { thin::for_external_key(this) } else { this }
 }

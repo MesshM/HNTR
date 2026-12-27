@@ -676,26 +676,26 @@ unsafe extern "system" fn sampler_key_bias(key: *mut u8) {
 }
 
 fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<bool> {
-    use larp_hle::dlss;
+    use larp_hle::upscaling;
     let mode = larp_game::hooks::hooks(hash).and_then(|h| h.upscaler_mode);
-    dlss::keep_own_until_asked();
+    upscaling::keep_own_until_asked();
     let not_used = |why: &str| {
         println!("dlss           not used: {why}");
-        dlss::not_used(why);
+        upscaling::not_used(why);
     };
     let Some(mode) = mode else {
         println!("dlss           not used: no hooks for this build (the upscaler's pick)");
-        dlss::not_used("no hooks for this build (the upscaler's pick)");
+        upscaling::not_used("no hooks for this build (the upscaler's pick)");
         return Ok(false);
     };
     // Each upscaler readied by itself: one missing leaves the other.
     let mut ready = false;
     let (amd, ditto) = (larp_hle::ffx::Library::Amd, larp_hle::ffx::Library::Ditto);
     for (upscaler, name, prepared) in [
-        (dlss::DLSS, "DLSS", dlss::prepare()),
-        (dlss::FSR, "FSR", larp_hle::fsr::prepare(amd)),
-        (dlss::DITTO, "DittoSR", larp_hle::fsr::prepare(ditto)),
-        (dlss::XESS, "XeSS", larp_hle::xess::prepare()),
+        (upscaling::DLSS, "DLSS", upscaling::prepare()),
+        (upscaling::FSR, "FSR", larp_hle::fsr::prepare(amd)),
+        (upscaling::DITTO, "DittoSR", larp_hle::fsr::prepare(ditto)),
+        (upscaling::XESS, "XeSS", larp_hle::xess::prepare()),
     ] {
         match prepared {
             Ok(line) => {
@@ -704,9 +704,9 @@ fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<bool> {
             }
             Err(why) => {
                 println!("dlss           {name} not there: {why}");
-                dlss::missing(upscaler, &why);
-                if upscaler == dlss::DLSS {
-                    dlss::missing(dlss::DLSS_RR, &why);
+                upscaling::missing(upscaler, &why);
+                if upscaler == upscaling::DLSS {
+                    upscaling::missing(upscaling::DLSS_RR, &why);
                 }
             }
         }
@@ -749,7 +749,7 @@ fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<bool> {
     crate::hooks::camera_source(hash, image.base());
     // Each generator's answer: NGX's where DLSS's prepare made it
     // ready, AMD's where its runtime loads (`larp_hle::ffx::prepare`).
-    for line in larp_hle::dlssfg::prepare() {
+    for line in larp_hle::framegen::prepare() {
         println!("dlss           {line}");
     }
     Ok(true)

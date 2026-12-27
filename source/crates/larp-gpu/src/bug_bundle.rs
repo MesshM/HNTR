@@ -182,7 +182,7 @@ impl Drop for BurstCopy {
 pub(crate) enum BurstFrameFence {
     /// Main graphics queue async flight value (`0` if executed synchronously).
     MainFlight(u64),
-    /// Direct FG presenter fence (`dlssfg::present`).
+    /// Direct FG presenter fence (`framegen::present`).
     Direct { fence: ID3D12Fence, value: u64 },
 }
 
@@ -348,7 +348,7 @@ pub(crate) fn submit_burst_frame(
     let fmt = copy.footprint.Footprint.Format;
     let qpc = crate::host::mini_pix_qpc();
     let (fg_backend, fg_generated_each) = current_fg_tag();
-    let fg_inputs_valid = fg_running && crate::dlssfg::inputs_copied_count() > 0;
+    let fg_inputs_valid = fg_running && crate::framegen::inputs_copied_count() > 0;
     let flight = Flight::new(copy, fence);
     ARM.deliver_burst(request, slot_index, fmt, || {
         let (paper, peak) = crate::hdrshot::active_hdr_nits();
@@ -368,12 +368,10 @@ pub(crate) fn submit_burst_frame(
 }
 
 fn current_fg_tag() -> (String, u32) {
-    if crate::slfg::live() {
-        ("streamline".to_owned(), crate::slfg::shown_per_frame().saturating_sub(1))
-    } else if crate::xefg::presents() {
+    if crate::xefg::presents() {
         ("xefg".to_owned(), crate::xefg::shown_each().saturating_sub(1))
-    } else if let Some(g) = crate::dlssfg::running() {
-        (g.name().to_owned(), crate::dlssfg::generated_each())
+    } else if let Some(g) = crate::framegen::running() {
+        (g.name().to_owned(), crate::framegen::generated_each())
     } else {
         ("none".to_owned(), 0)
     }

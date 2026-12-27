@@ -78,7 +78,7 @@ pub struct ProbeStep1Input {
     pub history_parities: [usize; 2],
     pub scene: SceneHandle,
     pub hit_scene: Option<scene::PinnedHitScene>,
-    pub camera: crate::dlssfg::Camera,
+    pub camera: crate::framegen::Camera,
     pub jitter: [f32; 2],
     pub sun: Option<[f32; 3]>,
     pub sun_radiance: Option<[f32; 3]>,
@@ -569,7 +569,7 @@ pub unsafe fn dispatch_title(command: usize, input: ProbeStep1Input) -> Result<(
         return Err(Step1Error::Surface);
     }
     let c = &input.camera;
-    let view = crate::dlssfg::View::of_parts(c, [c.near, c.far], c.fov_degrees.to_radians(), true)
+    let view = crate::framegen::View::of_parts(c, [c.near, c.far], c.fov_degrees.to_radians(), true)
         .ok_or(Step1Error::Scene)?;
     let matrices = crate::upscaler::control::matrices_of(&view);
     let lens = Lens::of_matrices(&matrices, size, input.jitter, true).ok_or(Step1Error::Scene)?;

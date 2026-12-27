@@ -51,13 +51,13 @@ pub unsafe fn install_target_publisher(publish: unsafe fn()) {
 }
 
 pub fn keeps_wet_targets() -> bool {
-    crate::dlss::rr_capable()
+    false
 }
 
 pub(crate) fn follow_rr_pt_targets() {
     let Some(publish) = PUBLISH_TARGETS.get() else { return };
     unsafe { publish() };
-    crate::poolheap::unpool_rr_pt_targets(crate::upscaler::reads_guides() || crate::pt::wants_targets());
+    crate::poolheap::unpool_rr_pt_targets(crate::pt::wants_targets());
 }
 
 type ResultOf<T> = Result<T, RecordError>;
@@ -1553,7 +1553,7 @@ pub struct SceneGeometry {
     pub depth: usize,
     pub normal: usize,
     pub stencil: usize,
-    pub camera: crate::dlssfg::Camera,
+    pub camera: crate::framegen::Camera,
 }
 
 static GEOMETRY: OnceLock<unsafe fn(usize) -> Option<SceneGeometry>> = OnceLock::new();
@@ -1601,7 +1601,7 @@ fn geometry_reads(command: usize, size: [u32; 2]) -> Option<([(Option<Surface>, 
     );
     let camera = found.camera;
     let planes = [camera.near, camera.far];
-    let view = crate::dlssfg::View::of_parts(&camera, planes, camera.fov_degrees.to_radians(), true)?;
+    let view = crate::framegen::View::of_parts(&camera, planes, camera.fov_degrees.to_radians(), true)?;
     let [bias, depth_scale] = [depth_bias([view.near, view.far]), view.to_clip[3][2] as f32];
     let rays = [
         view.to_world[0].map(|v| (v / view.to_clip[0][0]) as f32),
@@ -1641,7 +1641,7 @@ static PIPELINES: OnceLock<[Result<Pass, String>; 2]> = OnceLock::new();
 /// Whether the installed opaque producer can take over from the title's denoiser.
 pub fn opaque_cut_active() -> bool {
     GEOMETRY.get().is_some()
-        && crate::dlss::rr_denoising()
+        && false
         && crate::rrhit::reflection_cut_runs()
         && PIPELINES.get().is_some_and(|passes| passes.iter().all(Result::is_ok))
 }
@@ -3672,7 +3672,7 @@ mod tests {
             Flags: flags,
             ..Default::default()
         };
-        let texture = crate::dlssfg::texture(&desc, D3D12_RESOURCE_STATE_COMMON).unwrap();
+        let texture = crate::framegen::texture(&desc, D3D12_RESOURCE_STATE_COMMON).unwrap();
         let wrap = if pooled { HostTexture::new_pooled_for_test } else { HostTexture::new_for_test };
         Surface { id: 1, alias: None, host: Arc::new(wrap(texture, barriers::LAYOUT_COMMON)) }
     }

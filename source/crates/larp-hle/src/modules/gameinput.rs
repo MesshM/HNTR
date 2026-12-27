@@ -1613,7 +1613,6 @@ extern "system" fn current_reading(
     device: *const Device,
     out: Out,
 ) -> HRESULT {
-    larp_gpu::reflex::input_sampled();
     let hub = hub(this);
     stats::call(stats::Call::Current, hub.index(device));
     let mut state = hub.state();

@@ -378,7 +378,7 @@ fn submit_cut(this: This, lists: &[This]) {
     // An upscaler dispatch among them is the one the next present's frame
     // generation goes by, whether its list runs now or is held at a wait:
     // the present runs what the queues still hold before it shows anything.
-    crate::dlssfg::submitted(lists);
+    crate::framegen::submitted(lists);
     if first < lists.len() {
         let parts = crate::list::detach_parts(&lists[first..]);
         static SEEN: AtomicU64 = AtomicU64::new(0);
@@ -1315,9 +1315,8 @@ extern "system" fn present(
             // SAFETY: each plane lists `count` resources.
             .filter_map(|(_, plane)| crate::resource::host_copy(unsafe { *plane.resources }))
             .collect();
-        let reflex = crate::reflex::present_begin();
+        crate::ticks::present_begin();
         let shown = host.present(&texture, &over, frame);
-        crate::reflex::present_end(reflex);
         #[cfg(feature = "diagnostics")]
         blinks(frame, resource, shown);
         #[cfg(not(feature = "diagnostics"))]

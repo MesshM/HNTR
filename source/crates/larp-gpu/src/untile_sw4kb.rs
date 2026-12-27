@@ -659,7 +659,6 @@ impl BgUntiler {
                 Flags: D3D12_COMMAND_QUEUE_FLAG_NONE,
                 NodeMask: 0,
             })?;
-            let _ = crate::nvapi::notify_out_of_band_queue(&queue, crate::nvapi::OutOfBandQueue::Ignore);
             let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
             (queue, fence)
         };

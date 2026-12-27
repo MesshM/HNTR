@@ -24,7 +24,7 @@ const MAX_STAGED_SNAPSHOT_BYTES: usize = 8 << 20;
 pub(crate) const MAX_EMITTED_SNAPSHOT_BYTES: usize = 6 << 20;
 
 /// Single hot-path gate checked via relaxed load everywhere in `draw.rs`, `host.rs`,
-/// `barriers.rs`, `descriptor/stage.rs`, and `dlssfg.rs`.
+/// `barriers.rs`, `descriptor/stage.rs`, and `framegen.rs`.
 pub(crate) static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 static CURRENT_FRAME_IDX: AtomicU32 = AtomicU32::new(0);

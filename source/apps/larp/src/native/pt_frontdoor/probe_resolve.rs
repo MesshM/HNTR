@@ -89,7 +89,7 @@ struct AdmittedTargets {
     exposure: ExposureBuffer,
     scene: pt::SceneHandle,
     hit_scene: Option<pt::PinnedHitScene>,
-    camera: larp_gpu::dlssfg::Camera,
+    camera: larp_gpu::framegen::Camera,
 }
 
 unsafe fn transition_raw(ctx: usize, res: usize, usage: u16) {
@@ -295,7 +295,7 @@ unsafe fn gather_targets() -> Result<AdmittedTargets, Refusal> {
         }
         let viewport_at = base() + 0xa94bbb0 + 0x730 * viewport as usize;
         let [near, far, fov_degrees, aspect] = read::<[f32; 4]>(viewport_at + 0x6d0);
-        let camera = larp_gpu::dlssfg::Camera {
+        let camera = larp_gpu::framegen::Camera {
             matrix: read(viewport_at + 0xc0),
             near,
             far,

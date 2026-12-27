@@ -760,15 +760,13 @@ pub fn classify_screen_state(
     }
 }
 
-/// Maps `crate::dlss::*` constants to the `LarpQaRemoteV1::upscaler_id` ABI.
+/// Maps `crate::upscaling::*` constants to the `LarpQaRemoteV1::upscaler_id` ABI.
 pub const fn map_upscaler_id(dlss_mode: u32) -> u32 {
     match dlss_mode {
-        crate::dlss::OWN => UPSCALER_NATIVE,
-        crate::dlss::DLSS => UPSCALER_DLSS_SR,
-        crate::dlss::DLSS_RR => UPSCALER_DLSS_RR,
-        crate::dlss::FSR => UPSCALER_FSR,
-        crate::dlss::XESS => UPSCALER_XESS,
-        crate::dlss::DITTO => UPSCALER_DITTOSR,
+        crate::upscaling::OWN => UPSCALER_NATIVE,
+        crate::upscaling::FSR => UPSCALER_FSR,
+        crate::upscaling::XESS => UPSCALER_XESS,
+        crate::upscaling::DITTO => UPSCALER_DITTOSR,
         _ => UPSCALER_NATIVE,
     }
 }
@@ -776,10 +774,6 @@ pub const fn map_upscaler_id(dlss_mode: u32) -> u32 {
 /// Classifies live frame-generation telemetry into `(fg_backend, fg_health, fg_shown_per_frame)`.
 #[allow(clippy::too_many_arguments)]
 pub const fn classify_fg_state(
-    sl_live: bool,
-    sl_shown: u32,
-    sl_asked: u32,
-    sl_on: bool,
     xe_presents: bool,
     xe_shown: u32,
     xe_asked: u32,
@@ -787,18 +781,7 @@ pub const fn classify_fg_state(
     native_running: bool,
     native_generated_each: u32,
 ) -> (u32, u32, u32) {
-    if sl_live {
-        let health = if sl_shown > 1 {
-            FG_HEALTH_ACTIVE
-        } else if sl_asked > 0 && sl_on {
-            FG_HEALTH_FALLBACK
-        } else if sl_asked > 0 {
-            FG_HEALTH_PAUSED
-        } else {
-            FG_HEALTH_OFF
-        };
-        (FG_BACKEND_STREAMLINE, health, sl_shown)
-    } else if xe_presents {
+    if xe_presents {
         let health = if xe_shown > 1 {
             FG_HEALTH_ACTIVE
         } else if xe_asked > 0 && xe_on {
@@ -1275,7 +1258,7 @@ pub(crate) fn publish_frame(qpc: u64, hwnd: u64, frame_draws: u64, interval_us: 
     let overlay_f10_open = crate::overlay::ingame::is_open();
     let hdr_active = crate::hdr::hdr_active();
     let vrr_active = crate::overlay::ingame::variable_refresh();
-    let rr_active = crate::dlss::rr_active();
+    let rr_active = false;
     let in_vehicle = PED_IN_VEHICLE.load(Ordering::Relaxed);
 
     let pause = decode_pause_state(PAUSE_STATE.load(Ordering::Acquire));
@@ -1327,10 +1310,10 @@ pub(crate) fn publish_frame(qpc: u64, hwnd: u64, frame_draws: u64, interval_us: 
     let [swap_w, swap_h] = crate::host::shown_swap_size();
     let out_w = if swap_w > 0 { swap_w } else { pub_state.slow.client_w };
     let out_h = if swap_h > 0 { swap_h } else { pub_state.slow.client_h };
-    let (render_w, render_h) = crate::dlss::current_render_dims(out_w, out_h);
+    let (render_w, render_h) = crate::upscaling::current_render_dims(out_w, out_h);
 
-    let upscaler_id = map_upscaler_id(crate::dlss::upscaler_mode());
-    let raw_scale = crate::dlss::current_render_scale();
+    let upscaler_id = map_upscaler_id(crate::upscaling::upscaler_mode());
+    let raw_scale = crate::upscaling::current_render_scale();
     let upscaler_scale = if upscaler_id == UPSCALER_NATIVE && raw_scale == 0.0 {
         1.0
     } else if raw_scale.is_finite() {
@@ -1340,19 +1323,13 @@ pub(crate) fn publish_frame(qpc: u64, hwnd: u64, frame_draws: u64, interval_us: 
     };
 
     let (fg_backend, fg_health, fg_shown_per_frame) = classify_fg_state(
-        crate::slfg::live(),
-        crate::slfg::shown_per_frame(),
-        crate::dlssfg::asked_count(),
-        crate::slfg::is_on(),
         crate::xefg::presents(),
         crate::xefg::shown_each(),
         crate::xefg::requested_generated(),
         crate::xefg::on(),
-        crate::dlssfg::running().is_some(),
-        crate::dlssfg::generated_each(),
+        crate::framegen::running().is_some(),
+        crate::framegen::generated_each(),
     );
-
-    let sl_tag_drops = crate::slfg::driving_counts()[2].min(u64::from(u32::MAX)) as u32;
 
     let mut snap = LarpQaRemoteV1 {
         magic: QA_REMOTE_MAGIC,
@@ -1377,7 +1354,7 @@ pub(crate) fn publish_frame(qpc: u64, hwnd: u64, frame_draws: u64, interval_us: 
         refresh_hz: pub_state.slow.refresh_hz,
         display_mode: crate::host::display_mode(),
         inbox_seq: 0,
-        reset_done_gen: crate::dlss::reset_done_gen(),
+        reset_done_gen: crate::upscaling::reset_done_gen(),
         frame_draws: frame_draws.min(u64::from(u32::MAX)) as u32,
         dropped_total: dropped_total.min(u64::from(u32::MAX)) as u32,
         pso_making: making.min(u64::from(u32::MAX)) as u32,
@@ -1387,9 +1364,7 @@ pub(crate) fn publish_frame(qpc: u64, hwnd: u64, frame_draws: u64, interval_us: 
         fg_backend,
         fg_health,
         fg_shown_per_frame,
-        rr_fallbacks: crate::dlss::rr_fallback_total(),
         present_interval_us: interval_us,
-        sl_tag_drops,
         vram_used_mib: pub_state.slow.vram_used_mib,
         vram_budget_mib: pub_state.slow.vram_budget_mib,
         nonlocal_mib: pub_state.slow.nonlocal_mib,
@@ -1397,7 +1372,6 @@ pub(crate) fn publish_frame(qpc: u64, hwnd: u64, frame_draws: u64, interval_us: 
         texheap_pool_mib: pub_state.slow.texheap_pool_mib,
         texheap_taken_mib: pub_state.slow.texheap_taken_mib,
         pso_wait_ms_sum: (crate::pipeline::make::blocked_us() as f64 / 1000.0) as f32,
-        reflex_latency_p50_ms: crate::reflex::last_latency_p50_ms(),
         ..LarpQaRemoteV1::default()
     };
     populate_published_world(&mut snap);
@@ -1647,12 +1621,12 @@ mod tests {
 
     #[test]
     fn upscaler_and_fg_classification_match_abi_ids() {
-        assert_eq!(map_upscaler_id(crate::dlss::OWN), UPSCALER_NATIVE);
-        assert_eq!(map_upscaler_id(crate::dlss::DLSS), UPSCALER_DLSS_SR);
-        assert_eq!(map_upscaler_id(crate::dlss::DLSS_RR), UPSCALER_DLSS_RR);
-        assert_eq!(map_upscaler_id(crate::dlss::FSR), UPSCALER_FSR);
-        assert_eq!(map_upscaler_id(crate::dlss::XESS), UPSCALER_XESS);
-        assert_eq!(map_upscaler_id(crate::dlss::DITTO), UPSCALER_DITTOSR);
+        assert_eq!(map_upscaler_id(crate::upscaling::OWN), UPSCALER_NATIVE);
+        assert_eq!(map_upscaler_id(crate::upscaling::DLSS), UPSCALER_DLSS_SR);
+        assert_eq!(map_upscaler_id(crate::upscaling::DLSS_RR), UPSCALER_DLSS_RR);
+        assert_eq!(map_upscaler_id(crate::upscaling::FSR), UPSCALER_FSR);
+        assert_eq!(map_upscaler_id(crate::upscaling::XESS), UPSCALER_XESS);
+        assert_eq!(map_upscaler_id(crate::upscaling::DITTO), UPSCALER_DITTOSR);
 
         assert_eq!(
             classify_fg_state(true, 4, 3, true, false, 0, 0, false, false, 0),

@@ -1,5 +1,5 @@
 //! The title's G-buffer, watched while DLSS Ray Reconstruction is the
-//! upscaler (`crate::dlss`): its guides (diffuse and specular albedo,
+//! upscaler (`crate::upscaling`): its guides (diffuse and specular albedo,
 //! normals, roughness) come from the targets of the title's opaque deferred
 //! pass. Ray reconstruction guide extraction.
 //!

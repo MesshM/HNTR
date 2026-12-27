@@ -741,26 +741,26 @@ fn bvh_builder(image: &larp_loader::LoadedImage, hash: &str) -> Result<()> {
 }
 
 /// The title's FidelityFX upscaler can be answered
-/// by DLSS, FSR or DittoSR (`larp_gpu::dlss`, `larp_gpu::fsr`): the four
+/// by DLSS, FSR or DittoSR (`larp_gpu::upscaling`, `larp_gpu::fsr`): the four
 /// FidelityFX imports go to the layer and the title's upscaler pick is
 /// detoured to the FidelityFX path. Everything is checked first (the build's
 /// hooks, the imports, NGX, AMD's runtime and DittoSR's on the host device);
 /// each one missing is said, and with none the title is left as it is.
 fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<()> {
-    use larp_hle::dlss;
+    use larp_hle::upscaling;
     const DLL: &str = "amd_fidelityfx_loader_xbox";
     let mode = larp_game::hooks::hooks(hash).and_then(|h| h.upscaler_mode);
-    dlss::keep_own_until_asked();
+    upscaling::keep_own_until_asked();
     let not_used = |why: &str| {
         println!("dlss           not used: {why}");
-        dlss::not_used(why);
+        upscaling::not_used(why);
         if let Some(mode) = mode {
             crate::hooks::upscaler_mode_pick_only(image.base(), &mode);
         }
     };
     let Some(mode) = mode else {
         println!("dlss           not used: no hooks for this build (the upscaler's pick)");
-        dlss::not_used("no hooks for this build (the upscaler's pick)");
+        upscaling::not_used("no hooks for this build (the upscaler's pick)");
         return Ok(());
     };
     let imports = [
@@ -777,10 +777,10 @@ fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<()> {
     let mut ready = false;
     let (amd, ditto) = (larp_hle::ffx::Library::Amd, larp_hle::ffx::Library::Ditto);
     for (upscaler, name, prepared) in [
-        (dlss::DLSS, "DLSS", dlss::prepare()),
-        (dlss::FSR, "FSR", larp_hle::fsr::prepare(amd)),
-        (dlss::DITTO, "DittoSR", larp_hle::fsr::prepare(ditto)),
-        (dlss::XESS, "XeSS", larp_hle::xess::prepare()),
+        (upscaling::DLSS, "DLSS", upscaling::prepare()),
+        (upscaling::FSR, "FSR", larp_hle::fsr::prepare(amd)),
+        (upscaling::DITTO, "DittoSR", larp_hle::fsr::prepare(ditto)),
+        (upscaling::XESS, "XeSS", larp_hle::xess::prepare()),
     ] {
         match prepared {
             Ok(line) => {
@@ -789,9 +789,9 @@ fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<()> {
             }
             Err(why) => {
                 println!("dlss           {name} not there: {why}");
-                dlss::missing(upscaler, &why);
-                if upscaler == dlss::DLSS {
-                    dlss::missing(dlss::DLSS_RR, &why);
+                upscaling::missing(upscaler, &why);
+                if upscaler == upscaling::DLSS {
+                    upscaling::missing(upscaling::DLSS_RR, &why);
                 }
             }
         }
@@ -822,7 +822,7 @@ fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<()> {
         crate::hooks::camera_source(hash, image.base());
         // Each generator's answer: NGX's where DLSS's prepare made it
         // ready, AMD's where its runtime loads (`larp_hle::ffx::prepare`).
-        for line in larp_hle::dlssfg::prepare() {
+        for line in larp_hle::framegen::prepare() {
             println!("dlss           {line}");
         }
     }
@@ -1113,19 +1113,19 @@ mod menu_choice_tests {
         std::fs::write(&stale, "frame_generation = off\n").unwrap();
         lmb_config::set_active_path(lmb_config::resolve_active_path(Some(&config)));
         super::menu_choices(&dir.join("title.exe"), None, None);
-        assert_eq!(larp_gpu::dlssfg::asked_count(), 1);
+        assert_eq!(larp_gpu::framegen::asked_count(), 1);
         assert!(
             std::env::var_os("LARP_FG_BACKEND").is_none(),
             "streamline=auto leaves LARP_FG_BACKEND unset for soft fallback"
         );
         assert_eq!(std::env::var("LARP_PERF_OVERLAY").as_deref(), Ok("mini"));
         settings::load(stale);
-        assert_eq!(larp_gpu::dlssfg::asked_count(), 1);
+        assert_eq!(larp_gpu::framegen::asked_count(), 1);
     }
 
     #[test]
     fn mvfg_boot_keeps_the_native_generator_through_title_settings_load() {
-        use larp_gpu::{dlssfg, mfg, slfg};
+        use larp_gpu::{framegen, mfg, slfg};
         use larp_hle::settings::{self, lmb_config};
         use settings::boot::{FgBackend, GpuVendor, NvidiaArch, SystemCaps};
 
@@ -1183,15 +1183,15 @@ mod menu_choice_tests {
         assert_eq!(settings::boot::boot_effective().unwrap().fg_backend, FgBackend::Mvfg);
         assert_eq!(std::env::var("LARP_FRAME_GENERATOR").as_deref(), Ok("mvfg"));
         assert_eq!(std::env::var("LARP_FG_BACKEND").as_deref(), Ok(backend));
-        assert_eq!(dlssfg::chosen(), dlssfg::Generator::Mvfg);
-        assert_eq!(dlssfg::asked_count(), count);
+        assert_eq!(framegen::chosen(), framegen::Generator::Mvfg);
+        assert_eq!(framegen::asked_count(), count);
 
         settings::load(stale);
         mfg::set_external_loaded(true);
         assert!(!slfg::backend_streamline());
-        assert!(!dlssfg::dlss_generator_selected());
-        assert_eq!(dlssfg::chosen(), dlssfg::Generator::Mvfg);
-        assert_eq!(dlssfg::asked_count(), count);
+        assert!(!framegen::dlss_generator_selected());
+        assert_eq!(framegen::chosen(), framegen::Generator::Mvfg);
+        assert_eq!(framegen::asked_count(), count);
         settings::boot::release_lock();
         std::fs::remove_dir_all(dir).unwrap();
     }

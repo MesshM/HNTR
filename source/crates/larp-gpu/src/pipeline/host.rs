@@ -598,7 +598,6 @@ pub(crate) struct Stage {
     pub(crate) quad: bool,
     /// Root parameter of the layer's constants (`b13 space50`, `crate::tonemap`) when bound.
     pub(crate) layer_constants: Option<u32>,
-    pub(crate) nvapi_extn_param: Option<u32>,
     /// The stage fell back to the unreplaced translation after D3D12 refused
     /// a pipeline using a shader replacement (`Shader::unreplaced_translated`).
     pub(crate) fallback: bool,
@@ -1885,7 +1884,7 @@ impl HostPipeline {
             return Self::build_pc_graphics(pipeline_name, shaders, g, dynamic, &pass, root, pc_stages(&pass), rect);
         }
         let stages = pc_stages(&pass);
-        let pso = match compute_pipeline(&host.device, &root, pc_code(pass.dxil(0)), &pass.blob_name("compute", ""), pass.native()) {
+        let pso = match compute_pipeline(&host.device, &root, pc_code(pass.dxil(0)), &pass.blob_name("compute", "")) {
             Ok(pso) => pso,
             Err(_) if super::blobs::passed_over() => {
                 warn_compute_unmade(&ordered[0].hash, "its driver blob was passed over");
@@ -2322,10 +2321,6 @@ impl HostPipeline {
             stages.get(i).and_then(|&(s, _, q)| translation(s, q, fallback))
         }
 
-        let uses_nvapi = |shader: &Shader, translated: &Translated| -> Option<bool> {
-            if compute.is_none() || !larp_shader::emit::sites::nvapi_op98() { return Some(false) }
-            Some(larp_shader::emit::uses_nvapi_op98(&translated.dxil_bytes(shader)?))
-        };
         let mut bound = Vec::with_capacity(stages.len());
         let mut places = Vec::new();
         let mut rect_draw_param: Option<u32> = None;
@@ -2382,7 +2377,6 @@ impl HostPipeline {
                             heap_structures: uses_heap_structures(&shader.hash, translated.replaced, &t.root_srvs),
                             quad,
                             layer_constants: None,
-                            nvapi_extn_param: None,
                             fallback,
                             specialized: specialized_stages[i].clone(),
                             plan: Plan::of(translated),
@@ -2398,20 +2392,18 @@ impl HostPipeline {
             let (shader, _, quad) = stages[0];
             let translated = resolve_stage(&stages, &specialized_stages, 0, fallback)?;
             let t = &translated.host;
-            let native = uses_nvapi(shader, translated)?;
             let global = cs_single_root && super::cs_canon::global_title_eligible(t, translated.replaced);
             let (promoted_samplers, mapped) = if global {
-                (super::cs_canon::title_static_samplers(aniso16), super::cs_canon::map_compute_stage_global(t, native))
+                (super::cs_canon::title_static_samplers(aniso16), super::cs_canon::map_compute_stage_global(t))
             } else {
                 let (registers, promoted) = super::cs_canon::declared_static_samplers(t, aniso16);
-                let mapped = super::cs_canon::map_compute_stage_with_samplers(t, &registers, &promoted, native);
+                let mapped = super::cs_canon::map_compute_stage_with_samplers(t, &registers, &promoted);
                 (promoted, mapped)
             };
             let root_key = |key: super::cs_canon::CsCanonKey| {
                 if global {
                     super::cs_canon::CsCanonRootKey::GlobalTitle {
                         kind: key.kind,
-                        nvapi_extn: key.nvapi_extn,
                         root_data: RootDataStatic::Off,
                         aniso16,
                     }
@@ -2450,7 +2442,6 @@ impl HostPipeline {
                                 heap_structures: uses_heap_structures(&shader.hash, translated.replaced, &t.root_srvs),
                                 quad,
                                 layer_constants: None,
-                                nvapi_extn_param: mapped.nvapi_extn_param,
                                 fallback,
                                 specialized: specialized_stages[0].clone(),
                                 plan: Plan::of(translated),
@@ -2533,15 +2524,10 @@ impl HostPipeline {
                         heap_structures: uses_heap_structures(&shader.hash, translated.replaced, &t.root_srvs),
                         quad,
                         layer_constants: None,
-                        nvapi_extn_param: None,
                         fallback,
                         specialized: specialized_stages[i].clone(),
                         plan: Plan::of(translated),
                     };
-                    if uses_nvapi(shader, translated)? {
-                        stage.nvapi_extn_param = Some(params.len() as u32);
-                        super::cs_canon::push_nvapi_table(&mut params, &mut ranges, visibility);
-                    }
                     if hdr_layer_constants(&shader.hash) {
                         stage.layer_constants = Some(params.len() as u32);
                         params.push(hdr_layer_cbv(visibility));
@@ -2858,14 +2844,12 @@ impl HostPipeline {
             })
         };
         if compute.is_some() {
-            let native = bound[0].nvapi_extn_param.is_some();
-            let salt = if native { "nvapi-u127-s99" } else { "" };
             let hdr_layer = has_layer_constants;
-            let name = super::blobs::name_with_hdr_mode("compute", &root_blob, &[code_bytes(&code(0))], salt, hdr_layer, hdr_mode);
+            let name = super::blobs::name_with_hdr_mode("compute", &root_blob, &[code_bytes(&code(0))], "", hdr_layer, hdr_mode);
             // Before the host compiles it: a crash in the driver's compiler
             // leaves this line without the "made" line after it.
             tracing::trace!(?shaders, "host pipeline: creating");
-            let made = compute_pipeline(&host.device, &root, code(0), &name, native);
+            let made = compute_pipeline(&host.device, &root, code(0), &name);
             let pso = match made {
                 Ok(pso) => pso,
                 Err(_) if super::blobs::passed_over() => return None,
@@ -2900,7 +2884,6 @@ impl HostPipeline {
                     && !s.plan.structures
                     && !s.heap_structures
                     && s.layer_constants.is_none()
-                    && s.nvapi_extn_param.is_none()
                     && !s.walks_listed
                     && s.flat_tables.is_empty()
                     && s.promo_cbvs.is_empty()
@@ -3026,7 +3009,6 @@ impl HostPipeline {
                     && !s.plan.structures
                     && !s.heap_structures
                     && s.layer_constants.is_none()
-                    && s.nvapi_extn_param.is_none()
                     && !s.walks_listed
                     && s.flat_tables.is_empty()
                     && s.promo_cbvs.is_empty()
@@ -3134,7 +3116,6 @@ impl HostPipeline {
                     && !s.plan.structures
                     && !s.heap_structures
                     && s.layer_constants.is_none()
-                    && s.nvapi_extn_param.is_none()
                     && !s.walks_listed
                     && s.flat_tables.is_empty()
                     && s.promo_cbvs.is_empty()
@@ -3324,7 +3305,6 @@ impl HostPipeline {
                 && !s.plan.structures
                 && !s.heap_structures
                 && s.layer_constants.is_none()
-                && s.nvapi_extn_param.is_none()
                 && !s.walks_listed
                 && s.flat_tables.is_empty()
                 && s.promo_cbvs.is_empty()
@@ -3644,7 +3624,6 @@ fn compute_pipeline(
     root: &ID3D12RootSignature,
     cs: D3D12_SHADER_BYTECODE,
     name: &str,
-    native: bool,
 ) -> windows::core::Result<ID3D12PipelineState> {
     let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
         // SAFETY: a borrowed pointer the description never releases.
@@ -3658,8 +3637,6 @@ fn compute_pipeline(
         // SAFETY: the description points at live data; the cached
         // blob outlives the call.
         |cached| unsafe {
-            let _slot = native.then(|| crate::nvapi::enter_extn_slot_space(
-                device, crate::nvapi::NVAPI_EXTN_REGISTER, crate::nvapi::NVAPI_EXTN_SPACE)).transpose()?;
             device.CreateComputePipelineState(&*with_cached(&desc, cached, |d, c| d.CachedPSO = c))
         },
     )
@@ -4648,7 +4625,6 @@ impl HostPipeline {
             heap_structures: false,
             quad: false,
             layer_constants: None,
-            nvapi_extn_param: None,
             fallback: false,
             specialized: None,
             plan,
@@ -4689,40 +4665,6 @@ impl HostPipeline {
             native_refusal: std::sync::OnceLock::new(),
             first_bind: Default::default(),
         }
-    }
-}
-
-#[cfg(test)]
-mod native_rt_hardware {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires native NVIDIA D3D12 and LARP_RT_TEST_CORPUS"]
-    fn native_rt_position_psos() {
-        crate::shader_replace::open().unwrap();
-        let host = host().expect("D3D12 host");
-        crate::nvapi::qualify_rt_positions();
-        assert!(larp_shader::emit::sites::nvapi_op98(), "candidate and committed boot readbacks must match");
-        eprintln!("NVAPI u0 space99 op97/op98 boot readback passed");
-        let dir = std::path::PathBuf::from(std::env::var_os("LARP_RT_TEST_CORPUS").unwrap());
-        let views: u32 = std::env::var("LARP_RT_TEST_VIEWS").unwrap().parse().unwrap();
-        crate::descriptor::host::probe_view_limit();
-        larp_shader::emit::set_view_heap_limit(views - 1);
-        larp_shader::emit::set_view_title_limit(views - (2 + (1 << 17) + (1 << 18)));
-        for hash in ["08e50a381bf0a55d", "0fa0a1fcb90a8d21", "41d9434155880e8a",
-                     "381ef16494cc782d", "6d7fe7745ab9c6d8", "8e5d070d8d4793ea"] {
-            let bytes = std::fs::read(dir.join(format!("{hash}.dxbc"))).unwrap();
-            let shader = super::super::shader("compute", &bytes);
-            let pipeline = HostPipeline::new(std::slice::from_ref(&shader), None, false).expect("native compute PSO");
-            assert_eq!(larp_shader::emit::view_heap_limit(), views - 1);
-            let stage = &pipeline.stages[0];
-            let code = stage.translated().dxil_bytes(&shader).unwrap();
-            assert!(larp_shader::emit::uses_nvapi_op98(&code));
-            assert!(!stage.translated().replaced);
-            let param = stage.nvapi_extn_param.expect("extension root parameter");
-            eprintln!("PSO {hash} views={views} root={param} dxil={}", blake3::hash(&code));
-        }
-        unsafe { host.device.GetDeviceRemovedReason() }.unwrap();
     }
 }
 

@@ -120,7 +120,7 @@ impl Opt {
             When::Now | When::Reset if !live && self.def.target.in_block() => {
                 When::Start("no hook of the condition of the settings manager's update")
             }
-            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale | Target::RrScale | Target::RrPreset) && !larp_gpu::dlss::live() => {
+            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale | Target::RrScale | Target::RrPreset) && !larp_gpu::upscaling::live() => {
                 When::Start("neither DLSS nor FSR is there, or no hook of the title's frame reset")
             }
             When::Now if self.def.target == Target::FrameGeneration
@@ -164,7 +164,7 @@ impl Opt {
             Some(i) => self.def.choices[i].text.to_owned(),
             None if self.def.key == "tree_tessellation_enabled" => "default (off)".to_owned(),
             None if let Some(ours) = self.def.target.layer_default() => format!("default ({ours})"),
-            None if self.def.key == "taa" && larp_gpu::dlss::external_active() && !keep_game_taa() => {
+            None if self.def.key == "taa" && larp_gpu::upscaling::external_active() && !keep_game_taa() => {
                 "default (0)".to_owned()
             }
             None => match self.title {
@@ -249,42 +249,6 @@ pub(super) fn menu_open() -> bool {
 pub(super) fn set_menu_open(open: bool) {
     MENU_OPEN.store(open, Ordering::Relaxed);
 }
-#[cfg(test)]
-thread_local! {
-    static STREAMLINE_ARMED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
-}
-
-fn streamline_proxied() -> bool {
-    #[cfg(test)]
-    if let Some(armed) = STREAMLINE_ARMED.get() {
-        return armed;
-    }
-    larp_gpu::slfg::live()
-}
-
-fn frame_generation_needs_streamline_restart() -> bool {
-    larp_gpu::dlssfg::needs_streamline_restart(streamline_proxied())
-}
-
-fn frame_generator_awaits_restart() -> bool {
-    larp_gpu::dlssfg::generator_awaits_restart(streamline_proxied())
-}
-
-fn generator_of(def: &Setting, pick: Pick) -> Option<u32> {
-    pick.and_then(|i| def.choices.get(i)).map(|c| c.value as u32)
-}
-
-fn crosses_presenter(def: &Setting, pick: Pick) -> bool {
-    def.target == Target::FrameGenerator
-        && larp_gpu::dlssfg::generator_crosses_presenter(streamline_proxied(), generator_of(def, pick))
-}
-
-fn await_start(def: &Setting, pick: Pick) {
-    if crosses_presenter(def, pick) {
-        larp_gpu::dlssfg::await_generator(generator_of(def, pick));
-    }
-}
-
 #[cfg(test)]
 pub(crate) struct MenuProbe(State);
 
@@ -879,7 +843,7 @@ pub fn env_value(s: &Setting, text: &str) -> Option<f64> {
         }
         // One of the option's own values, by its text, or its number; off
         // (`off` or `0`) also leaves the title's upscaler unhooked
-        // (`larp_gpu::dlss::wanted`).
+        // (`larp_gpu::upscaling::wanted`).
         Target::Upscaler | Target::FrameGenerator => match text.trim() {
             t if s.target == Target::FrameGenerator && legacy_skodar(t) => Some(1.0),
             "0" if s.target == Target::Upscaler => Some(0.0),
@@ -1203,48 +1167,37 @@ fn display_choice(target: Target, text: &str) -> String {
 /// for the menu, empty with nothing to say.
 fn ours_status(target: Target) -> String {
     match target {
-        Target::Reflex => larp_gpu::reflex::status(),
-        Target::FrameGeneration => larp_gpu::dlssfg::status(),
-        Target::Upscaler | Target::UpscalerScale => larp_gpu::dlss::status(),
+        Target::FrameGeneration => larp_gpu::framegen::status(),
+        Target::Upscaler | Target::UpscalerScale => larp_gpu::upscaling::status(),
         Target::Sharpening => larp_gpu::sharpen::status(),
         Target::Exposure => larp_gpu::planes::exposure_status(),
         Target::HudPlacement | Target::HudScale => String::new(),
-        Target::FrameGenerator => larp_gpu::dlssfg::status(),
+        Target::FrameGenerator => larp_gpu::framegen::status(),
         Target::TextureDetail => larp_gpu::cardmem::texture_drop_status(),
         Target::SunShadowSharpness => crate::sunreach::status(),
-        Target::NvapiCvv => larp_gpu::nvapi::status(),
         Target::HdrTonemap { .. } => larp_gpu::tonemap::status(),
-        Target::RrScale | Target::RrPreset | Target::VramLimit | Target::TextureBias | Target::ManualMipBias | Target::Language | Target::FirstPerson | Target::FirstPersonFov | Target::Field { .. } | Target::OutputSize { .. } => String::new(),
+        Target::VramLimit | Target::TextureBias | Target::ManualMipBias | Target::Language | Target::FirstPerson | Target::FirstPersonFov | Target::Field { .. } | Target::OutputSize { .. } => String::new(),
     }
 }
 
 fn ours(target: Target, value: Option<f64>) {
-    use larp_gpu::reflex::{self, Mode};
     match target {
-        Target::Reflex => reflex::set(match value {
-            Some(0.0) => Mode::Off,
-            Some(2.0) => Mode::Boost,
-            _ => Mode::On,
-        }),
         Target::FrameGeneration => {
-            larp_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
+            larp_gpu::framegen::ask(value.unwrap_or(0.0) as u32);
         }
-        Target::Upscaler => larp_gpu::dlss::ask_upscaler(value.map(|v| v as u32)),
-        Target::UpscalerScale => larp_gpu::dlss::ask_scale(value.unwrap_or(0.5)),
-        Target::RrScale => larp_gpu::dlss::ask_rr_scale(value),
-        Target::RrPreset => larp_gpu::dlss::ask_rr_preset(value.map(|v| v.round() as u32)),
+        Target::Upscaler => larp_gpu::upscaling::ask_upscaler(value.map(|v| v as u32)),
+        Target::UpscalerScale => larp_gpu::upscaling::ask_scale(value.unwrap_or(0.5)),
         Target::Sharpening => larp_gpu::sharpen::ask(value.unwrap_or(0.0)),
         Target::Exposure => larp_gpu::planes::ask_exposure(value.unwrap_or(0.0)),
         Target::HudPlacement => larp_gpu::hud_layout::ask_placement(value.unwrap_or(0.0)),
         Target::HudScale => larp_gpu::hud_layout::ask_scale(value.unwrap_or(1.0)),
-        Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
+        Target::FrameGenerator => larp_gpu::framegen::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::VramLimit => larp_gpu::cardmem::ask_percent(value.unwrap_or(0.0).round() as u32),
         Target::TextureBias => larp_gpu::sampler::set_upscaler_bias(value.map_or(-1.0, |v| v as f32)),
         Target::ManualMipBias => larp_gpu::sampler::set_manual_mip_bias(value.unwrap_or_default() as f32),
         Target::SunShadowSharpness => crate::sunreach::ask(value),
         Target::HdrTonemap { field } => larp_gpu::tonemap::ask(field, value),
-        Target::NvapiCvv => larp_gpu::nvapi::ask(value.is_some_and(|v| v >= 0.5)),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
         Target::FirstPersonFov => set_first_person_fov(value),
         Target::Language => {
@@ -2457,7 +2410,7 @@ fn resolve_block_value(o: &Opt, explicit: Option<f64>) -> Option<f64> {
     let value = effective_block_value(
         o.def.key,
         explicit,
-        larp_gpu::dlss::external_active(),
+        larp_gpu::upscaling::external_active(),
         keep_game_taa(),
         o.title,
         tree_tessellation_allowed(),
@@ -3443,10 +3396,10 @@ mod tests {
         apply_startup_with(&mut opts, |target, value| {
             seen.push((target, value));
             if target == Target::Upscaler {
-                dlss_before_upscaler = Some(larp_gpu::dlssfg::dlss_generator_selected());
+                dlss_before_upscaler = Some(larp_gpu::framegen::dlss_generator_selected());
             }
             if target == Target::TextureBias {
-                dlss_before_texture_bias = Some(larp_gpu::dlssfg::dlss_generator_selected());
+                dlss_before_texture_bias = Some(larp_gpu::framegen::dlss_generator_selected());
             }
             if matches!(
                 target,
@@ -3463,11 +3416,11 @@ mod tests {
         assert!(pos(Target::NvapiCvv) < pos(Target::Upscaler));
         assert_eq!(dlss_before_upscaler, Some(true));
         assert_eq!(dlss_before_texture_bias, Some(true));
-        assert!(larp_gpu::dlssfg::dlss_generator_selected());
+        assert!(larp_gpu::framegen::dlss_generator_selected());
 
         // Restore global generator state so sibling tests are unaffected.
-        larp_gpu::dlssfg::ask_generator(None);
-        larp_gpu::dlss::ask_upscaler(None);
+        larp_gpu::framegen::ask_generator(None);
+        larp_gpu::upscaling::ask_upscaler(None);
         larp_gpu::sampler::set_upscaler_bias(-1.0);
 
         let fg = SETTINGS.iter().find(|s| s.key == "frame_generator").unwrap();

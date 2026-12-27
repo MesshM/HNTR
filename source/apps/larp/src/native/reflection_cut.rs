@@ -425,7 +425,7 @@ struct EpochInputs {
     cut: bool,
     toggle: u64,
     reset: u64,
-    camera: Option<larp_gpu::dlssfg::Camera>,
+    camera: Option<larp_gpu::framegen::Camera>,
 }
 
 static EPOCHS: [AtomicU64; LAYERS] = [const { AtomicU64::new(0) }; LAYERS];
@@ -433,7 +433,7 @@ static OBSERVED: [Mutex<Option<EpochInputs>>; LAYERS] = [const { Mutex::new(None
 static PANE_EXTENT: AtomicU64 = AtomicU64::new(0);
 static RECREATIONS: AtomicU64 = AtomicU64::new(0);
 
-fn camera_cut(a: Option<larp_gpu::dlssfg::Camera>, b: Option<larp_gpu::dlssfg::Camera>) -> bool {
+fn camera_cut(a: Option<larp_gpu::framegen::Camera>, b: Option<larp_gpu::framegen::Camera>) -> bool {
     let (Some(a), Some(b)) = (a, b) else { return false };
     let motion: f32 = (0..3).map(|i| (a.matrix[3][i] - b.matrix[3][i]).powi(2)).sum();
     let forward: f32 = (0..3).map(|i| a.matrix[2][i] * b.matrix[2][i]).sum();
@@ -485,10 +485,10 @@ fn switched_on(index: usize) -> bool {
     }
 }
 
-unsafe fn camera() -> Option<larp_gpu::dlssfg::Camera> {
+unsafe fn camera() -> Option<larp_gpu::framegen::Camera> {
     let viewport = base() + 0xa94bbb0 + 0x730 * slot()?;
     let [near, far, fov_degrees, aspect] = unsafe { read::<[f32; 4]>(viewport + 0x6d0) };
-    Some(larp_gpu::dlssfg::Camera {
+    Some(larp_gpu::framegen::Camera {
         matrix: unsafe { read(viewport + 0xc0) },
         near,
         far,
@@ -740,7 +740,7 @@ unsafe fn scene_geometry(command: usize) -> Option<rr::SceneGeometry> {
             depth,
             normal,
             stencil: resource(global(0x8d41f78)),
-            camera: larp_gpu::dlssfg::Camera {
+            camera: larp_gpu::framegen::Camera {
                 matrix: read(viewport + 0xc0),
                 near,
                 far,
@@ -923,7 +923,7 @@ fn pending_prepass(index: usize) -> Option<Result<Prepass, Outcome>> {
 }
 
 unsafe extern "system" fn pane_prepass_phase<const INDEX: usize>() {
-    if !larp_gpu::dlss::rr_denoising() && !has_open_ticket() {
+    if !larp_gpu::upscaling::rr_denoising() && !has_open_ticket() {
         unsafe { call(0x3598ef0) };
         return;
     }
@@ -936,7 +936,7 @@ unsafe extern "system" fn pane_prepass_phase<const INDEX: usize>() {
 unsafe extern "system" fn pane_prepass(ctx: usize, arguments: usize, flags: u32) {
     let dispatch: unsafe extern "system" fn(usize, usize, u32) =
         unsafe { std::mem::transmute(base() + 0x248ca90) };
-    if !larp_gpu::dlss::rr_denoising() {
+    if !larp_gpu::upscaling::rr_denoising() {
         unsafe { dispatch(ctx, arguments, flags) };
         return;
     }
@@ -1124,10 +1124,10 @@ fn history_for(index: usize) -> Option<[usize; 2]> {
 }
 
 unsafe extern "system" fn spatial<const INDEX: usize>() {
-    let denoising = larp_gpu::dlss::rr_denoising();
+    let denoising = larp_gpu::upscaling::rr_denoising();
     // The opaque edge also follows pane target recreation during an SR fallback.
     if !denoising && !has_open_ticket() && !DIRTY[INDEX].load(Acquire)
-        && !(INDEX == 0 && larp_gpu::dlss::rr_requested())
+        && !(INDEX == 0 && larp_gpu::upscaling::rr_requested())
     {
         unsafe { call(0x3596520) };
         return;
@@ -1352,7 +1352,7 @@ mod tests {
             cut: true,
             toggle: 0,
             reset: 0,
-            camera: Some(larp_gpu::dlssfg::Camera {
+            camera: Some(larp_gpu::framegen::Camera {
                 matrix: [[0.; 4], [0.; 4], [0., 0., 1., 0.], [0., 0., 0., 1.]],
                 near: 0.1,
                 far: 600.0,

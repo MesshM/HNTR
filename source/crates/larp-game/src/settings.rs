@@ -30,15 +30,8 @@ pub enum Target {
     /// The render size while an upscaler of ours answers the title's, as
     /// a part of the output size (`apps/larp` `fsr_render_size`).
     UpscalerScale,
-    /// Independent render size when DLSS Ray Reconstruction is active (`larp_gpu::dlss::ask_rr_scale`).
-    RrScale,
-    /// DLSS Ray Reconstruction preset (`larp_gpu::dlss::ask_rr_preset`): auto/D/E/F.
-    RrPreset,
-    /// The driver's low latency mode (`larp_gpu::reflex`): 0 off, 1 on,
-    /// 2 on with boost.
-    Reflex,
-    /// What answers the title's upscaler (`larp_gpu::dlss`): 0 the
-    /// title's own, 1 DLSS, 2 FSR.
+    /// What answers the title's upscaler (`larp_gpu::upscaling`): 0 the
+    /// title's own, 2 FSR, 3 DittoSR, 4 XeSS.
     Upscaler,
     /// The upscaled picture's sharpening (`larp_gpu::sharpen`): 0 off
     /// to 1.
@@ -48,9 +41,10 @@ pub enum Target {
     HudPlacement,
     HudScale,
     /// The pictures frame generation makes to each of the title's frames
-    /// (`larp_gpu::dlssfg`): 0 none, 1 to 5.
+    /// (`larp_gpu::framegen`): 0 none, 1 to 5.
     FrameGeneration,
-    /// What generates them (`larp_gpu::dlssfg`): 1 DLSS, 2 FSR.
+    /// What generates them (`larp_gpu::framegen`): 2 FSR, 3 MVFG,
+    /// 4 DittoSR, 6 XeSS.
     FrameGenerator,
     /// The levels below the title's choice every streamed texture is asked
     /// for (`larp_gpu::cardmem` `ask_texture_drop`): 0 to 2.
@@ -66,9 +60,6 @@ pub enum Target {
     SunShadowSharpness,
     /// Native HDR tone mapping & grading (`larp_gpu::tonemap`, `b13 space50`).
     HdrTonemap { field: u8 },
-    /// Opt-in NVAPI CPU-Visible VRAM (CVV) for NVIDIA GPUs with Resizable BAR /
-    /// expanded BAR1 (> 256 MiB) when D3D12 `GPU_UPLOAD` is unavailable: 0 off, 1 on.
-    NvapiCvv,
     /// The title's first-person view (`larp_hle::firstperson`): 0 off,
     /// 1 on.
     FirstPerson,
@@ -91,17 +82,14 @@ impl Target {
     pub const fn layer_default(self) -> Option<&'static str> {
         match self {
             Target::Field { .. } | Target::OutputSize { .. } => None,
-            Target::Upscaler => Some("DLSS where the card has it, else FSR"),
+            Target::Upscaler => Some("FSR"),
             Target::UpscalerScale => Some("performance"),
-            Target::RrScale => Some("as Upscaler mode"),
-            Target::RrPreset => Some("E"),
             Target::Sharpening => Some("off"),
             Target::Exposure => Some("0.0 EV"),
             Target::HudPlacement => Some("centered"),
             Target::HudScale => Some("100%"),
-            Target::Reflex => Some("on"),
             Target::FrameGeneration => Some("off"),
-            Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
+            Target::FrameGenerator => Some("FSR"),
             Target::TextureDetail => Some("full"),
             Target::VramLimit => Some("off"),
             Target::TextureBias => Some("auto"),
@@ -112,7 +100,6 @@ impl Target {
             Target::HdrTonemap { field: 14 } => Some("the launcher's screen vignette setting"),
             Target::HdrTonemap { field: 12 } => Some("1 (the game's hues)"),
             Target::HdrTonemap { .. } => Some("the launcher's value (no change unless set)"),
-            Target::NvapiCvv => Some("off"),
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
             Target::FirstPersonFov => Some("the game's own"),
@@ -125,9 +112,6 @@ impl Target {
         match self {
             Target::Field { .. } | Target::OutputSize { .. } => true,
             Target::UpscalerScale
-            | Target::RrScale
-            | Target::RrPreset
-            | Target::Reflex
             | Target::Upscaler
             | Target::Sharpening
             | Target::HudPlacement
@@ -141,7 +125,6 @@ impl Target {
             | Target::ManualMipBias
             | Target::SunShadowSharpness
             | Target::HdrTonemap { .. }
-            | Target::NvapiCvv
             | Target::FirstPerson
             | Target::FirstPersonFov
             | Target::Language => false,
@@ -225,10 +208,7 @@ pub struct Setting {
 impl Setting {
     /// Effective timing for a specific choice.
     pub fn when_for_choice(&self, choice_text: &str) -> When {
-        if self.target == Target::FrameGenerator && choice_text.eq_ignore_ascii_case("skodar") {
-            // Old files and callers may still ask about the retired spelling.
-            When::Start("Skodar hooks Streamline before the host device is made")
-        } else if self.target == Target::FrameGenerator && choice_text.eq_ignore_ascii_case("xess") {
+        if self.target == Target::FrameGenerator && choice_text.eq_ignore_ascii_case("xess") {
             When::Start("XeSS frame generation owns the swap chain from startup")
         } else {
             self.when
@@ -346,9 +326,9 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler",
         page: Page::Picture,
         label: "Upscaler",
-        about: "What upscales the picture: NVIDIA DLSS, AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), DittoSR (its folder dittosr beside larp.exe, or LARP_DITTOSR_PATH), or Intel XeSS (xess\\libxess.dll beside larp.exe, or LARP_XESS_PATH), in place of the title's own, which renders at two thirds of the output size (off).",
+        about: "What upscales the picture: AMD FSR (FSR 4 on the AMD cards that have it, else FSR 3.1), DittoSR (its folder dittosr beside larp.exe, or LARP_DITTOSR_PATH), or Intel XeSS (xess\\libxess.dll beside larp.exe, or LARP_XESS_PATH), in place of the title's own, which renders at two thirds of the output size (off).",
         target: Target::Upscaler,
-        choices: &[c("off", 0.0), c("dlss", 1.0), c("fsr", 2.0), c("dittosr", 3.0), c("xess", 4.0), c("dlss-rr", 5.0)],
+        choices: &[c("off", 0.0), c("fsr", 2.0), c("dittosr", 3.0), c("xess", 4.0)],
         when: When::Reset,
         env: Some("LARP_UPSCALER"),
     },
@@ -356,7 +336,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "upscaler_mode",
         page: Page::Picture,
         label: "Upscaler mode",
-        about: "Render size while DLSS, FSR or DittoSR upscales, each side as a part of the output's: native 1 (anti-aliasing alone), ultra quality 0.77, quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels.",
+        about: "Render size while an upscaler of the layer runs, each side as a part of the output's: native 1 (anti-aliasing alone), ultra quality 0.77, quality 0.667, balanced 0.58, performance 0.5, ultra performance 0.333, to the nearest multiple of 16 pixels.",
         target: Target::UpscalerScale,
         choices: &[
             c("native", 1.0),
@@ -370,36 +350,10 @@ pub const SETTINGS: &[Setting] = &[
         env: Some("LARP_UPSCALER_SCALE"),
     },
     Setting {
-        key: "rr_mode",
-        page: Page::Picture,
-        label: "Ray Reconstruction mode",
-        about: "Render scale used when DLSS Ray Reconstruction is active (default follows upscaler_mode).",
-        target: Target::RrScale,
-        choices: &[
-            c("native", 1.0),
-            c("quality", 2.0 / 3.0),
-            c("balanced", 0.58),
-            c("performance", 0.5),
-            c("ultra performance", 1.0 / 3.0),
-        ],
-        when: When::Reset,
-        env: Some("LARP_DLSS_RR_SCALE"),
-    },
-    Setting {
-        key: "rr_preset",
-        page: Page::Picture,
-        label: "Ray Reconstruction preset",
-        about: "DLSS Ray Reconstruction transformer model preset (D, E, F or the NVIDIA default).",
-        target: Target::RrPreset,
-        choices: &[c("auto", 0.0), c("d", 4.0), c("e", 5.0), c("f", 6.0)],
-        when: When::Reset,
-        env: Some("LARP_DLSS_RR_PRESET"),
-    },
-    Setting {
         key: "upscaler_sharpening",
         page: Page::Picture,
         label: "Upscaler sharpening",
-        about: "Sharpening of the upscaled picture: FSR's own under FSR, NVIDIA Image Scaling's under DLSS, none with the title's own upscaler. DittoSR sharpens by its own dittosr.ini (sharpness). The title's own sharpening never runs with an upscaler.",
+        about: "Sharpening of the upscaled picture: FSR's own under FSR, FidelityFX CAS under XeSS, none with the title's own upscaler. DittoSR sharpens by its own dittosr.ini (sharpness). The title's own sharpening never runs with an upscaler.",
         target: Target::Sharpening,
         choices: &[
             c("off", 0.0),
@@ -465,7 +419,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generation",
         page: Page::Picture,
         label: "Frame generation",
-        about: "Pictures generated between the title's frames: one to five to each (2x to 6x; FSR and DittoSR make one). Needs DLSS, FSR or DittoSR upscaling.",
+        about: "Pictures generated between the title's frames: one to five to each (2x to 6x; FSR and DittoSR make one). Needs an upscaler.",
         target: Target::FrameGeneration,
         choices: &[c("off", 0.0), c("2x", 1.0), c("3x", 2.0), c("4x", 3.0), c("5x", 4.0), c("6x", 5.0)],
         when: When::Now,
@@ -475,21 +429,11 @@ pub const SETTINGS: &[Setting] = &[
         key: "frame_generator",
         page: Page::Picture,
         label: "Frame generator",
-        about: "What generates the pictures between the title's frames: NVIDIA DLSS frame generation, AMD FSR's, Intel XeSS FG, MVFG, the layer's own (any card, up to 6x) or DittoSR's (its ini's frame_gen=1). Each works with each upscaler.",
+        about: "What generates the pictures between the title's frames: AMD FSR's, Intel XeSS FG, MVFG, the layer's own (any card, up to 6x) or DittoSR's (its ini's frame_gen=1). Each works with each upscaler.",
         target: Target::FrameGenerator,
-        choices: &[c("dlss", 1.0), c("fsr", 2.0), c("mvfg", 3.0), c("ditto", 4.0), c("xess", 6.0)],
+        choices: &[c("fsr", 2.0), c("mvfg", 3.0), c("ditto", 4.0), c("xess", 6.0)],
         when: When::Now,
         env: Some("LARP_FRAME_GENERATOR"),
-    },
-    Setting {
-        key: "reflex",
-        page: Page::Picture,
-        label: "NVIDIA Reflex",
-        about: "The driver starts each frame's game tick as late as the card can take the frame, so what the pad does shows sooner. Boost also holds the card at its highest clock. NVIDIA cards.",
-        target: Target::Reflex,
-        choices: &[c("off", 0.0), c("on", 1.0), c("boost", 2.0)],
-        when: When::Now,
-        env: Some("LARP_REFLEX"),
     },
     Setting {
         key: "texture_detail",
@@ -542,16 +486,6 @@ pub const SETTINGS: &[Setting] = &[
         ],
         when: When::Now,
         env: Some("LARP_TEXTURE_BIAS"),
-    },
-    Setting {
-        key: "nvapi_cvv",
-        page: Page::Picture,
-        label: "NVAPI CPU-Visible VRAM (CVV)",
-        about: "Opt-in NVIDIA NVAPI CPU-visible VRAM for NVIDIA GPUs with Resizable BAR / expanded BAR1 (> 256 MiB) when D3D12 GPU_UPLOAD is unavailable (e.g. Windows 10 or pre-24H2 Windows 11 ReBAR RTX 30/40/50). Off by default; takes effect on next start.",
-        target: Target::NvapiCvv,
-        choices: &[c("off", 0.0), c("on", 1.0)],
-        when: When::Start("host GPU upload buffers are chosen once at device startup"),
-        env: Some("LARP_CVV"),
     },
     Setting {
         key: "hdr_tonemap",
@@ -807,7 +741,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "scaling_mode",
         page: Page::Picture,
         label: "Render scale (title's)",
-        about: "The title's own render size as a part of the output size; while DLSS or FSR upscales its size is used instead.",
+        about: "The title's own render size as a part of the output size; while an upscaler of the layer runs its size is used instead.",
         // advancedGraphics.scalingMode: frame_render_ratio_by_mode_q.
         target: field(0x594, Kind::I32),
         choices: &[
@@ -830,7 +764,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "taa",
         page: Page::Picture,
         label: "Temporal anti-aliasing",
-        about: "The title's temporal anti-aliasing: 0 turns it off, above 0 on. Under DLSS, FSR and DittoSR the title already runs its FidelityFX path instead of its own TAA2 pass, so leave it at default (the title's own value).",
+        about: "The title's temporal anti-aliasing: 0 turns it off, above 0 on. Under FSR, DittoSR and XeSS the title already runs its FidelityFX path instead of its own TAA2 pass, so leave it at default (the title's own value).",
         // graphics.taa: frame_settings_apply_sharpen_taa_fsr (> 0, == 1).
         target: field(0x4CC, Kind::I32),
         choices: &[c("0", 0.0), c("1", 1.0), c("2", 2.0)],

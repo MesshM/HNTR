@@ -1372,9 +1372,9 @@ pub(crate) fn log(frames: f64) {
     crate::vmcalls::report(frames);
     crate::pieces::report(frames);
     crate::bvh::report(frames);
-    crate::dlss::report(frames);
+    crate::upscaling::report(frames);
     crate::sharpen::report(frames);
-    crate::dlssfg::report(frames);
+    crate::framegen::report(frames);
     crate::slfg::line(frames);
     crate::rt::report(frames);
     crate::loopreport::report();

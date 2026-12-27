@@ -1714,7 +1714,7 @@ fn probe_spacing_for(width: u32, height: u32) -> u32 {
 fn probe_spacing() -> u32 {
     let packed = OUTPUT_SIZE.load(std::sync::atomic::Ordering::Relaxed);
     let output_size = ((packed >> 32) as u32, packed as u32);
-    let (w, h) = resolve_smart_split_dims(output_size, crate::dlss::live_sizes(), true);
+    let (w, h) = resolve_smart_split_dims(output_size, crate::upscaling::live_sizes(), true);
     probe_spacing_for(w, h)
 }
 
@@ -1824,7 +1824,7 @@ pub(crate) fn split_parts(hash: &str, traced: impl FnOnce(u32) -> Option<(u32, u
         let packed = OUTPUT_SIZE.load(std::sync::atomic::Ordering::Relaxed);
         resolve_smart_split_dims(
             ((packed >> 32) as u32, packed as u32),
-            crate::dlss::live_sizes(),
+            crate::upscaling::live_sizes(),
             probes || nosplit || crate::perf_flags::fix_bound_split_render_res(),
         )
     });

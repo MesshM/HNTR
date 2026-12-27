@@ -342,10 +342,10 @@ fn fg_output_size(
 
 fn fg_highres_active() -> bool {
     let fg_on = fg_or_framewarp_requested(
-        crate::dlssfg::asked_count(),
+        crate::framegen::asked_count(),
         false,
         crate::xefg::on(),
-        crate::slfg::live() || crate::xefg::presents(),
+        crate::xefg::presents(),
         crate::framewarp::wanted(),
     );
     if !fg_on {
@@ -354,7 +354,7 @@ fn fg_highres_active() -> bool {
     let size = fg_output_size(
         crate::host::shown_client_size(),
         configured_output_size(),
-        crate::dlss::live_sizes().map(|(_, out)| out),
+        crate::upscaling::live_sizes().map(|(_, out)| out),
         || {
             use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
             // SAFETY: plain display metric queries.

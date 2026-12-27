@@ -965,7 +965,7 @@ unsafe fn trace_light(
         }
         let viewport_at = base() + 0xa94bbb0 + 0x730 * s;
         let [near, far, fov_degrees, aspect] = read::<[f32; 4]>(viewport_at + 0x6d0);
-        let camera = larp_gpu::dlssfg::Camera {
+        let camera = larp_gpu::framegen::Camera {
             matrix: read(viewport_at + 0xc0),
             near,
             far,

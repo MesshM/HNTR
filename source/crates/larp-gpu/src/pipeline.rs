@@ -1530,7 +1530,7 @@ pub fn distant_full_enabled() -> bool {
 }
 
 fn wants_distant_current() -> bool {
-    distant_full_enabled() && crate::upscaler::control::rr_denoising()
+    false
 }
 
 const _: () = assert!(offset_of!(Pipeline, packet) == 0x10);

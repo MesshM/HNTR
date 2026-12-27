@@ -1,10 +1,10 @@
 use larp_settings_core::pipeline::{
-    DlssNrBuild, EffectivePipeline, FeatureStatus, FeatureTruth, FgBackend, FgMultiplier, FixPatch, LatencyMode,
-    MfgUnlocker, PipelineIntent, SystemCaps, Upscaler, resolve_pipeline,
+    EffectivePipeline, FeatureStatus, FeatureTruth, FgBackend, FgMultiplier, FixPatch, LatencyMode,
+    PipelineIntent, SystemCaps, Upscaler, resolve_pipeline,
 };
 
 use crate::line::Line;
-use crate::settings::{IdSet, SettingId, Settings, value};
+use crate::settings::{IdSet, SettingId, Settings};
 
 /// The startup pipeline the host resolved at boot and the machine it resolved it for.
 #[derive(Clone, Debug)]
@@ -16,23 +16,15 @@ pub struct PipelineBase {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Feature {
     Upscaler,
-    RayReconstruction,
     FrameGen,
-    MfgUnlocker,
-    Dlss5Nr,
-    Latency,
     FrameWarp,
     Hdr,
 }
 
 impl Feature {
-    pub const ALL: [Feature; 8] = [
+    pub const ALL: [Feature; 4] = [
         Feature::Upscaler,
-        Feature::RayReconstruction,
         Feature::FrameGen,
-        Feature::MfgUnlocker,
-        Feature::Dlss5Nr,
-        Feature::Latency,
         Feature::FrameWarp,
         Feature::Hdr,
     ];
@@ -40,11 +32,7 @@ impl Feature {
     pub fn title(self) -> &'static str {
         match self {
             Feature::Upscaler => "Upscaler",
-            Feature::RayReconstruction => "Ray Reconstruction",
             Feature::FrameGen => "Frame Generation",
-            Feature::MfgUnlocker => "Multi Frame Gen Unlocker",
-            Feature::Dlss5Nr => "DLSS Neural Rendering",
-            Feature::Latency => "Latency",
             Feature::FrameWarp => "Frame Warp",
             Feature::Hdr => "HDR",
         }
@@ -53,12 +41,8 @@ impl Feature {
     pub fn involves(self) -> &'static [SettingId] {
         match self {
             Feature::Upscaler => &[SettingId::Upscaler],
-            Feature::RayReconstruction => &[SettingId::RayReconstruction, SettingId::Upscaler],
             Feature::FrameGen => &[SettingId::FrameGen, SettingId::StreamlineFg],
-            Feature::MfgUnlocker => &[SettingId::MfgUnlocker],
-            Feature::Dlss5Nr => &[SettingId::DlssNr, SettingId::DlssNrBuild],
-            Feature::Latency => &[SettingId::Reflex],
-            Feature::FrameWarp => &[SettingId::FrameWarpWithFg, SettingId::FrameWarp, SettingId::Reflex],
+            Feature::FrameWarp => &[SettingId::FrameWarpWithFg, SettingId::FrameWarp],
             Feature::Hdr => &[SettingId::Hdr],
         }
     }
@@ -66,11 +50,7 @@ impl Feature {
     fn of(self, p: &EffectivePipeline) -> &FeatureTruth {
         match self {
             Feature::Upscaler => &p.upscaler,
-            Feature::RayReconstruction => &p.ray_reconstruction,
             Feature::FrameGen => &p.frame_gen,
-            Feature::MfgUnlocker => &p.mfg_unlocker,
-            Feature::Dlss5Nr => &p.dlss5_nr,
-            Feature::Latency => &p.latency,
             Feature::FrameWarp => &p.frame_warp,
             Feature::Hdr => &p.hdr,
         }
@@ -120,7 +100,7 @@ impl Truth {
     pub fn resolve(s: &Settings, base: &PipelineBase, locked: &IdSet) -> Self {
         let intent = intent(s, base, locked);
         let effective = resolve_pipeline(&intent, &base.caps);
-        Self(Feature::ALL.map(|f| status(f.of(&effective), s, locked)))
+        Self(Feature::ALL.map(|f| status(f.of(&effective), locked)))
     }
 
     pub fn status(&self, f: Feature) -> &Status {
@@ -163,14 +143,8 @@ pub fn intent(s: &Settings, base: &PipelineBase, locked: &IdSet) -> PipelineInte
         id.canon()?.tokens.get(usize::from(v)).copied()
     };
     let flag = |id: SettingId| token(id).map(|t| t == "on");
-    if let Some(on) = flag(SettingId::RayReconstruction) {
-        intent.ray_reconstruction = on;
-    }
     if let Some(u) = token(SettingId::Upscaler).and_then(Upscaler::from_token) {
         intent.upscaler = u;
-        if s.known(SettingId::Upscaler) == Some(value::UPSCALER_DLSS_RR) {
-            intent.ray_reconstruction = true;
-        }
     }
     if let Some(b) = token(SettingId::StreamlineFg).and_then(FgBackend::from_token) {
         intent.fg_backend = b;
@@ -178,20 +152,11 @@ pub fn intent(s: &Settings, base: &PipelineBase, locked: &IdSet) -> PipelineInte
     if let Some(m) = token(SettingId::FrameGen).and_then(FgMultiplier::from_token) {
         intent.fg_multiplier = m;
     }
-    if let Some(m) = token(SettingId::MfgUnlocker).and_then(MfgUnlocker::from_token) {
-        intent.mfg_unlocker = m;
-    }
-    if let Some(l) = token(SettingId::Reflex).and_then(LatencyMode::from_token) {
+    if let Some(l) = token(SettingId::FrameWarp).and_then(LatencyMode::from_token) {
         intent.latency_mode = l;
     }
     if let Some(on) = flag(SettingId::FrameWarpWithFg) {
         intent.frame_warp_with_fg = on;
-    }
-    if let Some(on) = flag(SettingId::DlssNr) {
-        intent.dlss_nr = on;
-    }
-    if let Some(b) = token(SettingId::DlssNrBuild).and_then(DlssNrBuild::from_token) {
-        intent.dlss_nr_build = b;
     }
     if let Some(on) = flag(SettingId::Hdr) {
         intent.hdr = on;
@@ -205,34 +170,27 @@ pub fn intent(s: &Settings, base: &PipelineBase, locked: &IdSet) -> PipelineInte
     intent
 }
 
-fn status(truth: &FeatureTruth, s: &Settings, locked: &IdSet) -> Status {
+fn status(truth: &FeatureTruth, locked: &IdSet) -> Status {
     match &truth.status {
         FeatureStatus::Active => Status::Active,
         FeatureStatus::Off => Status::Off,
         FeatureStatus::Adjusted { reason } => Status::Adjusted(Line::format(format_args!("{reason}"))),
         FeatureStatus::Blocked { reason, fix } => Status::Blocked {
             reason: Line::format(format_args!("{reason}")),
-            fix: fix.and_then(|patch| row_fix(patch, s)).filter(|(id, _)| !locked.contains(*id)),
+            fix: fix.and_then(row_fix).filter(|(id, _)| !locked.contains(*id)),
         },
         FeatureStatus::OverriddenByEnv { env_var } => Status::Overridden(Line::format(format_args!("{env_var}"))),
     }
 }
 
 /// The sheet edit that carries `patch`, or `None` when no row can express it.
-pub fn row_fix(patch: FixPatch, s: &Settings) -> Option<(SettingId, u16)> {
+pub fn row_fix(patch: FixPatch) -> Option<(SettingId, u16)> {
     let flag = |on: bool| if on { "on" } else { "off" };
     let (id, token) = match patch {
         FixPatch::SetUpscaler(u) => (SettingId::Upscaler, u.as_str()),
-        FixPatch::SetRayReconstruction(false) if s.known(SettingId::Upscaler) == Some(value::UPSCALER_DLSS_RR) => {
-            return Some((SettingId::Upscaler, value::UPSCALER_DLSS));
-        }
-        FixPatch::SetRayReconstruction(on) => (SettingId::RayReconstruction, flag(on)),
         FixPatch::SetFgBackend(b) => (SettingId::StreamlineFg, b.as_str()),
         FixPatch::SetFgMultiplier(m) => (SettingId::FrameGen, m.as_str()),
-        FixPatch::SetMfgUnlocker(m) => (SettingId::MfgUnlocker, m.as_str()),
-        FixPatch::SetSm86Fg(_) => return None,
-        FixPatch::SetLatencyMode(l) => (SettingId::Reflex, l.as_str()),
-        FixPatch::SetDlssNr(on) => (SettingId::DlssNr, flag(on)),
+        FixPatch::SetLatencyMode(l) => (SettingId::FrameWarp, l.as_str()),
         FixPatch::SetHdr(on) => (SettingId::Hdr, flag(on)),
     };
     let v = id.canon()?.tokens.iter().position(|t| *t == token)?;
@@ -241,39 +199,36 @@ pub fn row_fix(patch: FixPatch, s: &Settings) -> Option<(SettingId, u16)> {
 
 #[cfg(test)]
 mod tests {
-    use larp_settings_core::pipeline::{GpuVendor, NvidiaArch, apply_fix};
+    use larp_settings_core::pipeline::apply_fix;
 
     use super::*;
-    use crate::showcase::rtx_50_caps;
+    use crate::settings::value;
+    use crate::showcase::full_caps;
 
     fn base(caps: SystemCaps) -> PipelineBase {
         PipelineBase { intent: PipelineIntent::default(), caps }
     }
 
-    fn machines() -> [SystemCaps; 5] {
-        let rtx = rtx_50_caps();
+    fn machines() -> [SystemCaps; 3] {
+        let full = full_caps();
         [
-            rtx,
-            SystemCaps { gpu_vendor: GpuVendor::Amd, nvidia_arch: NvidiaArch::None, ..rtx },
-            SystemCaps { nvidia_arch: NvidiaArch::Ampere30, has_mfg_unlocker_dll: false, ..rtx },
-            SystemCaps { hdr_capable: false, has_streamline_dll: false, has_dlss5_fp8: false, has_dlss5_fp16: false, ..rtx },
-            SystemCaps { refresh_hz: Some(60), hags_enabled: false, ..rtx },
+            full,
+            SystemCaps { hdr_capable: false, has_xess_fg_dll: false, ..full },
+            SystemCaps { refresh_hz: Some(60), ..full },
         ]
     }
 
     fn sweep() -> impl Iterator<Item = Settings> {
-        let axes: [(SettingId, u16); 8] = [
-            (SettingId::Upscaler, 6),
-            (SettingId::RayReconstruction, 2),
+        let axes: [(SettingId, u16); 6] = [
+            (SettingId::Upscaler, 4),
             (SettingId::FrameGen, 4),
             (
                 SettingId::StreamlineFg,
                 SettingId::StreamlineFg.spec().options.len() as u16,
             ),
-            (SettingId::Reflex, 4),
-            (SettingId::DlssNr, 2),
+            (SettingId::FrameWarp, 2),
             (SettingId::Hdr, 2),
-            (SettingId::MfgUnlocker, 2),
+            (SettingId::FrameWarpWithFg, 2),
         ];
         let total: usize = axes.iter().map(|(_, n)| usize::from(*n)).product();
         (0..total).map(move |mut i| {
@@ -292,21 +247,13 @@ mod tests {
 
     #[test]
     fn defaults_resolve_clean_on_a_capable_machine() {
-        let truth = Truth::resolve(&Settings::defaults(), &base(rtx_50_caps()), &IdSet::default());
+        let truth = Truth::resolve(&Settings::defaults(), &base(full_caps()), &IdSet::default());
         assert!(truth.is_empty(), "{truth:?}");
     }
 
     #[test]
-    fn the_dlss_rr_choice_asks_for_dlss_with_ray_reconstruction() {
-        let s = Settings::defaults().with(SettingId::Upscaler, value::UPSCALER_DLSS_RR);
-        let i = intent(&s, &base(rtx_50_caps()), &IdSet::default());
-        assert_eq!(i.upscaler, Upscaler::Dlss);
-        assert!(i.ray_reconstruction);
-    }
-
-    #[test]
     fn locked_and_unknown_rows_keep_the_boot_intent() {
-        let mut boot = base(rtx_50_caps());
+        let mut boot = base(full_caps());
         boot.intent.fg_multiplier = FgMultiplier::X4;
         boot.intent.frame_rate = 40;
         let s = Settings::defaults().with(SettingId::FrameGen, value::FG_2X).with_unknown(SettingId::Refresh);
@@ -330,15 +277,12 @@ mod tests {
                     };
                     let mut want = before.clone();
                     apply_fix(&mut want, patch);
-                    if matches!(patch, FixPatch::SetUpscaler(_)) && s.known(SettingId::Upscaler) == Some(value::UPSCALER_DLSS_RR) {
-                        want.ray_reconstruction = s.known(SettingId::RayReconstruction) == Some(value::ON);
-                    }
                     let mut after = s;
                     for _ in 0..2 {
                         if intent_text(&intent(&after, &boot, &IdSet::default())) == intent_text(&want) {
                             break;
                         }
-                        let (id, v) = row_fix(*patch, &after).unwrap_or_else(|| panic!("{patch:?} has no row on {after:?}"));
+                        let (id, v) = row_fix(*patch).unwrap_or_else(|| panic!("{patch:?} has no row on {after:?}"));
                         after = after.with(id, v);
                     }
                     assert_eq!(
@@ -350,17 +294,14 @@ mod tests {
                 }
             }
         }
-        assert!(checked > 1000, "{checked}");
+        assert!(checked > 500, "{checked}");
     }
 
     #[test]
     fn the_card_fix_is_the_core_fix_mapped_onto_a_row() {
-        let s = Settings::defaults().with(SettingId::RayReconstruction, value::ON).with(SettingId::Upscaler, 1);
-        let truth = Truth::resolve(&s, &base(rtx_50_caps()), &IdSet::default());
-        assert_eq!(truth.first().map(|(f, _)| f), Some(Feature::RayReconstruction));
-        assert_eq!(truth.first_fix(), Some((SettingId::Upscaler, value::UPSCALER_DLSS)));
-        let amd = machines()[1];
-        let truth = Truth::resolve(&s, &base(amd), &IdSet::default());
-        assert_eq!(truth.first_fix(), Some((SettingId::RayReconstruction, value::OFF)));
+        let s = Settings::defaults().with(SettingId::Hdr, value::ON);
+        let truth = Truth::resolve(&s, &base(machines()[1]), &IdSet::default());
+        assert_eq!(truth.first().map(|(f, _)| f), Some(Feature::Hdr));
+        assert_eq!(truth.first_fix(), Some((SettingId::Hdr, value::OFF)));
     }
 }

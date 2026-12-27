@@ -32,7 +32,30 @@ impl MigrationReport {
 
 const GRAPHICS: &str = "graphics";
 const LEGACY_GAME: &str = "graphics.game";
-const RETIRED_GRAPHICS: [&str; 3] = ["rr_raw", "rr_rt_blend", "pt_gi_only"];
+const RETIRED_GRAPHICS: [&str; 22] = [
+    "rr_raw",
+    "rr_rt_blend",
+    "pt_gi_only",
+    "path_tracing",
+    "ray_reconstruction",
+    "rr_mode",
+    "rr_preset",
+    "dlss_preset",
+    "dlss_nr",
+    "dlss_nr_intensity",
+    "dlss_nr_structure",
+    "dlss_nr_tone",
+    "dlss_nr_skin",
+    "dlss_nr_build",
+    "mfg_unlocker",
+    "sm86_fg",
+    "sm86_fg_engine",
+    "sm86_fg_hud",
+    "nvapi_cvv",
+    "nv_heap",
+    "sharpen_mode",
+    "cas_sharpen",
+];
 const RAW_BLOCK: &str = "raw_block";
 
 const ALIASES: &[(&str, &str, &str, &str)] = &[
@@ -128,21 +151,6 @@ pub fn migrate_in_place(doc: &mut LmbDoc) -> MigrationReport {
         "reflex",
         "frame_warp",
     ];
-    let legacy = doc.section(LEGACY_GAME).next().is_some()
-        || legacy_graphics
-            .iter()
-            .any(|key| doc.get(GRAPHICS, key).is_some())
-        || text(doc, "meta", "profile").is_some_and(|value| value.contains('-'));
-    let canonical_graphics = [
-        "ray_reconstruction",
-        "fg_backend",
-        "fg_multiplier",
-        "latency_mode",
-    ];
-    let has_canonical_graphics = canonical_graphics
-        .iter()
-        .any(|key| doc.get(GRAPHICS, key).is_some());
-
     let overlay_style = setting(SettingId::OverlayStyle);
     for section in ["ui", LEGACY_GAME] {
         let unknown = doc
@@ -187,42 +195,23 @@ pub fn migrate_in_place(doc: &mut LmbDoc) -> MigrationReport {
     }
     rehome_misplaced_raw_block_keys(doc, &mut report);
 
-    if let Some(upscaler) = text(doc, GRAPHICS, "upscaler") {
-        if upscaler == "dlss-rr" || upscaler == "dlss_rr" {
-            doc.set(GRAPHICS, "upscaler", "dlss");
-            if doc.get(GRAPHICS, "ray_reconstruction").is_none() {
-                doc.set(GRAPHICS, "ray_reconstruction", LmbValue::Bool(true));
-            }
-            report.moved_keys.push("graphics.upscaler (DLSS RR)".into());
-        } else if (legacy || !has_canonical_graphics)
-            && doc.get(GRAPHICS, "ray_reconstruction").is_none()
-        {
-            doc.set(GRAPHICS, "ray_reconstruction", LmbValue::Bool(false));
-        }
+    if text(doc, GRAPHICS, "upscaler").is_some_and(|value| value.starts_with("dlss")) {
+        doc.set(GRAPHICS, "upscaler", "fsr");
+        report.moved_keys.push("graphics.upscaler (DLSS)".into());
+    }
+    if text(doc, GRAPHICS, "latency_mode").is_some_and(|value| value.starts_with("reflex")) {
+        doc.set(GRAPHICS, "latency_mode", "off");
     }
     migrate_backend(doc, &mut report);
     if doc.get(GRAPHICS, "latency_mode").is_none() {
         let warp = text(doc, GRAPHICS, "frame_warp")
             .is_some_and(|value| parse_tolerant_bool(&value) == Some(true));
-        let reflex = text(doc, GRAPHICS, "reflex");
-        let latency = if warp {
-            Some("frame_warp")
-        } else {
-            match reflex.as_deref() {
-                Some("on" | "1" | "true" | "reflex") => Some("reflex"),
-                Some("boost" | "2" | "reflex_boost") => Some("reflex_boost"),
-                Some("off" | "0" | "false") => Some("off"),
-                _ => None,
-            }
-        };
-        if let Some(latency) = latency {
-            doc.set(GRAPHICS, "latency_mode", latency);
+        if warp {
+            doc.set(GRAPHICS, "latency_mode", "frame_warp");
         }
     }
-    if doc.get(GRAPHICS, "latency_mode").is_some() {
-        for key in ["reflex", "frame_warp"] {
-            remove_legacy(doc, &mut report, key);
-        }
+    for key in ["reflex", "frame_warp"] {
+        remove_legacy(doc, &mut report, key);
     }
 
     for def in REGISTRY {
@@ -310,33 +299,19 @@ fn migrate_backend(doc: &mut LmbDoc, report: &mut MigrationReport) {
     );
     let xess_off = xess.as_deref().and_then(parse_tolerant_bool) == Some(false);
     let old_backend = match generator.as_deref() {
-        Some("skodar") => Some("dlss_streamline"),
         Some("mvfg") => Some("mvfg"),
         _ if xess_explicit => Some("xess"),
         Some("fsr") => Some("fsr"),
         Some("xess") if xess_off => Some("off"),
         Some("xess") => Some("xess"),
         Some("off") => Some("off"),
-        Some("dlss" | "auto") | None => match streamline.as_deref() {
-            Some("off" | "false" | "0" | "ngx") => Some("dlss_ngx"),
-            Some("on" | "true" | "1" | "streamline" | "skodar") => Some("dlss_streamline"),
-            _ if generator.is_some() || streamline.is_some() => Some("auto"),
-            _ => None,
-        },
+        Some("dlss" | "auto" | "skodar") => Some("auto"),
+        None if streamline.is_some() => Some("auto"),
         _ => None,
     };
 
     let chosen = match current.as_deref() {
-        Some("streamline" | "on" | "skodar") => Some("dlss_streamline"),
-        Some("ngx") => Some("dlss_ngx"),
-        // Older documents used fg_backend as an alias for the Streamline switch.
-        Some("off")
-            if existing_mult.is_none()
-                && generator.as_deref() == Some("dlss")
-                && streamline.is_none() =>
-        {
-            Some("dlss_ngx")
-        }
+        Some("streamline" | "on" | "sl" | "skodar" | "ngx" | "native" | "dlss_streamline" | "dlss_ngx") => Some("auto"),
         Some(value) => Some(value),
         None => old_backend,
     };
@@ -390,18 +365,18 @@ pub(crate) fn canonical_value(def: &SettingDef, value: &LmbValue) -> Option<LmbV
         ("meta", "profile", "series-s") => "series_s",
         ("meta", "profile", "low-spec") => "low_spec_8gb",
         ("meta", "profile", "high-end" | "ultra") => "high_end_pc",
-        ("graphics", "fg_backend", "skodar" | "streamline" | "on" | "sl") => "dlss_streamline",
-        ("graphics", "fg_backend", "ngx" | "native") => "dlss_ngx",
-        ("graphics", "mfg_unlocker", "on" | "true" | "1" | "yes") => "auto",
-        ("graphics", "mfg_unlocker", "false" | "0" | "no") => "off",
-        ("graphics", "sm86_fg", "true" | "1" | "yes") => "on",
-        ("graphics", "sm86_fg", "false" | "0" | "no") => "off",
-        ("graphics", "upscaler_mode" | "rr_mode", "performance") => "perf",
-        ("graphics", "upscaler_mode" | "rr_mode", "ultra performance" | "ultra-performance") => {
+        ("graphics", "upscaler", "dlss" | "dlss_rr" | "dlss-rr") => "fsr",
+        ("graphics", "latency_mode", "reflex" | "reflex_boost") => "off",
+        (
+            "graphics",
+            "fg_backend",
+            "skodar" | "streamline" | "on" | "sl" | "ngx" | "native" | "dlss_streamline" | "dlss_ngx",
+        ) => "auto",
+        ("graphics", "upscaler_mode", "performance") => "perf",
+        ("graphics", "upscaler_mode", "ultra performance" | "ultra-performance") => {
             "ultra-perf"
         }
         ("graphics", "upscaler_mode", "ultra quality") => "ultra-quality",
-        ("graphics", "rr_mode" | "dlss_preset", "auto" | "0") => "default",
         ("graphics", "movies", "intro") => "off",
         ("graphics", "movies", "on") => "all",
         ("graphics", "sharpening", "off") => "0",
@@ -409,7 +384,6 @@ pub(crate) fn canonical_value(def: &SettingDef, value: &LmbValue) -> Option<LmbV
         ("graphics", "ui_half", "half" | "on" | "1") => "default",
         ("graphics", "ui_half", "0") => "off",
         ("graphics", "vram_limit" | "sun_shadow_sharpness", value) => value.trim_end_matches('%'),
-        ("graphics", "dlss_nr_build", "standard") => "fp16",
         ("graphics", "fg_multiplier", value) => multiplier(value)?,
         ("display", "resolution", "default" | "monitor") => "match_monitor",
         ("display", "frame_rate", "off" | "unlimited") => "0",

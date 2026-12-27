@@ -33,7 +33,7 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
     ),
     (
         "look.tab.memory",
-        &[("look.section.memory", &["+stream_budget", "+card_budget", "nvapi_cvv"])],
+        &[("look.section.memory", &["+stream_budget", "+card_budget"])],
     ),
     (
         "look.tab.upscaling",
@@ -46,8 +46,6 @@ const LAYOUT: &[(&str, &[(&str, &[&str])])] = &[
         "look.tab.frames",
         &[
             ("look.section.generation", &["frame_generation", "frame_generator", "+fg_backend"]),
-            ("look.section.compat", &["+mfg_unlocker"]),
-            ("look.section.latency", &["reflex"]),
             ("look.section.blur", &["motion_blur", "motion_blur_limit", "motion_blur_scale", "+depth_of_field", "+aim_vignette", "+weather_fix", "+rain_fix"]),
         ],
     ),

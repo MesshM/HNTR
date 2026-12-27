@@ -50,7 +50,6 @@ fn frame_of(desc: *const u8) -> TitleFrame {
         depth: read(desc, DEPTH),
         vectors: read(desc, VECTORS),
         exposure: read(desc, EXPOSURE),
-        scene_exposure: 0,
         output: read(desc, OUTPUT),
         jitter: read(desc, 0x168),
         vectors_scale: read(desc, 0x170),
@@ -62,8 +61,7 @@ fn frame_of(desc: *const u8) -> TitleFrame {
         near: planes[0].min(planes[1]),
         far: planes[0].max(planes[1]),
         vfov_rad: read(desc, 0x1A4),
-        readable: [false; 4],
-        camera: crate::dlssfg::title_camera(),
+        camera: crate::framegen::title_camera(),
     }
 }
 
@@ -198,8 +196,7 @@ mod tests {
             depth: 0x2000,
             vectors: 0x3000,
             exposure: 0x4000,
-            scene_exposure: 0,
-            output: 0x5000,
+                output: 0x5000,
             jitter: [0.25, -0.125],
             vectors_scale: [1.0, 2.0],
             render: [1920, 1080],
@@ -210,8 +207,7 @@ mod tests {
             near: 0.1,
             far: 5000.0,
             vfov_rad: 0.9,
-            readable: [false; 4],
-            camera: None,
+                camera: None,
         }
     }
 

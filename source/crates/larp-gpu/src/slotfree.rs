@@ -427,7 +427,7 @@ pub(crate) fn nulled(handle: u64, buffer: bool, what: impl FnOnce() -> String, h
     None
 }
 
-/// The title's frame reset begins (`crate::dlss::resetting`): diagnostics
+/// The title's frame reset begins (`crate::upscaling::resetting`): diagnostics
 /// builds say the next [`SAID`] nulls of [`nulled`] again, those of what the
 /// reset releases.
 pub(crate) fn frame_reset() {

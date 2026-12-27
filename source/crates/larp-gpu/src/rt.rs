@@ -261,7 +261,6 @@ fn made() -> Option<&'static Ready> {
 }
 
 fn make_ready() -> Option<Ready> {
-    crate::nvapi::qualify_rt_positions();
     let _zone = larp_tracy::zone!("ray tracing: set-up");
     let host = host()?;
     let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
@@ -5872,43 +5871,12 @@ fn job(dest: u64, inputs: u64) -> Option<Job> {
     Some(job)
 }
 
-fn elide_native_position_copies_with(
-    op98_active: bool,
-    elide_requested: bool,
-    replace_clean: impl FnOnce() -> bool,
-) -> bool {
-    op98_active && elide_requested && replace_clean()
-}
-
-fn elide_native_position_copies() -> bool {
-    elide_native_position_copies_with(
-        larp_shader::emit::sites::nvapi_op98(),
-        crate::perf_flags::rt_nvapi_elide_copies(),
-        || !crate::shader_replace::replacements_read_positions(),
-    )
-}
-
-fn nvapi_triangles(geometries: &[D3D12_RAYTRACING_GEOMETRY_DESC]) -> bool {
-    larp_shader::emit::sites::nvapi_op98()
-        && geometries.iter().any(|g| g.Type == D3D12_RAYTRACING_GEOMETRY_TYPE_TRIANGLES)
-}
-
-fn host_prebuild(ready: &Ready, mut inputs: D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS,
+fn host_prebuild(ready: &Ready, inputs: D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS,
     geometries: &[D3D12_RAYTRACING_GEOMETRY_DESC]) -> Option<D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO> {
     let mut info = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
-    let native = nvapi_triangles(geometries);
-    let flags = inputs.Flags.0 as u32;
-    if native { inputs.Flags.0 |= crate::nvapi::NVAPI_BUILD_FLAG_ALLOW_DATA_ACCESS_EX as i32; }
     if !opt::prebuild_known(&inputs, geometries, &mut info) {
-        if native {
-            if !crate::nvapi::prebuild_blas_ex(&ready.device, flags, geometries, &mut info) || info.ResultDataMaxSizeInBytes == 0 {
-                tracing::warn!("NVAPI triangle BLAS prebuild refused");
-                return None;
-            }
-        } else {
             // SAFETY: the geometry descriptions referenced by inputs live through the call.
             unsafe { ready.device.GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &mut info) };
-        }
         opt::prebuild_asked(&info);
     }
     Some(info)
@@ -6510,7 +6478,7 @@ fn record(list: usize, jobs: Vec<Job>, rehydrate: bool) {
                 if jobs.iter().any(|job| job.flags & ALLOW_COMPACTION != 0) {
                     reject_compaction(jobs.iter());
                     None
-                } else if jobs.iter().any(|job| job.early_refused || !job.posts.is_empty() || nvapi_triangles(&job.geometries)) {
+                } else if jobs.iter().any(|job| job.early_refused || !job.posts.is_empty()) {
                     crate::t4::rejected(Reject::BuildEffects);
                     None
                 } else {
@@ -6527,7 +6495,6 @@ fn record(list: usize, jobs: Vec<Job>, rehydrate: bool) {
                     flags: job.flags,
                     has_posts: !job.posts.is_empty(),
                     early_refused: job.early_refused,
-                    nvapi_triangles: nvapi_triangles(&job.geometries),
                 })
                 .collect();
             match async_blas::evaluate_batch(p78_on, true, rehydrate, &summaries) {
@@ -6555,8 +6522,7 @@ fn record(list: usize, jobs: Vec<Job>, rehydrate: bool) {
                     match reason {
                         async_blas::FallbackReason::Compaction => reject_compaction(jobs.iter()),
                         async_blas::FallbackReason::Posts
-                        | async_blas::FallbackReason::EarlyRefused
-                        | async_blas::FallbackReason::NvapiRefused => {
+                        | async_blas::FallbackReason::EarlyRefused => {
                             crate::t4::rejected(crate::t4::Reject::BuildEffects);
                         }
                         _ => {}
@@ -6984,28 +6950,19 @@ fn try_record_t4_jobs(
                 async_blas::note_fallback(async_blas::FallbackReason::Posts);
             }
             Err(Reject::BuildEffects)
-        } else if !async_blas_track && jobs.iter().any(|job| nvapi_triangles(&job.geometries)) {
-            Err(Reject::BuildEffects)
         } else {
-            let mut nvapi_count = 0u64;
             let builds = descs.iter().zip(build_memory).map(|((desc, k, _), &(_, scratch_bytes, result_bytes))| {
-                let nvapi = nvapi_triangles(&jobs[*k].geometries);
-                if nvapi {
-                    nvapi_count += 1;
-                }
                 crate::t4::Build {
                     desc,
                     scratch_bytes,
                     result_bytes,
                     snapshot: t4_snapshots[*k].as_ref(),
-                    nvapi_triangles: nvapi,
                 }
             }).collect::<Vec<_>>();
             let recorded = host().ok_or(Reject::Allocation).and_then(|host| crate::t4::Packet::record_kind(host, &builds, async_blas_track));
             if async_blas_track {
                 match &recorded {
-                    Ok(_) => async_blas::note_packet_recorded(descs.len() as u64, nvapi_count),
-                    Err(Reject::BuildEffects) => async_blas::note_fallback(async_blas::FallbackReason::NvapiRefused),
+                    Ok(_) => async_blas::note_packet_recorded(descs.len() as u64),
                     Err(_) => async_blas::note_fallback(async_blas::FallbackReason::PacketRecordFailed),
                 }
             }
@@ -7891,10 +7848,7 @@ fn plan_job_builds(l: &HostList, jobs: &mut [Job], plan: BuildPlanning<'_>) {
             job.array.clone().map(RangeOwner::new)
         } else {
             let (len, triangles) = copy_len(&job.geometries);
-            // The legacy no-positions shortcut may discard the first BLAS
-            // before a pool consumer asks. A requested NVAPI run retains its
-            // copies through qualification and every reachable fallback.
-            let triangles = if crate::nvapi::native_rt_requested() { triangles } else { opt::copied_triangles(triangles) };
+            let triangles = opt::copied_triangles(triangles);
             let own = m
                 .get(&job.dest)
                 .filter(|s| s.gpu == gpu)
@@ -7902,7 +7856,7 @@ fn plan_job_builds(l: &HostList, jobs: &mut [Job], plan: BuildPlanning<'_>) {
                 .filter(|r| can_reuse_range_in_place(r.is_exclusive(), r.len, len))
                 .map(RangeOwner::arc);
             // The pool serves both SM 6.6 translations and external overrides.
-            let range = if triangles == 0 || !crate::shader_replace::positions_read() || elide_native_position_copies() {
+            let range = if triangles == 0 || !crate::shader_replace::positions_read() {
                 None
             } else if let Some(own) = own {
                 POS[X_IN_PLACE].fetch_add(1, Ordering::Relaxed);
@@ -8380,15 +8334,7 @@ fn record_direct_job_builds(
                 DestBuffer: post_gpu + 8 * u64::from(s),
                 InfoType: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE,
             });
-            if nvapi_triangles(&jobs[*k].geometries) {
-                if !crate::nvapi::build_blas_ex(l4, desc, info.as_ref()) {
-                    tracing::warn!(dest = jobs[*k].dest, "NVAPI triangle BLAS build refused");
-                    recorded = false;
-                    break;
-                }
-            } else {
-                l4.BuildRaytracingAccelerationStructure(desc, info.as_ref().map(std::slice::from_ref));
-            }
+            l4.BuildRaytracingAccelerationStructure(desc, info.as_ref().map(std::slice::from_ref));
         }
         if parallel_rt {
             // Loom C50A/C67A: defer the post-build RT barrier until opposite-level RT,
@@ -13098,7 +13044,7 @@ mod compacted_size_slot_tests {
                     [crate::hostmem::Place::Pc as usize]
             };
             let released = |staging: usize| assert!(crate::regions::untake(staging));
-            let reset = |_: usize| crate::dlss::resetting();
+            let reset = |_: usize| crate::upscaling::resetting();
             let ends: [(&str, &dyn Fn(usize)); 2] = [("released", &released), ("frame reset", &reset)];
             for (arm, (how, end)) in ends.into_iter().enumerate() {
                 let mut made = Vec::new();

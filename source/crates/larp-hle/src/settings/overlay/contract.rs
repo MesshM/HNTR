@@ -95,7 +95,7 @@ fn boot_fg_camera(doc: &LmbDocument) {
         lmb_config::StartupEnv::Menu("LARP_FG_CAMERA", camera) => Some(camera),
         _ => None,
     });
-    larp_gpu::dlssfg::set_camera_mode(camera.as_deref().unwrap_or_default());
+    larp_gpu::framegen::set_camera_mode(camera.as_deref().unwrap_or_default());
 }
 
 fn f10_seen(dir: &Path, text: &str) -> Observation {

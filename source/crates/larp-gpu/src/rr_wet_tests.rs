@@ -729,7 +729,7 @@ fn wet_submit_order(test: &str, pt: bool) {
             crate::pt::publish();
             assert_eq!(crate::pt::active(), pt);
             if !pt {
-                crate::upscaler::control::set_taken_for_test(Some(crate::dlss::DLSS_RR), Some(1.0));
+                crate::upscaler::control::set_taken_for_test(Some(crate::upscaling::DLSS_RR), Some(1.0));
                 crate::gbuffer::watch(true);
                 assert!(crate::pt::reads_material());
             }

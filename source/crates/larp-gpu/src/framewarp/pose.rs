@@ -1,5 +1,5 @@
 use super::Input;
-use crate::dlssfg::{View, perspective_lh, single};
+use crate::framegen::{View, perspective_lh, single};
 
 type V3 = [f64; 3];
 type Q = [f64; 4];
@@ -635,12 +635,6 @@ impl Motion {
             single(&source.clip_to_clip_of(&target)),
             single(&target.clip_to_clip_of(&previous)),
         ];
-        out.ngx_cameras = [
-            single(&target.from_world),
-            single(&target.to_clip),
-            single(&source.from_world),
-            single(&source.to_clip),
-        ];
         out.active = true;
         out.parallax = parallax;
         out.degrees = angle_clamped.to_degrees();
@@ -663,7 +657,7 @@ impl Motion {
 fn visible_translation(
     translation: V3,
     basis: [V3; 3],
-    clip: crate::dlssfg::M4,
+    clip: crate::framegen::M4,
     size: [u32; 2],
 ) -> bool {
     let [x, y, z] = basis.map(|axis| dot(axis, translation));
@@ -698,7 +692,6 @@ fn translation_only_requires_at_least_half_an_output_pixel_at_the_nearest_world_
 }
 
 pub(super) type Matrices = [[[f32; 4]; 4]; 3];
-pub(super) type NgxCameras = [[[f32; 4]; 4]; 4];
 pub(super) const IDENTITY: [[f32; 4]; 4] = [
     [1.0, 0.0, 0.0, 0.0],
     [0.0, 1.0, 0.0, 0.0],
@@ -708,7 +701,6 @@ pub(super) const IDENTITY: [[f32; 4]; 4] = [
 
 pub(super) struct Prediction {
     pub matrices: Matrices,
-    pub ngx_cameras: NgxCameras,
     pub active: bool,
     pub parallax: bool,
     pub degrees: f64,
@@ -724,7 +716,6 @@ impl Default for Prediction {
     fn default() -> Self {
         Self {
             matrices: [IDENTITY; 3],
-            ngx_cameras: [IDENTITY; 4],
             active: false,
             parallax: false,
             degrees: 0.0,
@@ -1356,6 +1347,5 @@ mod tests {
             !pred.parallax,
             "1st-person must default to pure eye-rotation (!parallax) unless LARP_FRAME_WARP_PARALLAX=1"
         );
-        assert_ne!(pred.ngx_cameras[0], pred.ngx_cameras[2]);
     }
 }

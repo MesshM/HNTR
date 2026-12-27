@@ -365,7 +365,6 @@ impl std::fmt::Display for Token {
 struct Generation {
     generator: &'static str,
     generated: u32,
-    streamline: bool,
     xefg: bool,
     native_armed: bool,
     hudless_armed: bool,
@@ -373,9 +372,6 @@ struct Generation {
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Sources {
-    streamline_live: bool,
-    streamline_on: bool,
-    streamline_shown: u32,
     xefg_presents: bool,
     xefg_shown: u32,
     native: Option<&'static str>,
@@ -386,17 +382,14 @@ struct Sources {
 
 impl Sources {
     fn now() -> Self {
-        let running = crate::dlssfg::running();
-        let native_generated = crate::dlssfg::generated_each();
+        let running = crate::framegen::running();
+        let native_generated = crate::framegen::generated_each();
         Self {
-            streamline_live: crate::slfg::live(),
-            streamline_on: crate::slfg::is_on(),
-            streamline_shown: crate::slfg::shown_per_frame(),
             xefg_presents: crate::xefg::presents(),
             xefg_shown: crate::xefg::shown_each(),
-            native: running.map(crate::dlssfg::Generator::name),
+            native: running.map(crate::framegen::Generator::name),
             native_generated,
-            native_armed: crate::dlssfg::native_armed(),
+            native_armed: crate::framegen::native_armed(),
             hudless_armed: crate::hudless::wanted(),
         }
     }
@@ -404,9 +397,7 @@ impl Sources {
 
 impl Generation {
     fn from_sources(s: Sources) -> Self {
-        let (generator, generated) = if s.streamline_live && s.streamline_on {
-            ("streamline", s.streamline_shown.saturating_sub(1))
-        } else if s.xefg_presents && s.xefg_shown > 1 {
+        let (generator, generated) = if s.xefg_presents && s.xefg_shown > 1 {
             ("xess", s.xefg_shown - 1)
         } else if let Some(native) = s.native {
             (native, s.native_generated)
@@ -416,7 +407,6 @@ impl Generation {
         Self {
             generator,
             generated,
-            streamline: s.streamline_live,
             xefg: s.xefg_presents,
             native_armed: s.native_armed,
             hudless_armed: s.hudless_armed,
@@ -430,12 +420,10 @@ impl Generation {
 
 fn upscaler_name(upscaler: u32) -> &'static str {
     match upscaler {
-        crate::dlss::OWN => "own",
-        crate::dlss::DLSS => "dlss",
-        crate::dlss::FSR => "fsr",
-        crate::dlss::DITTO => "ditto",
-        crate::dlss::XESS => "xess",
-        crate::dlss::DLSS_RR => "dlss_rr",
+        crate::upscaling::OWN => "own",
+        crate::upscaling::FSR => "fsr",
+        crate::upscaling::DITTO => "ditto",
+        crate::upscaling::XESS => "xess",
         _ => "unknown",
     }
 }
@@ -443,12 +431,11 @@ fn upscaler_name(upscaler: u32) -> &'static str {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct BiasToken {
     offset: f32,
-    nvidia: bool,
 }
 
 impl std::fmt::Display for BiasToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&crate::sampler::format_bias_state(self.offset, self.nvidia))
+        f.write_str(&crate::sampler::format_bias_state(self.offset))
     }
 }
 
@@ -458,13 +445,9 @@ struct PresentState {
     qpc: u64,
     generation: Generation,
     upscaler: &'static str,
-    rr_active: bool,
-    rr_denoising: bool,
     upscale: Upscale,
     title_frame_at_present: u64,
     hot_swap_seq: u64,
-    rr_mask: &'static str,
-    rr_hit_filter: &'static str,
     texture_bias: BiasToken,
 }
 
@@ -472,8 +455,6 @@ impl PresentState {
     fn anomaly(&self) -> Option<&'static str> {
         if self.upscale.fell_back > 0 {
             Some("rr_fallback")
-        } else if self.upscaler == upscaler_name(crate::dlss::DLSS_RR) && self.upscale.hit_guide_bound() == Some(false) {
-            Some("null_specular_guide")
         } else {
             None
         }
@@ -487,13 +468,9 @@ impl std::fmt::Display for PresentState {
             qpc,
             generation: g,
             upscaler,
-            rr_active,
-            rr_denoising,
             upscale: u,
             title_frame_at_present,
             hot_swap_seq,
-            rr_mask,
-            rr_hit_filter,
             texture_bias,
         } = *self;
         let (jitter_phase, jitter_period) = u.jitter_phase().unzip();
@@ -504,15 +481,14 @@ impl std::fmt::Display for PresentState {
         write!(
             f,
             "flicker_present_state frame={present} present_id={} qpc={qpc} fg_active={} fg_mode={} \
-             fg_generated={} fg_streamline={} fg_xefg={} fg_native_armed={} hudless_armed={} upscaler_mode={upscaler} \
-             upscale_evals={} title_frame={} rr_active={rr_active} rr_denoising={rr_denoising} rr_reconstructed={} \
+             fg_generated={} fg_xefg={} fg_native_armed={} hudless_armed={} upscaler_mode={upscaler} \
+             upscale_evals={} title_frame={} rr_reconstructed={} \
              rr_fallback_this_frame={} rr_fallback_reason={} specular_hit_guide_bound={} specular_hit_null_binds={} \
-             jitter_phase={} jitter_period={} jitter_x={} jitter_y={} title_frame_at_present={title_frame_at_present} hot_swap_seq={hot_swap_seq} rr_mask={rr_mask} rr_hit_filter={rr_hit_filter} texture_bias={texture_bias}",
+             jitter_phase={} jitter_period={} jitter_x={} jitter_y={} title_frame_at_present={title_frame_at_present} hot_swap_seq={hot_swap_seq} texture_bias={texture_bias}",
             present & 0xffff,
             g.generated > 0,
             Token(g.generator),
             g.generated,
-            g.streamline,
             g.xefg,
             g.native_armed,
             g.hudless_armed,
@@ -533,20 +509,15 @@ impl std::fmt::Display for PresentState {
 
 fn present_state(number: u64) {
     let upscale = std::mem::take(&mut *upscale_latch());
-    let (bias_offset, bias_nvidia) = crate::sampler::effective_bias_state();
     let state = PresentState {
         present: number,
         qpc: larp_core::flight::qpc_now(),
         generation: Generation::now(),
-        upscaler: upscaler_name(crate::dlss::upscaler()),
-        rr_active: crate::dlss::rr_active(),
-        rr_denoising: crate::dlss::rr_denoising(),
+        upscaler: upscaler_name(crate::upscaling::upscaler()),
         upscale,
         title_frame_at_present: crate::frame::current(),
         hot_swap_seq: crate::hot_swap::current_seq(),
-        rr_mask: crate::dlss::rr_mask_mode_name(crate::dlss::rr_mask_mode()),
-        rr_hit_filter: crate::rrdecode::hit_filter_name(crate::rrdecode::hit_filter()),
-        texture_bias: BiasToken { offset: bias_offset, nvidia: bias_nvidia },
+        texture_bias: BiasToken { offset: crate::sampler::effective_bias_state() },
     };
     tracing::info!("{state}");
     if let Some(reason) = state.anomaly() {
@@ -936,7 +907,7 @@ mod tests {
                 native_armed: true,
                 hudless_armed: true,
             },
-            upscaler: upscaler_name(crate::dlss::DLSS_RR),
+            upscaler: upscaler_name(crate::upscaling::DLSS_RR),
             rr_active: true,
             rr_denoising: false,
             upscale: Upscale {
@@ -973,7 +944,7 @@ mod tests {
         no_guide.upscale.hit_null = 0;
         assert_eq!(no_guide.anomaly(), None);
         let mut not_rr = null_guide;
-        not_rr.upscaler = upscaler_name(crate::dlss::DLSS);
+        not_rr.upscaler = upscaler_name(crate::upscaling::DLSS);
         assert_eq!(not_rr.anomaly(), None);
     }
 

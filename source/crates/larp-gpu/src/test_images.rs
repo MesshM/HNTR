@@ -22,7 +22,7 @@ pub(crate) fn texture(format: DXGI_FORMAT, size: [u32; 2], flags: D3D12_RESOURCE
         Flags: flags,
         ..Default::default()
     };
-    crate::dlssfg::texture(&desc, state).expect("test texture")
+    crate::framegen::texture(&desc, state).expect("test texture")
 }
 
 pub(crate) fn filled<const N: usize>(

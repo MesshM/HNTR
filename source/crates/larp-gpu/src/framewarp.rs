@@ -1,5 +1,4 @@
 //! Late-latched camera reprojection on the host-paced swap chain.
-mod ngx;
 mod pose;
 
 use std::sync::{
@@ -9,7 +8,7 @@ use std::sync::{
 use windows::Win32::Graphics::{Direct3D12::*, Dxgi::Common::*};
 use windows::core::s;
 
-use crate::dlssfg::View;
+use crate::framegen::View;
 use crate::host::{Host, transition};
 
 pub(crate) use pose::{Motion, Stamp};
@@ -18,28 +17,21 @@ pub(crate) use pose::{Motion, Stamp};
 enum Mode {
     Off,
     Native,
-    Ngx,
 }
 
-fn parse_mode_with_alias(value: Option<&str>, alias: Option<&str>, reflex: Option<&str>, backend: Option<&str>) -> Mode {
+
+fn parse_mode_with_alias(value: Option<&str>, alias: Option<&str>, reflex: Option<&str>) -> Mode {
     let chosen = value
         .filter(|v| !v.trim().is_empty())
         .or_else(|| alias.filter(|v| !v.trim().is_empty()))
         .or_else(|| reflex.filter(|v| v.trim().eq_ignore_ascii_case("frame_warp")).map(|_| "on"));
-    parse_mode(chosen, backend)
+    parse_mode(chosen)
 }
 
-fn parse_mode(value: Option<&str>, backend: Option<&str>) -> Mode {
+fn parse_mode(value: Option<&str>) -> Mode {
     let value = value.map(|v| v.trim().to_ascii_lowercase());
     match value.as_deref() {
-        Some("ngx") => Mode::Ngx,
-        Some("1" | "on" | "true" | "native" | "yes" | "reflex2") => {
-            if backend.is_some_and(|v| v.trim().eq_ignore_ascii_case("ngx")) {
-                Mode::Ngx
-            } else {
-                Mode::Native
-            }
-        }
+        Some("1" | "on" | "true" | "native" | "yes" | "ngx" | "reflex2") => Mode::Native,
         _ => Mode::Off,
     }
 }
@@ -69,20 +61,13 @@ fn mode() -> Mode {
             std::env::var("LARP_FRAME_WARP").ok().as_deref(),
             std::env::var("LARP_REFLEX2").ok().as_deref(),
             std::env::var("LARP_REFLEX").ok().as_deref(),
-            std::env::var("LARP_FRAME_WARP_BACKEND").ok().as_deref(),
         );
         match mode {
             Mode::Off => {}
             Mode::Native => {
                 tracing::info!(
                     with_fg = with_fg(),
-                    "Reflex 2 Frame Warp (experimental): native host-paced backend enabled (Streamline/Skodar/XeSS-FG proxies disabled)"
-                );
-            }
-            Mode::Ngx => {
-                tracing::info!(
-                    with_fg = with_fg(),
-                    "Reflex 2 Frame Warp (experimental): NGX latewarp backend requested (falls back to native if nvngx_latewarp.dll is unavailable)"
+                    "Frame Warp (experimental): host-paced backend enabled (XeSS-FG proxy disabled)"
                 );
             }
         }
@@ -112,118 +97,6 @@ pub fn with_fg() -> bool {
 #[inline]
 pub fn wanted() -> bool {
     mode() != Mode::Off
-}
-
-const NGX_LATEWARP_DLL: &str = "nvngx_latewarp.dll";
-
-fn dir_containing_latewarp(candidate: &std::path::Path) -> Option<std::path::PathBuf> {
-    if candidate.is_file()
-        && candidate
-            .file_name()
-            .is_some_and(|n| n.eq_ignore_ascii_case(NGX_LATEWARP_DLL))
-    {
-        return candidate.parent().map(std::path::Path::to_path_buf);
-    }
-    if candidate.join(NGX_LATEWARP_DLL).is_file() {
-        return Some(candidate.to_path_buf());
-    }
-    None
-}
-
-fn resolve_ngx_dir_from(
-    latewarp_env: Option<&std::path::Path>,
-    dlss_env: Option<&std::path::Path>,
-    exe_dir: Option<&std::path::Path>,
-    program_data: Option<&std::path::Path>,
-) -> Option<std::path::PathBuf> {
-    if let Some(p) = latewarp_env.and_then(dir_containing_latewarp) {
-        return Some(p);
-    }
-    if let Some(exe) = exe_dir {
-        for rel in [
-            "reflex2",
-            "bin\\reflex2",
-            "dlss",
-            "bin\\dlss",
-            "streamline",
-            "bin\\streamline",
-        ] {
-            let dir = exe.join(rel.replace('\\', std::path::MAIN_SEPARATOR_STR));
-            if let Some(found) = dir_containing_latewarp(&dir) {
-                return Some(found);
-            }
-        }
-        if let Some(p) = dlss_env.and_then(dir_containing_latewarp) {
-            return Some(p);
-        }
-        if let Some(found) = dir_containing_latewarp(exe) {
-            return Some(found);
-        }
-    } else if let Some(p) = dlss_env.and_then(dir_containing_latewarp) {
-        return Some(p);
-    }
-    if let Some(pd) = program_data {
-        let models = pd
-            .join("NVIDIA")
-            .join("NGX")
-            .join("models")
-            .join("latewarp");
-        if let Some(found) = dir_containing_latewarp(&models) {
-            return Some(found);
-        }
-        let versions = models.join("versions");
-        if let Ok(entries) = std::fs::read_dir(&versions) {
-            let mut dirs: Vec<std::path::PathBuf> = entries
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.is_dir())
-                .collect();
-            dirs.sort();
-            for ver in dirs.into_iter().rev() {
-                for candidate in [ver.join("files"), ver] {
-                    if let Some(found) = dir_containing_latewarp(&candidate) {
-                        return Some(found);
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-pub(crate) fn ngx_dir() -> Option<std::path::PathBuf> {
-    if mode() != Mode::Ngx {
-        return None;
-    }
-    static DIR: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
-    DIR.get_or_init(|| {
-        let latewarp_env = std::env::var_os("LARP_LATEWARP_PATH")
-            .filter(|v| !v.is_empty())
-            .map(std::path::PathBuf::from);
-        let dlss_env = std::env::var_os("LARP_DLSS_PATH")
-            .filter(|v| !v.is_empty())
-            .map(std::path::PathBuf::from);
-        let exe_dir = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(std::path::Path::to_path_buf));
-        let program_data = std::env::var_os("ProgramData")
-            .filter(|v| !v.is_empty())
-            .map(std::path::PathBuf::from)
-            .or_else(|| Some(std::path::PathBuf::from(r"C:\ProgramData")));
-        let resolved = resolve_ngx_dir_from(
-            latewarp_env.as_deref(),
-            dlss_env.as_deref(),
-            exe_dir.as_deref(),
-            program_data.as_deref(),
-        );
-        if resolved.is_none() {
-            tracing::warn!(
-                "Reflex 2 Frame Warp: nvngx_latewarp.dll not found in LARP_LATEWARP_PATH, bin\\reflex2, bin\\dlss, bin\\streamline, <exe>, or ProgramData\\NVIDIA\\NGX\\models\\latewarp; using native Frame Warp backend"
-            );
-        }
-        resolved
-    })
-    .clone()
 }
 
 #[derive(Clone, Copy, Default)]
@@ -285,14 +158,8 @@ pub(crate) fn idle() {
     TELEMETRY.store(0, Relaxed);
 }
 
-fn report(ngx: bool, prediction: &pose::Prediction) {
-    let active = if !prediction.active {
-        0
-    } else if ngx {
-        2
-    } else {
-        1
-    };
+fn report(prediction: &pose::Prediction) {
+    let active = u64::from(prediction.active);
     let age = prediction.aim_us.min(u64::from(u32::MAX));
     let angle = (prediction.degrees * 1_000.0).round() as u64;
     TELEMETRY.store((age << 32) | (angle << 2) | active, Relaxed);
@@ -319,7 +186,6 @@ pub(crate) fn status() -> Option<String> {
     let packed = TELEMETRY.load(Relaxed);
     let mode = match packed & 3 {
         1 => "native",
-        2 => "ngx",
         _ => "bypass",
     };
     Some(format!(
@@ -469,7 +335,7 @@ fn texture(
     uav: bool,
     state: D3D12_RESOURCE_STATES,
 ) -> Option<ID3D12Resource> {
-    crate::dlssfg::texture(
+    crate::framegen::texture(
         &D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
             Width: u64::from(size[0]),
@@ -641,7 +507,6 @@ pub(crate) struct Context {
     parallax: Option<Parallax>,
     reservoir_ready: bool,
     pose: pose::Conditioning,
-    ngx: Option<ngx::NgxLatewarpBackend>,
 }
 
 impl Context {
@@ -709,7 +574,6 @@ impl Context {
             parallax: None,
             reservoir_ready: false,
             pose: pose::Conditioning::default(),
-            ngx: ngx_dir().and_then(|_| ngx::NgxLatewarpBackend::new(size, output_format)),
         })
     }
 
@@ -869,7 +733,7 @@ impl Context {
     ) -> bool {
         let mut matrices = [pose::IDENTITY; 3];
         matrices[2] =
-            crate::dlssfg::single(&motion.current.view.clip_to_clip_of(&motion.earlier.view));
+            crate::framegen::single(&motion.current.view.clip_to_clip_of(&motion.earlier.view));
         let Some(slot) = self.reserve(fence[0], fence[1], &matrices) else {
             return false;
         };
@@ -978,7 +842,7 @@ impl Context {
             motion.predict(now, fraction, inverted, self.size, &mut self.pose, generated.is_none())
         });
         if !prediction.active && generated.is_none() {
-            report(false, &prediction);
+            report(&prediction);
             return None;
         }
         let slot = self.reserve(fence[0], fence[1], &prediction.matrices)?;
@@ -1013,35 +877,13 @@ impl Context {
         // SAFETY: the paced list is ordered after prepare and previous presents on the queue.
         unsafe {
             if generated.is_some() {
-                list.ResourceBarrier(&[transition(source, crate::dlssfg::PICTURE_REST, READ)]);
+                list.ResourceBarrier(&[transition(source, crate::framegen::PICTURE_REST, READ)]);
             }
             list.ResourceBarrier(&[
-                transition(shown, crate::dlssfg::PICTURE_REST, READ),
+                transition(shown, crate::framegen::PICTURE_REST, READ),
                 transition(output, output_rest, UAV),
             ]);
         }
-        let used_ngx = prediction.active
-            && !prediction.parallax
-            && self.ngx.as_mut().is_some_and(|ngx| {
-                ngx.evaluate(
-                    list,
-                    source,
-                    depth,
-                    &prediction.ngx_cameras,
-                    self.size,
-                    self.render,
-                    inverted,
-                )
-            });
-        if used_ngx {
-            flags |= COMPOSITE_ONLY;
-        }
-        let ngx_color = self
-            .ngx
-            .as_ref()
-            .filter(|_| used_ngx)
-            .map(|ngx| (ngx.output(), self.output_format));
-        // Binding our table here also restores the heaps changed by NGX.
         self.bind(
             host,
             list,
@@ -1054,7 +896,7 @@ impl Context {
                 Some((depth, depth_fmt)),
                 Some((&self.alpha, DXGI_FORMAT_R32_FLOAT)),
                 parallax.map(|p| (&p.background[1 - current], DXGI_FORMAT_R16G16B16A16_FLOAT)),
-                ngx_color,
+                None,
             ],
             [
                 Some((output, self.output_format)),
@@ -1092,17 +934,14 @@ impl Context {
         // SAFETY: restore the inputs and output for the caller's copy or draw.
         unsafe {
             list.ResourceBarrier(&[
-                transition(shown, READ, crate::dlssfg::PICTURE_REST),
+                transition(shown, READ, crate::framegen::PICTURE_REST),
                 transition(output, UAV, output_rest),
             ]);
             if generated.is_some() {
-                list.ResourceBarrier(&[transition(source, READ, crate::dlssfg::PICTURE_REST)]);
-            }
-            if let Some(ngx) = self.ngx.as_ref().filter(|_| used_ngx) {
-                list.ResourceBarrier(&[transition(ngx.output(), READ, UAV)]);
+                list.ResourceBarrier(&[transition(source, READ, crate::framegen::PICTURE_REST)]);
             }
         }
-        report(used_ngx, &prediction);
+        report(&prediction);
         Some(if direct.is_some() {
             Output::Back
         } else {
@@ -1127,34 +966,23 @@ mod tests {
     }
 
     #[test]
-    fn disabled_mode_is_opt_in_even_if_an_ngx_backend_is_installed() {
-        assert_eq!(parse_mode(None, Some("ngx")), Mode::Off);
-        assert_eq!(parse_mode(Some("off"), Some("ngx")), Mode::Off);
-        assert_eq!(parse_mode(Some("on"), None), Mode::Native);
-        assert_eq!(parse_mode(Some("native"), Some("ngx")), Mode::Ngx);
-    }
-
-    #[test]
-    fn mode_aliases_match_case_insensitively() {
-        for value in ["On", "TRUE", " Native "] {
-            assert_eq!(parse_mode(Some(value), None), Mode::Native);
-            assert_eq!(parse_mode(Some(value), Some(" NGX ")), Mode::Ngx);
+    fn mode_aliases_match_case_insensitively_and_stay_opt_in() {
+        assert_eq!(parse_mode(None), Mode::Off);
+        for value in ["On", "TRUE", " Native ", "NGX"] {
+            assert_eq!(parse_mode(Some(value)), Mode::Native);
         }
-        assert_eq!(parse_mode(Some("NGX"), None), Mode::Ngx);
         for value in ["Off", "0"] {
-            assert_eq!(parse_mode(Some(value), Some("NGX")), Mode::Off);
+            assert_eq!(parse_mode(Some(value)), Mode::Off);
         }
-        assert_eq!(parse_mode_with_alias(None, Some("1"), None, None), Mode::Native);
-        assert_eq!(parse_mode_with_alias(Some("off"), Some("1"), None, None), Mode::Off);
-        assert_eq!(parse_mode_with_alias(Some(""), Some("ngx"), None, None), Mode::Ngx);
-        assert_eq!(parse_mode_with_alias(None, None, Some("frame_warp"), None), Mode::Native);
-        assert_eq!(parse_mode_with_alias(None, None, Some(" Frame_Warp "), Some("ngx")), Mode::Ngx);
-        assert_eq!(parse_mode_with_alias(Some(""), None, Some("FRAME_WARP"), None), Mode::Native);
+        assert_eq!(parse_mode_with_alias(None, Some("1"), None), Mode::Native);
+        assert_eq!(parse_mode_with_alias(Some("off"), Some("1"), None), Mode::Off);
+        assert_eq!(parse_mode_with_alias(None, None, Some("frame_warp")), Mode::Native);
+        assert_eq!(parse_mode_with_alias(Some(""), None, Some("FRAME_WARP")), Mode::Native);
         for off in ["0", "off", "false"] {
-            assert_eq!(parse_mode_with_alias(Some(off), None, Some("frame_warp"), None), Mode::Off, "{off}");
+            assert_eq!(parse_mode_with_alias(Some(off), None, Some("frame_warp")), Mode::Off, "{off}");
         }
         for reflex in ["on", "boost", "reflex", "reflex_boost", "off"] {
-            assert_eq!(parse_mode_with_alias(None, None, Some(reflex), None), Mode::Off, "{reflex}");
+            assert_eq!(parse_mode_with_alias(None, None, Some(reflex)), Mode::Off, "{reflex}");
         }
         assert!(parse_with_fg(None));
         assert!(parse_with_fg(Some("1")));
@@ -1165,76 +993,6 @@ mod tests {
         assert!(!parse_parallax(Some("off")));
         assert!(parse_parallax(Some("1")));
         assert!(parse_parallax(Some("true")));
-    }
-
-    #[test]
-    fn ngx_dir_searches_override_exe_subdirs_and_programdata_in_priority_order() {
-        let base = std::env::temp_dir().join(format!("larp_ngx_search_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let override_dir = base.join("custom");
-        let exe_dir = base.join("game").join("bin");
-        let reflex2_dir = exe_dir.join("reflex2");
-        let dlss_dir = exe_dir.join("dlss");
-        let sl_dir = exe_dir.join("streamline");
-        let pd_root = base.join("ProgramData");
-        let pd_ver = pd_root
-            .join("NVIDIA")
-            .join("NGX")
-            .join("models")
-            .join("latewarp")
-            .join("versions")
-            .join("203168")
-            .join("files");
-        for dir in [&override_dir, &reflex2_dir, &dlss_dir, &sl_dir, &pd_ver] {
-            std::fs::create_dir_all(dir).unwrap();
-        }
-        assert_eq!(
-            resolve_ngx_dir_from(None, None, Some(&exe_dir), Some(&pd_root)),
-            None
-        );
-
-        let touch = |dir: &std::path::Path| {
-            let dll = dir.join(NGX_LATEWARP_DLL);
-            std::fs::write(&dll, b"stub").unwrap();
-            dll
-        };
-        touch(&pd_ver);
-        assert_eq!(
-            resolve_ngx_dir_from(None, None, Some(&exe_dir), Some(&pd_root)),
-            Some(pd_ver.clone())
-        );
-
-        touch(&exe_dir);
-        assert_eq!(
-            resolve_ngx_dir_from(None, None, Some(&exe_dir), Some(&pd_root)),
-            Some(exe_dir.clone())
-        );
-
-        touch(&sl_dir);
-        assert_eq!(
-            resolve_ngx_dir_from(None, None, Some(&exe_dir), Some(&pd_root)),
-            Some(sl_dir.clone())
-        );
-
-        touch(&dlss_dir);
-        assert_eq!(
-            resolve_ngx_dir_from(None, None, Some(&exe_dir), Some(&pd_root)),
-            Some(dlss_dir.clone())
-        );
-
-        touch(&reflex2_dir);
-        assert_eq!(
-            resolve_ngx_dir_from(None, None, Some(&exe_dir), Some(&pd_root)),
-            Some(reflex2_dir.clone())
-        );
-
-        let override_dll = touch(&override_dir);
-        assert_eq!(
-            resolve_ngx_dir_from(Some(&override_dll), None, Some(&exe_dir), Some(&pd_root)),
-            Some(override_dir.clone())
-        );
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

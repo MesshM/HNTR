@@ -273,22 +273,18 @@ fn session(t: u32) -> u32 {
 }
 
 /// Frame generation now: frames shown for each of the title's (0: off), its name, whether it is
-/// AMD's (one added to each), and whether Streamline presents the generated frames (our presents
+/// AMD's (one added to each), and whether the swap chain presents the generated frames (our presents
 /// then count only the title's).
 pub(super) fn generation() -> (u32, &'static str, bool, bool) {
     if crate::xefg::presents() {
         let shown = crate::xefg::shown_each();
         return if shown > 1 { (shown, "XeSS", false, true) } else { (0, "", false, true) };
     }
-    if crate::slfg::live() {
-        let n = crate::slfg::shown_per_frame();
-        return if n > 1 { (n, "DLSS", false, true) } else { (0, "", false, true) };
-    }
-    match crate::dlssfg::running() {
+    match crate::framegen::running() {
         Some(g) => (
-            crate::dlssfg::generated_each() + 1,
+            crate::framegen::generated_each() + 1,
             g.name(),
-            matches!(g, crate::dlssfg::Generator::Fsr | crate::dlssfg::Generator::Ditto),
+            matches!(g, crate::framegen::Generator::Fsr | crate::framegen::Generator::Ditto),
             false,
         ),
         None => (0, "", false, false),

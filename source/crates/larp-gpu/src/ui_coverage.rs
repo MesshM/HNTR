@@ -72,7 +72,7 @@ fn texture(like: &D3D12_RESOURCE_DESC, format: DXGI_FORMAT, flags: D3D12_RESOURC
     desc.Format = format;
     desc.Flags = flags;
     desc.Alignment = 0;
-    crate::dlssfg::texture(&desc, state)
+    crate::framegen::texture(&desc, state)
 }
 
 fn pipeline(device: &ID3D12Device, root: &ID3D12RootSignature, entry: PCSTR, format: DXGI_FORMAT, mask: u8) -> windows::core::Result<ID3D12PipelineState> {

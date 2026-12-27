@@ -1079,7 +1079,7 @@ fn upscaler_room_asked() -> Option<u64> {
 }
 
 fn fg_active() -> bool {
-    crate::dlssfg::generated_each() > 0 || crate::slfg::shown_per_frame() > 1 || crate::xefg::presents()
+    crate::framegen::generated_each() > 0 || crate::xefg::presents()
 }
 
 /// Whether a copy of title memory of `bytes` may be made in the card's
@@ -1501,7 +1501,7 @@ impl ShareNeed {
 }
 
 fn shares_by_size(budget: u64) -> bool {
-    by_size_with(budget, crate::upscaler::control::rr_active(), rr_alias_share())
+    by_size_with(budget, false, rr_alias_share())
 }
 
 fn by_size_with(budget: u64, rr_active: bool, rr_alias_share: bool) -> bool {

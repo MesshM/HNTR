@@ -54,8 +54,6 @@ runtime-shader-compiler = ["dep:larp-shader"]
 # Debugging switches (frame capture, the host debug layer, per-draw data).
 diagnostics = []
 test-hooks = []
-# NVIDIA's Aftermath (`aftermath.rs`): off in every build unless asked for.
-aftermath = []
 # Reset LLVM PGO counters once startup shader/pipeline compilation settles into gameplay.
 
 [lints]

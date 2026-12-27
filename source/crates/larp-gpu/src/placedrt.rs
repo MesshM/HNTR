@@ -64,7 +64,6 @@ enum Mode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Adapter {
-    discrete_nvidia: bool,
     uma: bool,
     wine: bool,
 }
@@ -103,7 +102,7 @@ fn decide(mode: Mode, adapter: Adapter) -> bool {
     match mode {
         Mode::On => true,
         Mode::Off => false,
-        Mode::Auto => adapter.discrete_nvidia && !adapter.uma && !adapter.wine,
+        Mode::Auto => false,
     }
 }
 
@@ -117,12 +116,11 @@ fn active(host: &crate::host::Host) -> bool {
     *ON.get_or_init(|| {
         let mode = mode(std::env::var_os("LARP_PLACED_RT").as_deref());
         let adapter =
-            Adapter { discrete_nvidia: host.is_discrete_nvidia(), uma: host.is_uma(), wine: crate::host::on_wine() };
+            Adapter { uma: host.is_uma(), wine: crate::host::on_wine() };
         let on = decide(mode, adapter);
         tracing::info!(
             ?mode,
             on,
-            discrete_nvidia = adapter.discrete_nvidia,
             uma = adapter.uma,
             wine = adapter.wine,
             "placed render targets (LARP_PLACED_RT): {}",

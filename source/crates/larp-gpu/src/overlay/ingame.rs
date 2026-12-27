@@ -18,7 +18,7 @@ use larp_ui_d3d12::renderer::{ExternalTarget, RenderError, UiRenderer};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
-use crate::dlssfg::Generator;
+use crate::framegen::Generator;
 use crate::host::Host;
 use crate::present_queue::PresentQueue;
 
@@ -600,11 +600,8 @@ pub(super) fn hide_hud(hidden: bool) {
 }
 
 #[inline(never)]
-pub(crate) fn plain_presented(streamline: bool, xefg: bool) {
-    let shown = if streamline {
-        crate::slfg::after_present();
-        crate::slfg::shown_per_frame()
-    } else if xefg {
+pub(crate) fn plain_presented(xefg: bool) {
+    let shown = if xefg {
         crate::xefg::after_present();
         crate::xefg::shown_each()
     } else {
@@ -928,7 +925,6 @@ struct Draw {
 unsafe impl Send for Draw {}
 
 enum Generation {
-    Streamline { shown: u32, asked: u32, on: bool },
     Xe { shown: u32, asked: u32, on: bool },
     Host(Generator, u32),
     Off,
@@ -939,12 +935,8 @@ fn generation_status(source: Generation) -> (FgHealth, u8, &'static str) {
     let active = |shown: u32, name| (FgHealth::Active, shown.min(255) as u8, name);
     let paused = |asked: u32, name| (FgHealth::Paused, (asked.min(5) + 1) as u8, name);
     match source {
-        Streamline { shown, .. } if shown > 1 => active(shown, "Streamline"),
-        Streamline { asked, on: true, .. } if asked > 0 => (FgHealth::Fallback, 1, "Streamline"),
-        Streamline { asked, .. } if asked > 0 => paused(asked, "Streamline"),
         Xe { shown, .. } if shown > 1 => active(shown, "XeSS"),
         Xe { asked, on: true, .. } if asked > 0 => paused(asked, "XeSS"),
-        Host(Generator::Dlss, each) if each > 0 => active(each.saturating_add(1), "NGX"),
         Host(g, each) if each > 0 => active(each.saturating_add(1), g.name()),
         _ => (FgHealth::Off, 1, ""),
     }
@@ -1164,26 +1156,20 @@ impl Ingame {
 
     #[inline(never)]
     fn refresh_status(&mut self, host: &Host, target: Target) {
-        let source = if crate::slfg::live() {
-            Generation::Streamline {
-                shown: crate::slfg::shown_per_frame(),
-                asked: crate::dlssfg::asked_count(),
-                on: crate::slfg::is_on(),
-            }
-        } else if crate::xefg::presents() {
+        let source = if crate::xefg::presents() {
             Generation::Xe {
                 shown: crate::xefg::shown_each(),
                 asked: crate::xefg::requested_generated(),
                 on: crate::xefg::on(),
             }
         } else {
-            match crate::dlssfg::running() {
-                Some(g) => Generation::Host(g, crate::dlssfg::generated_each()),
+            match crate::framegen::running() {
+                Some(g) => Generation::Host(g, crate::framegen::generated_each()),
                 None => Generation::Off,
             }
         };
         let (fg, fg_factor, fg_name) = generation_status(source);
-        let upscaler = crate::dlss::active_upscaler_label();
+        let upscaler = crate::upscaling::active_upscaler_label();
         let (vram_used_gb, vram_total_gb) = host
             .video_memory()
             .map_or((0.0, 0.0), |[budget, used, ..]| (bytes_to_gib(used), bytes_to_gib(budget)));
@@ -1218,7 +1204,7 @@ impl Ingame {
             upscaler,
             rt: crate::bvh::hooked(),
             hdr,
-            reflex_cap_fps: crate::pacing::last_reflex_cap_fps(),
+            reflex_cap_fps: 0,
             vram_used_gb,
             vram_total_gb,
             ram_used_gb: bytes_to_gib(RESIDENT_BYTES.load(Relaxed)),

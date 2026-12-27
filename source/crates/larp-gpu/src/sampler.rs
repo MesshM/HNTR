@@ -100,40 +100,33 @@ fn level_bias(first: f32, second: f32) -> f32 {
 /// Auto by default (`-1.0f32`).
 static OFFSET_BITS: AtomicU32 = AtomicU32::new(0xBF80_0000);
 static MANUAL_MIP_BIAS_BITS: AtomicU32 = AtomicU32::new(0);
-static NVIDIA_CURVE: AtomicBool = AtomicBool::new(false);
 static NYQUIST_CURVE: AtomicBool = AtomicBool::new(false);
 static SOFT_CURVE: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum AutoCurve {
-    Nvidia,
+    /// `log2(render / output) - 0.95`: what the upscalers' guides ask for.
+    Guide,
     Nyquist,
-    Sr,
-    Other,
+    Soft,
 }
 
 impl AutoCurve {
-    fn select(nvidia_asked: bool, nyquist_asked: bool, soft_asked: bool, rr_selected: bool) -> Self {
-        match (nvidia_asked, nyquist_asked, rr_selected, soft_asked) {
-            (true, _, _, _) => Self::Nvidia,
-            (false, true, _, _) => Self::Nyquist,
-            (false, false, true, _) => Self::Nvidia,
-            (false, false, false, true) => Self::Sr,
-            (false, false, false, false) => Self::Nvidia,
+    fn select(nyquist_asked: bool, soft_asked: bool) -> Self {
+        match (nyquist_asked, soft_asked) {
+            (true, _) => Self::Nyquist,
+            (false, true) => Self::Soft,
+            (false, false) => Self::Guide,
         }
     }
 
     fn name(self) -> &'static str {
         match self {
-            Self::Nvidia => "nvidia",
+            Self::Guide => "guide",
             Self::Nyquist => "nyquist",
-            Self::Sr | Self::Other => "nvidia-soft",
+            Self::Soft => "guide-soft",
         }
     }
-}
-
-fn parse_nvidia_curve(value: Option<&str>) -> bool {
-    value.is_some_and(|v| v.trim().eq_ignore_ascii_case("nvidia"))
 }
 
 fn parse_nyquist_curve(value: Option<&str>) -> bool {
@@ -141,7 +134,7 @@ fn parse_nyquist_curve(value: Option<&str>) -> bool {
 }
 
 fn parse_soft_curve(value: Option<&str>) -> bool {
-    value.is_some_and(|v| v.trim().eq_ignore_ascii_case("nvidia-soft"))
+    value.is_some_and(|v| v.trim().eq_ignore_ascii_case("guide-soft"))
 }
 
 fn parse_fixed_offset(value: Option<&str>) -> Option<f32> {
@@ -151,20 +144,13 @@ fn parse_fixed_offset(value: Option<&str>) -> Option<f32> {
         .map(|v| v.clamp(0.0, 2.0))
 }
 
-fn startup_curve(value: Option<&str>, rr_selected: bool) -> AutoCurve {
-    AutoCurve::select(parse_nvidia_curve(value), parse_nyquist_curve(value), parse_soft_curve(value), rr_selected)
+fn startup_curve(value: Option<&str>) -> AutoCurve {
+    AutoCurve::select(parse_nyquist_curve(value), parse_soft_curve(value))
 }
 
 fn auto_curve() -> AutoCurve {
     let _ = upscaler_bias_offset();
-    let kind = crate::dlss::selected_for_sampler();
-    let curve = AutoCurve::select(
-        NVIDIA_CURVE.load(Ordering::Relaxed),
-        NYQUIST_CURVE.load(Ordering::Relaxed),
-        SOFT_CURVE.load(Ordering::Relaxed),
-        kind == crate::dlss::DLSS_RR,
-    );
-    if curve == AutoCurve::Sr && kind != crate::dlss::DLSS { AutoCurve::Other } else { curve }
+    AutoCurve::select(NYQUIST_CURVE.load(Ordering::Relaxed), SOFT_CURVE.load(Ordering::Relaxed))
 }
 
 fn upscaler_bias_offset() -> f32 {
@@ -172,9 +158,6 @@ fn upscaler_bias_offset() -> f32 {
     FROM_ENV.call_once(|| {
         let v = std::env::var("LARP_TEXTURE_BIAS").ok();
         let v = v.as_deref();
-        if parse_nvidia_curve(v) {
-            NVIDIA_CURVE.store(true, Ordering::Relaxed);
-        }
         if parse_nyquist_curve(v) {
             NYQUIST_CURVE.store(true, Ordering::Relaxed);
         }
@@ -188,7 +171,7 @@ fn upscaler_bias_offset() -> f32 {
         if let Some(offset) = fixed {
             tracing::info!(offset, "samplers: explicit upscaler mip LOD bias offset active (LARP_TEXTURE_BIAS)");
         } else {
-            let curve = startup_curve(v, crate::dlss::selected_for_sampler() == crate::dlss::DLSS_RR);
+            let curve = startup_curve(v);
             tracing::info!(curve = curve.name(), "samplers: auto upscaler mip LOD bias curve active");
         }
     });
@@ -197,7 +180,7 @@ fn upscaler_bias_offset() -> f32 {
 
 /// Optional explicit secondary mip bias override (`LARP_SECONDARY_MIP_BIAS`):
 /// - `"raw"` / `"native"` -> `Some(0.0)` (restores console's full negative secondary mip bias without softening)
-/// - finite float in `[-2.0, 2.0]` -> `Some(v)` (negative values deepen negative secondary mip bias for sharper DLSS textures)
+/// - finite float in `[-2.0, 2.0]` -> `Some(v)` (negative values deepen negative secondary mip bias for sharper textures)
 /// - unset / empty -> `None` (follows `LARP_TEXTURE_BIAS` / `auto`)
 #[doc(hidden)]
 pub fn parse_secondary_mip_bias(raw: Option<&str>) -> Option<f32> {
@@ -220,8 +203,8 @@ fn secondary_mip_bias_override() -> Option<f32> {
 }
 
 #[doc(hidden)]
-pub const DLSS_MIP_BIAS_EPSILON: f32 = 0.05;
-const DLAA_SCALE: f32 = 0.99;
+pub const MIP_BIAS_EPSILON: f32 = 0.05;
+const NATIVE_SCALE: f32 = 0.99;
 const FULL_BIAS_SCALE: f32 = 0.85;
 #[doc(hidden)]
 pub const AUTO_BIAS_FLOOR: f32 = -1.0;
@@ -242,31 +225,22 @@ fn mip_bias(curve: AutoCurve, offset: Option<f32>, render_w: i32, output_w: i32)
     if let Some(offset) = offset {
         return ((log2 - 1.0).clamp(-2.0, 0.0) + offset).clamp(-3.0, 0.0);
     }
-    if scale >= DLAA_SCALE {
+    if scale >= NATIVE_SCALE {
         return 0.0;
     }
-    let ramp = ((DLAA_SCALE - scale) / (DLAA_SCALE - FULL_BIAS_SCALE)).clamp(0.0, 1.0);
+    let ramp = ((NATIVE_SCALE - scale) / (NATIVE_SCALE - FULL_BIAS_SCALE)).clamp(0.0, 1.0);
     let nyquist = log2.max(AUTO_BIAS_FLOOR);
-    let nvidia = log2 - ramp * (1.0 - DLSS_MIP_BIAS_EPSILON);
+    let guide = log2 - ramp * (1.0 - MIP_BIAS_EPSILON);
     match curve {
         AutoCurve::Nyquist => nyquist,
-        AutoCurve::Nvidia => nvidia.max(SHARPEST_BIAS),
-        AutoCurve::Other => (nvidia + sr_softening(scale)).max(SHARPEST_BIAS),
-        AutoCurve::Sr if scale >= 0.75 => nyquist,
-        AutoCurve::Sr => {
-            // Above Quality, ease back to Nyquist by 3/4 scale. At high
-            // render scales, extra detail on cutouts beats with the jitter
-            // period. Keep the established lower-scale and manual curves.
-            let sr = (nvidia + sr_softening(scale)).max(SHARPEST_BIAS);
-            let blend = ((scale - SR_QUALITY_SCALE) / (0.75 - SR_QUALITY_SCALE)).clamp(0.0, 1.0);
-            sr + (nyquist - sr) * blend
-        }
+        AutoCurve::Guide => guide.max(SHARPEST_BIAS),
+        AutoCurve::Soft => (guide + sr_softening(scale)).max(SHARPEST_BIAS),
     }
 }
 
 fn sr_softening(scale: f32) -> f32 {
     let between = |from: f32, to: f32| ((from - scale) / (from - to)).clamp(0.0, 1.0);
-    SR_QUALITY_SOFTENING * between(DLAA_SCALE, SR_QUALITY_SCALE)
+    SR_QUALITY_SOFTENING * between(NATIVE_SCALE, SR_QUALITY_SCALE)
         + (SR_PERFORMANCE_SOFTENING - SR_QUALITY_SOFTENING) * between(SR_QUALITY_SCALE, SR_PERFORMANCE_SCALE)
         + (SR_ULTRA_PERFORMANCE_SOFTENING - SR_PERFORMANCE_SOFTENING)
             * between(SR_PERFORMANCE_SCALE, SR_ULTRA_PERFORMANCE_SCALE)
@@ -306,8 +280,8 @@ fn replacing_authored_bias(bias: f32, render_w: i32, output_w: i32) -> f32 {
 }
 
 #[doc(hidden)]
-pub fn mip_bias_for_env(value: Option<&str>, rr: bool, render_w: i32, output_w: i32) -> f32 {
-    mip_bias(startup_curve(value, rr), parse_fixed_offset(value), render_w, output_w)
+pub fn mip_bias_for_env(value: Option<&str>, render_w: i32, output_w: i32) -> f32 {
+    mip_bias(startup_curve(value), parse_fixed_offset(value), render_w, output_w)
 }
 
 /// The title asks for this bias before building the affected samplers.
@@ -439,43 +413,28 @@ pub fn set_manual_mip_bias(bias: f32) {
     MANUAL_MIP_BIAS_BITS.store(bias.to_bits(), Ordering::Relaxed);
 }
 
-/// Selects the NVIDIA curve for the next evaluation in auto mode.
-pub fn set_nvidia_curve(enabled: bool) {
-    let _ = upscaler_bias_offset();
-    NVIDIA_CURVE.store(enabled, Ordering::Relaxed);
+/// The live upscaler mip LOD bias: below 0 auto, else an explicit offset in `0.0..=2.0`.
+pub fn effective_bias_state() -> f32 {
+    upscaler_bias_offset()
 }
 
-/// Returns `(offset, nvidia_curve)` representing the live upscaler mip LOD bias state:
-/// `offset < 0.0` means auto (`nvidia_curve == true` -> `"nvidia"`, `false` -> `"auto"`);
-/// `offset >= 0.0` is an explicit numeric bias in `0.0..=2.0`.
-pub fn effective_bias_state() -> (f32, bool) {
-    let offset = upscaler_bias_offset();
-    (offset, NVIDIA_CURVE.load(Ordering::Relaxed))
-}
-
-/// Formats an `(offset, nvidia_curve)` pair into the canonical string label (`"auto"`, `"nvidia"`, or float).
-pub fn format_bias_state(offset: f32, nvidia_curve: bool) -> String {
+/// Formats the live bias as `"auto"` or a number.
+pub fn format_bias_state(offset: f32) -> String {
     if offset < 0.0 || !offset.is_finite() {
-        if nvidia_curve {
-            "nvidia".to_owned()
-        } else {
-            "auto".to_owned()
-        }
+        return "auto".to_owned();
+    }
+    let rounded = (offset * 1000.0).round() / 1000.0;
+    if (rounded - rounded.round()).abs() < 1e-4 {
+        format!("{rounded:.1}")
     } else {
-        let rounded = (offset * 1000.0).round() / 1000.0;
-        if (rounded - rounded.round()).abs() < 1e-4 {
-            format!("{rounded:.1}")
-        } else {
-            let s = format!("{rounded:.3}");
-            s.trim_end_matches('0').to_owned()
-        }
+        let s = format!("{rounded:.3}");
+        s.trim_end_matches('0').to_owned()
     }
 }
 
 /// Canonical string representation of the live texture mip LOD bias state.
 pub fn effective_bias_label() -> String {
-    let (offset, nvidia) = effective_bias_state();
-    format_bias_state(offset, nvidia)
+    format_bias_state(effective_bias_state())
 }
 
 /// The console's sampler description (27 words).
@@ -684,74 +643,6 @@ mod tests {
         }
         assert_eq!(AutoCurve::select(false, true, true, false), AutoCurve::Nyquist);
         assert_eq!(AutoCurve::Nyquist.name(), "nyquist");
-    }
-
-    #[test]
-    fn same_scale_upscaler_switch_changes_the_sampler_bias_immediately() {
-        use crate::dlss;
-
-        const CHILD: &str = "LARP_TEST_SAMPLER_UPSCALER_CHILD";
-        let Ok(mode) = std::env::var(CHILD) else {
-            for mode in ["auto", "nvidia", "nvidia-soft", "nyquist"] {
-                let output = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", std::thread::current().name().unwrap()])
-                    .env(CHILD, mode)
-                    .env("LARP_TEXTURE_BIAS", mode)
-                    .env_remove("LARP_SECONDARY_MIP_BIAS")
-                    .output()
-                    .unwrap();
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                assert!(output.status.success() && stdout.contains("1 passed"), "{mode}: {stdout}");
-            }
-            return;
-        };
-
-        dlss::ask_scale(f64::from(QUALITY));
-        dlss::ask_rr_scale(Some(f64::from(QUALITY)));
-        dlss::set_taken_for_test(Some(dlss::DLSS_RR), Some(QUALITY));
-        crate::gbuffer::watch(true);
-
-        let check = |curve, bias| {
-            assert_eq!(dlss::render_scale(), QUALITY);
-            assert_eq!(super::auto_curve(), curve);
-            assert_bias(upscaler_mip_bias(2560, 3840), bias, curve.name());
-        };
-
-        if mode == "nvidia" {
-            dlss::ask_upscaler(Some(dlss::DLSS_RR));
-            check(AutoCurve::Nvidia, -1.535);
-            return;
-        }
-        if mode == "nyquist" {
-            dlss::ask_upscaler(Some(dlss::DLSS));
-            check(AutoCurve::Nyquist, -0.585);
-            return;
-        }
-
-        let (sr, sr_bias, sr_performance) =
-            if mode == "nvidia-soft" { (AutoCurve::Sr, -1.150, -1.475) } else { (AutoCurve::Nvidia, -1.535, -1.95) };
-        let rr_bias = -1.535;
-        check(AutoCurve::Nvidia, rr_bias);
-        dlss::ask_upscaler(Some(dlss::DLSS));
-        assert!(dlss::rr_requested());
-        check(sr, sr_bias);
-        assert_bias(upscaler_mip_bias(1920, 3840), sr_performance, "SR Performance");
-        super::set_nvidia_curve(true);
-        assert_bias(upscaler_mip_bias(1920, 3840), -1.95, "explicit Performance");
-        super::set_nvidia_curve(false);
-        dlss::ask_upscaler(Some(dlss::DLSS_RR));
-        check(AutoCurve::Nvidia, rr_bias);
-
-        super::set_nvidia_curve(true);
-        check(AutoCurve::Nvidia, -1.535);
-        super::set_nvidia_curve(false);
-        check(AutoCurve::Nvidia, rr_bias);
-
-        super::set_upscaler_bias(0.5);
-        for upscaler in [dlss::DLSS, dlss::DLSS_RR] {
-            dlss::ask_upscaler(Some(upscaler));
-            assert_bias(upscaler_mip_bias(2560, 3840), -1.085, "fixed offset");
-        }
     }
 
     #[test]

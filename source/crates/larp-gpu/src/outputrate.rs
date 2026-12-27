@@ -77,7 +77,7 @@ impl Tracker {
 static TRACKER: Mutex<Tracker> = Mutex::new(Tracker::new());
 
 pub(crate) fn on_tick() {
-    let output = (WINDOW.load(Relaxed), crate::dlssfg::display_revision());
+    let output = (WINDOW.load(Relaxed), crate::framegen::display_revision());
     let mut tracker = TRACKER.lock().unwrap_or_else(PoisonError::into_inner);
     step(&mut tracker, output, &mut resolve);
 }
@@ -104,7 +104,7 @@ fn step(tracker: &mut Tracker, output: (usize, u64), resolve: &mut dyn FnMut(usi
 
 pub(crate) fn exact_refresh(hwnd: usize) -> Option<Refresh> {
     static READ: Mutex<Option<((usize, u64), Option<Refresh>)>> = Mutex::new(None);
-    let output = (hwnd, crate::dlssfg::display_revision());
+    let output = (hwnd, crate::framegen::display_revision());
     let mut read = READ.lock().unwrap_or_else(PoisonError::into_inner);
     match *read {
         Some((seen, refresh)) if seen == output => refresh,

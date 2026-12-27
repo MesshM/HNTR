@@ -72,15 +72,9 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("LARP_DS_TRIGGERS"),
     },
     Start {
-        key: "mfg_unlocker",
-        store: Store::Menu,
-        values: &[("auto", "menu.choice.auto"), ("1", "menu.choice.on"), ("0", "menu.choice.off")],
-        first: Some("LARP_MFG_UNLOCKER"),
-    },
-    Start {
         key: "fg_backend",
         store: Store::Menu,
-        values: &[("ngx", "look.fg_backend.larp"), ("streamline", "Streamline")],
+        values: &[("", "menu.choice.auto"), ("fsr", "FSR"), ("xess", "XeSS"), ("mvfg", "MVFG"), ("off", "menu.choice.off")],
         first: Some("LARP_FG_BACKEND"),
     },
     Start {

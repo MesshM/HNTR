@@ -1291,7 +1291,7 @@ fn place(
     if !crate::cardmem::share_pool() && !crate::cardmem::may_share_by_need() {
         return None;
     }
-    let rr_enabled = crate::dlss::rr_capable();
+    let rr_enabled = false;
     let mut g = state();
     let s = g.as_mut()?;
     if placement != crate::regions::pool_placements() {
@@ -1726,7 +1726,7 @@ fn lay_out(
     .is_ok()
         && options.ResourceHeapTier.0 >= D3D12_RESOURCE_HEAP_TIER_2.0;
     let tier = options.TiledResourcesTier.0;
-    let rr_enabled = crate::dlss::rr_capable();
+    let rr_enabled = false;
     let mut ones = Vec::new();
     let mut by_page: HashMap<[usize; 2], Vec<usize>> = HashMap::new();
     let mut pages_of: Vec<Vec<[usize; 2]>> = Vec::new();
@@ -1788,7 +1788,7 @@ fn lay_out(
     let figures = crate::cardmem::figures();
     let non_alias_local = figures.map_or(0, |f| f.used.saturating_sub(already_shared));
     let sharing = crate::cardmem::share_pool_of(own, figures, non_alias_local);
-    let Some((why, tiled)) = shared_backing(sharing, || tiled_gate(one_heap, tier, host.is_discrete_nvidia(), crate::host::on_wine())) else {
+    let Some((why, tiled)) = shared_backing(sharing, || false) else {
         if crate::hostmem::telemetry_enabled() {
             tracing::info!(target: "vram_telemetry", own_bytes = own, "alias_pool_layout: own backing");
         }
@@ -3117,7 +3117,7 @@ mod tiled_tests {
 
                 drop((target, sibling, other));
                 title_places_the_pool();
-                crate::dlss::ask_upscaler(Some(crate::dlss::DLSS_RR));
+                crate::upscaling::ask_upscaler(Some(crate::upscaling::DLSS_RR));
                 let history = reflection_allocation(|| made(base));
                 let sibling = made(base + HALF);
                 let other = made(base + HALF / 2);
@@ -3505,9 +3505,9 @@ mod tiled_hardware_tests {
 
         // Live SR->RR toggle safety: when rr_capable() is true (even if booted in SR), full-res RGBA8 RT targets
         // remain unpooled before gbuffer::guide_slot has even registered them.
-        crate::dlss::ask_upscaler(Some(crate::dlss::DLSS_RR));
-        assert!(crate::dlss::rr_capable());
-        assert_eq!(exempt_from_pool(0x9999, &guide_unorm, crate::dlss::rr_capable()), Some(Exempt::GuideShaped));
-        crate::dlss::ask_upscaler(None);
+        crate::upscaling::ask_upscaler(Some(crate::upscaling::DLSS_RR));
+        assert!(false);
+        assert_eq!(exempt_from_pool(0x9999, &guide_unorm, false), Some(Exempt::GuideShaped));
+        crate::upscaling::ask_upscaler(None);
     }
 }

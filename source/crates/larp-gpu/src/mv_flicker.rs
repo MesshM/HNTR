@@ -156,7 +156,7 @@ pub fn set_mode(new_mode: u8) {
         );
         crate::hudless::update_wanted();
         if clamped == 0 {
-            crate::dlssfg::invalidate_inputs(false);
+            crate::framegen::invalidate_inputs(false);
             if let Ok(mut guard) = STATE.lock()
                 && let Some(st) = guard.as_mut()
             {
@@ -208,11 +208,11 @@ fn mv_flip_enabled() -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Non-destructive inputs passed from `dlssfg`
+// Non-destructive inputs passed from `framegen`
 // ---------------------------------------------------------------------------
 
 /// Cloned depth + motion-vector inputs for the watchdog (holds the underlying `Arc<InputCopies>`
-/// alive without ever consuming `dlssfg::SUBMITTED`).
+/// alive without ever consuming `framegen::SUBMITTED`).
 pub(crate) struct WatchdogInputs {
     pub depth: ID3D12Resource,
     pub vectors: ID3D12Resource,
@@ -1665,7 +1665,7 @@ fn uav_barrier_all() -> D3D12_RESOURCE_BARRIER {
 }
 
 // ---------------------------------------------------------------------------
-// Stage B: Per-frame Present hook (`present_plain` and `dlssfg::present_frame`)
+// Stage B: Per-frame Present hook (`present_plain` and `framegen::present_frame`)
 // ---------------------------------------------------------------------------
 
 /// Records `PASS 0..3` + async readback copy onto `list`.
@@ -2044,7 +2044,7 @@ pub(crate) fn commit_main_flight(ticket: Option<PresentTicket>, flown: u64) {
     };
 }
 
-/// Commits a [`PresentTicket`] recorded on a dedicated fence (e.g., `dlssfg::Presenting::fence`).
+/// Commits a [`PresentTicket`] recorded on a dedicated fence (e.g., `framegen::Presenting::fence`).
 pub(crate) fn commit_direct_fence(ticket: Option<PresentTicket>, fence: ID3D12Fence, value: u64) {
     let Some(ticket) = ticket else { return };
     let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());

@@ -21,7 +21,7 @@ pub struct FrameRateFacts {
 
 /// Reads the swap chain size, refresh and the sync interval and flags the next present uses.
 pub fn present_facts() -> PresentFacts {
-    let generating = crate::dlssfg::generated_each() > 0;
+    let generating = crate::framegen::generated_each() > 0;
     let (sync_interval, flags) = crate::host::present_sync_and_flags(generating);
     PresentFacts {
         size: crate::host::shown_client_size(),

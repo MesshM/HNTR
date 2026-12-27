@@ -1402,7 +1402,7 @@ impl Recording {
         let inner = self.inner.get_mut().unwrap_or_else(|e| e.into_inner());
         if inner.back != 0 {
             if *self.abandoned.get_mut() {
-                crate::dlssfg::discard_recording(inner.back as This);
+                crate::framegen::discard_recording(inner.back as This);
             }
             if !inner.closed {
                 super::close(inner.back as This);
@@ -2295,7 +2295,7 @@ extern "system" fn list_reset(this: This, allocator: This, pipeline: This) -> HR
     if allocator.is_null() {
         return E_INVALIDARG;
     }
-    crate::dlssfg::discard_recording(this);
+    crate::framegen::discard_recording(this);
     // SAFETY: `this` is one of our lists.
     let kind = unsafe { (*this.cast::<List>()).kind };
     locked_front(this).begin(kind, pipeline);
@@ -3534,7 +3534,7 @@ mod tests {
             Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             ..Default::default()
         };
-        let texture = crate::dlssfg::texture(&desc, D3D12_RESOURCE_STATE_COMMON).unwrap();
+        let texture = crate::framegen::texture(&desc, D3D12_RESOURCE_STATE_COMMON).unwrap();
         let copy = Arc::new(crate::resource::HostTexture::new_for_test(texture, LAYOUT_COMMON));
         let record = |before, after| {
             let list = host.new_list().unwrap();

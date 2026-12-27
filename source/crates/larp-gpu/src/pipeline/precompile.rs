@@ -5,7 +5,6 @@
 //! packfile.
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -14,10 +13,6 @@ use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory2, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_FLAGS,
     DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IDXGIAdapter3, IDXGIFactory6,
 };
-use windows::Win32::System::LibraryLoader::{
-    GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
-};
-use windows::core::{Interface, PCSTR, w};
 
 use super::Shader;
 use super::created::{self, Listed, ListedShaders};
@@ -28,8 +23,6 @@ use super::roots::{FILE as ROOTS_FILE, TAG as ROOTS_TAG, parse as roots, with_li
 use super::roots::LOCK as ROOTS_LOCK;
 
 const IDENTITY_DOMAIN: &[u8] = b"larp-precompile-identity-v1\0";
-const NVAPI_INITIALIZE: u32 = 0x0150_E828;
-const NVAPI_D3D1X_DISABLE_SHADER_DISK_CACHE: u32 = 0xD0CB_CA7D;
 
 /// One recipe of the catalog chosen for compilation.
 pub struct Planned {
@@ -548,13 +541,11 @@ pub struct Worker<'a> {
     pub pipelines: &'a Path,
     pub shard: &'a str,
     pub threads: usize,
-    pub disable_disk_cache: bool,
 }
 
 /// What a worker says as it goes.
 pub enum Event<'a> {
     Scope { scope: &'a Path, shard: &'a Path },
-    DiskCache(Result<i32, String>),
     Start(u32),
     Done(u32, bool),
     Shaders { found: u64, translated: u64 },
@@ -580,10 +571,7 @@ pub fn work(
     ordinals: &[u32],
     report: &(dyn Fn(Event<'_>) + Sync),
 ) -> Result<WorkerSummary, String> {
-    let host = crate::host::host().ok_or("no D3D12 host device")?;
-    if worker.disable_disk_cache {
-        report(Event::DiskCache(disable_shader_disk_cache(&host.device)));
-    }
+    crate::host::host().ok_or("no D3D12 host device")?;
     let scope = super::blobs::current_scope_dir(worker.pipelines)
         .ok_or("no native adapter and driver identity")?;
     let identity = identity();
@@ -682,37 +670,6 @@ fn make(shaders: &[Arc<Shader>], graphics: Option<&GraphicsState>, quad: bool) -
         Made::Whole
     } else {
         Made::WithoutQuadVariant
-    }
-}
-
-fn disable_shader_disk_cache(
-    device: &windows::Win32::Graphics::Direct3D12::ID3D12Device,
-) -> Result<i32, String> {
-    type QueryInterface = unsafe extern "C" fn(u32) -> *mut c_void;
-    type Initialize = unsafe extern "C" fn() -> i32;
-    type DisableShaderDiskCache = unsafe extern "C" fn(*mut c_void) -> i32;
-    unsafe {
-        let dll = LoadLibraryExW(w!("nvapi64.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
-            .map_err(|e| e.to_string())?;
-        let query = GetProcAddress(
-            dll,
-            PCSTR::from_raw(c"nvapi_QueryInterface".as_ptr().cast()),
-        )
-        .ok_or("nvapi_QueryInterface is missing")?;
-        let query =
-            std::mem::transmute::<unsafe extern "system" fn() -> isize, QueryInterface>(query);
-        let initialize = query(NVAPI_INITIALIZE);
-        let disable = query(NVAPI_D3D1X_DISABLE_SHADER_DISK_CACHE);
-        if initialize.is_null() || disable.is_null() {
-            return Err("NvAPI_D3D1x_DisableShaderDiskCache is not exported".to_owned());
-        }
-        let status = std::mem::transmute::<*mut c_void, Initialize>(initialize)();
-        if status != 0 {
-            return Err(format!("NvAPI_Initialize returned {status}"));
-        }
-        Ok(std::mem::transmute::<*mut c_void, DisableShaderDiskCache>(
-            disable,
-        )(device.as_raw()))
     }
 }
 

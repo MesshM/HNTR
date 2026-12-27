@@ -1435,7 +1435,7 @@ pub(crate) struct SpecularMotion<'a> {
     pub(crate) depth_inverted: bool,
     pub(crate) camera_reset: bool,
     pub(crate) carried_pose: bool,
-    pub(crate) view: &'a crate::dlssfg::View,
+    pub(crate) view: &'a crate::framegen::View,
     pub(crate) clip_to_prev: [[f32; 4]; 4],
 }
 
@@ -1489,7 +1489,7 @@ impl SpecularMotionWords {
             flags: u32::from(request.depth_inverted)
                 | (handedness << 1)
                 | (omitted << 2)
-                | (u32::from(request.clip_to_prev == crate::dlssfg::FG_IDENTITY) << 4),
+                | (u32::from(request.clip_to_prev == crate::framegen::FG_IDENTITY) << 4),
             rough_begin: 0.45,
             rough_end: 0.65,
             pad: [
@@ -1845,8 +1845,8 @@ mod tests {
     }
 
     impl MotionScene {
-        fn view(&self) -> crate::dlssfg::View {
-            let mut view = crate::dlssfg::View::projection_only(
+        fn view(&self) -> crate::framegen::View {
+            let mut view = crate::framegen::View::projection_only(
                 [0.25, 8192.0],
                 1.1,
                 MOTION_SIZE,
@@ -1860,7 +1860,7 @@ mod tests {
             view
         }
 
-        fn earlier(&self, mut view: crate::dlssfg::View) -> crate::dlssfg::View {
+        fn earlier(&self, mut view: crate::framegen::View) -> crate::framegen::View {
             let (s, c) = self.earlier_yaw.sin_cos();
             view.to_world = [
                 [c, 0.0, -s, 0.0],
@@ -1990,7 +1990,7 @@ mod tests {
             camera_reset: false,
             carried_pose: false,
             view: &view,
-            clip_to_prev: crate::dlssfg::single(&view.clip_to_clip_of(&scene.earlier(view))),
+            clip_to_prev: crate::framegen::single(&view.clip_to_clip_of(&scene.earlier(view))),
         };
         let out = specular_motion(&list, &request).unwrap();
         assert_eq!(specular_motion(&list, &request).unwrap(), out);

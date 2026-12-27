@@ -1,10 +1,8 @@
-//! Sub-allocator for small CPU-visible VRAM (`GPU_UPLOAD` or verified NVAPI CVV) buffers.
+//! Sub-allocator for small CPU-visible VRAM (`GPU_UPLOAD`) buffers.
 //!
 //! `LARP_FED_DIRECT=under16g` (and `auto`, the default) enables packing on
 //! adapters with less than 16 GiB of dedicated memory that advertise D3D12
-//! `GPU_UPLOAD` or have verified local-VRAM NVAPI CVV (`nvapi_cvv = on` /
-//! `LARP_CVV=1` on Win10 / pre-24H2 Win11 ReBAR RTX 30/40/50). Use `1` or `all`
-//! to enable it on every eligible adapter, or `0` to disable packing.
+//! `GPU_UPLOAD`. Use `1` or `all` to enable it on every eligible adapter, or `0` to disable packing.
 //!
 //! On larger native GPU_UPLOAD adapters, auto placement also packs non-readback
 //! Taken and WC ring SRVs unless `LARP_PACK_SMALL_TAKEN=0`. Only the storage
@@ -548,11 +546,6 @@ fn eligible_slice(len: u64, readback: bool) -> Option<u64> {
     (!readback).then(|| slice_len(len)).flatten()
 }
 
-#[inline]
-fn card_mapped_supported(d3d12_gpu_upload: bool, verified_cvv_local_vram: bool) -> bool {
-    d3d12_gpu_upload || verified_cvv_local_vram
-}
-
 pub(crate) fn native_gpu_upload(device: &ID3D12Device) -> bool {
     let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
     // SAFETY: the device writes a feature record of the supplied type and size.
@@ -567,8 +560,7 @@ pub(crate) fn native_gpu_upload(device: &ID3D12Device) -> bool {
 }
 
 fn gpu_upload(host: &crate::host::Host) -> bool {
-    let d3d12 = native_gpu_upload(&host.device);
-    card_mapped_supported(d3d12, d3d12 || host.verified_cvv_local_vram())
+    host.native_gpu_upload()
 }
 
 static GROWTH: Mutex<()> = Mutex::new(());

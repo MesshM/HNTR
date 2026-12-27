@@ -1570,7 +1570,7 @@ fn split_execute_indirect_2688x1560_matches_across_all_w4_levers() {
     crate::titleviews::title_memory_view(region_base, REGION_LEN, 0x57A6_E201, 0);
 
     // Pin resolution to 2688x1560 where Tile16x16x4 = 4 * 168 * 98 = 65,856 > 65,535 -> exact 2 parts.
-    assert!(crate::dlss::live_sizes().is_none(), "isolated test expects no live DLSS override");
+    assert!(crate::upscaling::live_sizes().is_none(), "isolated test expects no live DLSS override");
     let prev_output = crate::indirect::swap_output_size(2688, 1560);
 
     struct Cleanup {

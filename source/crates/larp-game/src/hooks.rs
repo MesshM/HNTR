@@ -275,7 +275,7 @@ pub struct WatchedRings {
 /// The title's viewport records (`g_frame_viewports_q`), from which its
 /// post-processing pass takes the planes and the field of view it gives
 /// its upscaler: the camera of the frame being drawn, for frame generation
-/// (`larp_gpu::dlssfg`).
+/// (`larp_gpu::framegen`).
 #[derive(Debug, Clone, Copy)]
 pub struct Viewports {
     /// Offset in the image of the records, and the size of one.
@@ -364,7 +364,7 @@ pub struct RangeAllocator {
     pub unlock_fn: usize,
 }
 
-/// The title's pick of its upscaler (`LARP_UPSCALER`, `larp_gpu::dlss`).
+/// The title's pick of its upscaler (`LARP_UPSCALER`, `larp_gpu::upscaling`).
 #[derive(Debug, Clone, Copy)]
 pub struct UpscalerMode {
     /// Computes texture mip bias from the render and output widths.
@@ -2667,7 +2667,7 @@ pub struct VehFreeList {
 /// a copy the title has made by then: nothing is known to make a
 /// projection from it, and a value there other than the upscaler
 /// dispatch's has frame generation leave the frame out
-/// (`larp_gpu::dlssfg` `View::of`). Not found yet: where the picked camera,
+/// (`larp_gpu::framegen` `View::of`). Not found yet: where the picked camera,
 /// or its metadata, holds the field of view its frame is made from, on the
 /// camera thread; and whether on foot and at the wheel it is the same
 /// field (`larp_hle::vehicle` `seat` tells the two apart, while one of its

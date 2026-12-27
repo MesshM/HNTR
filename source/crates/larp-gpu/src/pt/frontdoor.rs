@@ -230,10 +230,7 @@ pub fn available() -> Result<(), &'static str> {
 
 /// Whether path tracing can be turned on now: [`available`], and DLSS Ray Reconstruction is ready.
 pub fn pickable() -> Result<(), &'static str> {
-    available()?;
-    let ready = crate::host::made_host().is_none()
-        || crate::upscaler::control::ready(crate::upscaler::control::DLSS_RR);
-    if ready { Ok(()) } else { Err(WITHOUT_RR) }
+    Err(WITHOUT_RR)
 }
 
 /// Whether path tracing, in any profile or as standalone GI, is asked for.
@@ -452,7 +449,7 @@ pub fn is_active() -> bool {
 
 /// The selected-lobe producer feeds native RR guides independently of PT.
 pub fn reads_material() -> bool {
-    (active() || crate::dlss::rr_denoising()) && crate::upscaler::reads_guides()
+    false
 }
 
 pub(crate) fn tracks_material() -> bool {
@@ -485,7 +482,7 @@ pub unsafe fn material(command: usize, m: Material, producer: Option<GuideStream
         || m.index > 1
         || m.ids[0] == 0
         || m.size.contains(&0)
-        || !crate::upscaler::reads_guides()
+        || true
     {
         MATERIAL_REFUSED.fetch_add(1, Relaxed);
         return false;
@@ -535,7 +532,6 @@ pub(super) unsafe fn store_material(
         drop(current);
         MATERIAL_REFUSED.fetch_add(1, Relaxed);
     }
-    crate::upscaler::native_guides_ready();
     true
 }
 
@@ -563,7 +559,7 @@ pub struct Light {
     pub ids: [usize; 4],
     pub handles: [u64; 2],
     pub scene: Option<SceneHandle>,
-    pub camera: crate::dlssfg::Camera,
+    pub camera: crate::framegen::Camera,
     pub jitter: [f32; 2],
     pub sun: Option<[f32; 3]>,
     pub sun_radiance: Option<[f32; 3]>,
@@ -586,7 +582,7 @@ pub fn wants_targets() -> bool {
 }
 
 pub fn wants_lighting() -> bool {
-    wants_targets() && (!active() || crate::upscaler::reads_guides())
+    wants_targets() && !active()
 }
 
 pub fn lighting_refused() {
@@ -772,7 +768,7 @@ pub unsafe fn lighting(command: usize, input: Light) -> bool {
         .unwrap_or([0.; 3]);
     let c = &input.camera;
     let Some(view) =
-        crate::dlssfg::View::of_parts(c, [c.near, c.far], c.fov_degrees.to_radians(), true)
+        crate::framegen::View::of_parts(c, [c.near, c.far], c.fov_degrees.to_radians(), true)
     else {
         record_refusal(Refusal::NoView);
         return false;

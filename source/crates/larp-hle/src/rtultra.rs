@@ -376,7 +376,7 @@ fn pane_cut_enabled(pane: usize) -> bool {
 }
 
 fn pane_wants_full_rate(pane: usize) -> bool {
-    pane_cut_enabled(pane) && larp_gpu::dlss::rr_requested()
+    pane_cut_enabled(pane) && false
 }
 
 pub fn panes_full_rate() -> [bool; PANES] {
@@ -391,7 +391,7 @@ pub fn pane_rate_pending(pane: usize) -> bool {
 
 pub fn pane_cut_runs(pane: usize) -> bool {
     pane_cut_enabled(pane)
-        && (!larp_gpu::dlss::rr_requested() || PANE_GRIDS[pane].load(Acquire) == PaneGrid::Full as u8)
+        && (!false || PANE_GRIDS[pane].load(Acquire) == PaneGrid::Full as u8)
 }
 
 pub fn follow_pane_rates() {
@@ -560,7 +560,7 @@ pub fn ask_reflection_rate(rate: Option<ReflectionRate>) -> Result<ReflectionRat
     let mut stock = STOCK_ROWS.lock().unwrap_or_else(|e| e.into_inner());
     let stock = stock.as_mut().ok_or("the reflection rate cannot be changed safely on this game build")?;
     stock.diag_rate = rate;
-    let rate = stock.desired_rate(larp_gpu::dlss::rr_requested());
+    let rate = stock.desired_rate(false);
     stage_reflection_rate(rate);
     Ok(rate)
 }
@@ -790,7 +790,7 @@ pub unsafe extern "C" fn on_sr_reset(_regs: *mut larp_loader::callhook::Regs) {
         }
         // The menu changes the upscaler without staging a rate. Follow the mode
         // latched for this reset without requesting another one.
-        let rr = larp_gpu::dlss::upscaler_mode() == larp_gpu::dlss::DLSS_RR;
+        let rr = false;
         take_reflection_rate(base, |stock| stock.desired_rate(rr));
         take_pane_rates(base);
         sync_upscale(base);
@@ -1449,7 +1449,7 @@ mod tests {
 
     #[test]
     fn never_cull_is_armed_at_boot_only_for_ray_reconstruction() {
-        use larp_gpu::dlss;
+        use larp_gpu::upscaling;
         const CHILD: &str = "LARP_TEST_BOOT_FULL_RATE";
         if std::env::var_os(CHILD).is_none() {
             for value in [None, Some("0"), Some("grid")] {
@@ -1469,11 +1469,11 @@ mod tests {
             Ok("grid") => [Some(false), Some(false)],
             _ => [None, Some(true)],
         };
-        for other in [None, Some(dlss::OWN), Some(dlss::DLSS), Some(dlss::FSR), Some(dlss::DITTO), Some(dlss::XESS)] {
-            dlss::ask_upscaler(other);
+        for other in [None, Some(upscaling::OWN), Some(upscaling::DLSS), Some(upscaling::FSR), Some(upscaling::DITTO), Some(upscaling::XESS)] {
+            upscaling::ask_upscaler(other);
             assert_eq!(boot_full_rate(), stock, "{other:?}");
         }
-        dlss::ask_upscaler(Some(dlss::DLSS_RR));
+        upscaling::ask_upscaler(Some(upscaling::DLSS_RR));
         assert_eq!(boot_full_rate(), rr);
     }
 
@@ -1712,9 +1712,9 @@ mod tests {
     }
 
     fn ray_reconstruction(on: bool) {
-        use larp_gpu::dlss;
-        dlss::ask_upscaler(Some(if on { dlss::DLSS_RR } else { dlss::OWN }));
-        assert_eq!(dlss::rr_requested(), on);
+        use larp_gpu::upscaling;
+        upscaling::ask_upscaler(Some(if on { upscaling::DLSS_RR } else { upscaling::OWN }));
+        assert_eq!(upscaling::rr_requested(), on);
     }
 
     const HALF_ROWS: [u32; 4] = [1, 1, 1, 0];
@@ -2011,7 +2011,7 @@ fn env_full_rate(rr_requested: bool) -> Option<bool> {
 }
 
 fn boot_full_rate() -> Option<bool> {
-    env_full_rate(larp_gpu::dlss::rr_requested())
+    env_full_rate(false)
 }
 
 /// The validated image already supplies the reset and destroy entry points.

@@ -432,22 +432,22 @@ unsafe extern "system" fn host_ffx_create_context(
     desc: *mut c_void,
     allocator: *const c_void,
 ) -> u32 {
-    larp_gpu::dlss::create_context(ctx.cast(), desc.cast(), allocator)
+    larp_gpu::upscaling::create_context(ctx.cast(), desc.cast(), allocator)
 }
 
 unsafe extern "system" fn host_ffx_destroy_context(
     ctx: *mut c_void,
     allocator: *const c_void,
 ) -> u32 {
-    larp_gpu::dlss::destroy_context(ctx.cast(), allocator)
+    larp_gpu::upscaling::destroy_context(ctx.cast(), allocator)
 }
 
 unsafe extern "system" fn host_ffx_dispatch(ctx: *mut c_void, desc: *const c_void) -> u32 {
-    larp_gpu::dlss::dispatch(ctx.cast(), desc.cast())
+    larp_gpu::upscaling::dispatch(ctx.cast(), desc.cast())
 }
 
 unsafe extern "system" fn host_ffx_query(ctx: *mut c_void, desc: *mut c_void) -> u32 {
-    larp_gpu::dlss::query(ctx.cast(), desc.cast())
+    larp_gpu::upscaling::query(ctx.cast(), desc.cast())
 }
 
 /// GDK device types decoded by the title from xsystem's ConsoleMode values.

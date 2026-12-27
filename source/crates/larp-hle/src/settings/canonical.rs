@@ -6,8 +6,8 @@ use super::lmb_config::{LmbDocument, LmbValue, game_setting_location};
 const GRAPHICS: &str = "graphics";
 const GAME: &str = "graphics.game";
 
-const FG_KEYS: [&str; 3] = ["frame_generator", "streamline", "xess_fg"];
-const LATENCY_KEYS: [&str; 2] = ["reflex", "frame_warp"];
+const FG_KEYS: [&str; 2] = ["frame_generator", "xess_fg"];
+const LATENCY_KEYS: [&str; 1] = ["frame_warp"];
 
 const GAME_ALIASES: &[(&str, &str, &str)] = &[
     ("upscaler_sharpening", "graphics", "sharpening"),
@@ -133,13 +133,7 @@ fn fold_group(base: &mut LmbDoc, doc: &LmbDocument, group: Group) {
             }
             base.remove(GRAPHICS, "latency_mode");
         }
-        Group::Upscaler => match doc.get_str(GRAPHICS, "upscaler").map(|v| v.trim().to_ascii_lowercase()) {
-            Some(upscaler) if upscaler == "dlss-rr" || upscaler == "dlss_rr" || upscaler == "dlss" => {
-                base.set(GRAPHICS, "upscaler", "dlss");
-                base.set(GRAPHICS, "ray_reconstruction", core::LmbValue::Bool(upscaler != "dlss"));
-            }
-            _ => copy(base, GRAPHICS, "upscaler"),
-        },
+        Group::Upscaler => copy(base, GRAPHICS, "upscaler"),
         Group::Tessellation => {
             copy(base, GRAPHICS, "tree_tessellation_enabled");
             base.remove(GRAPHICS, "tree_tessellation");
@@ -198,14 +192,6 @@ fn add_engine_keys(base: &LmbDoc, view: &mut LmbDocument) {
     let str = |s: &str| LmbValue::Str(s.to_owned());
     view.remove(GRAPHICS, "fg_backend");
     match token(base, GRAPHICS, "fg_backend").as_deref() {
-        Some("dlss_streamline" | "skodar") => {
-            view.set(GRAPHICS, "frame_generator", str("dlss"));
-            view.set(GRAPHICS, "streamline", str("on"));
-        }
-        Some("dlss_ngx") => {
-            view.set(GRAPHICS, "frame_generator", str("dlss"));
-            view.set(GRAPHICS, "streamline", str("off"));
-        }
         Some(backend @ ("fsr" | "xess" | "mvfg" | "off")) => {
             view.set(GRAPHICS, "frame_generator", str(backend))
         }
@@ -216,23 +202,10 @@ fn add_engine_keys(base: &LmbDoc, view: &mut LmbDocument) {
         view.set(GRAPHICS, "frame_generation", str(&multiplier));
     }
     view.remove(GRAPHICS, "latency_mode");
-    let latency = token(base, GRAPHICS, "latency_mode");
-    let (reflex, warp) = match latency.as_deref() {
-        Some("off") => (Some("off"), None),
-        Some("reflex") => (Some("on"), None),
-        Some("reflex_boost") => (Some("boost"), None),
-        Some("frame_warp") => (Some("on"), Some("on")),
-        _ => (None, None),
-    };
-    if let Some(reflex) = reflex {
-        view.set(GRAPHICS, "reflex", str(reflex));
-    }
-    if let Some(warp) = warp {
-        view.set(GRAPHICS, "frame_warp", str(warp));
-    }
-    if token(base, GRAPHICS, "upscaler").as_deref() == Some("dlss") {
-        let rr = base.get(GRAPHICS, "ray_reconstruction").and_then(core::LmbValue::as_bool).unwrap_or_else(registry_rr_default);
-        view.set(GRAPHICS, "upscaler", str(if rr { "dlss-rr" } else { "dlss" }));
+    match token(base, GRAPHICS, "latency_mode").as_deref() {
+        Some("frame_warp") => view.set(GRAPHICS, "frame_warp", str("on")),
+        Some("off") => view.set(GRAPHICS, "frame_warp", str("off")),
+        _ => {}
     }
     if let Some(value) = base.get(GRAPHICS, "tree_tessellation").and_then(to_engine) {
         view.set(GRAPHICS, "tree_tessellation_enabled", value);
@@ -254,14 +227,6 @@ fn add_engine_keys(base: &LmbDoc, view: &mut LmbDocument) {
     }
 }
 
-fn registry_rr_default() -> bool {
-    REGISTRY
-        .iter()
-        .find(|def| def.section == GRAPHICS && def.key == "ray_reconstruction")
-        .and_then(|def| core::parse_tolerant_bool(def.default))
-        .unwrap_or(false)
-}
-
 fn engine_game_value(key: &str, value: &core::LmbValue) -> Option<LmbValue> {
     let text = value.scalar_text()?.trim().to_ascii_lowercase();
     match (key, text.as_str()) {
@@ -276,13 +241,6 @@ fn engine_game_value(key: &str, value: &core::LmbValue) -> Option<LmbValue> {
 mod tests {
     use super::*;
     use crate::settings::lmb_config::set_game_setting;
-
-    #[test]
-    fn retired_skodar_backend_uses_streamline_dlss() {
-        let view = load("[graphics]\nfg_backend = 'skodar'\n");
-        assert_eq!(view.get_str(GRAPHICS, "frame_generator").as_deref(), Some("dlss"));
-        assert_eq!(view.get_str(GRAPHICS, "streamline").as_deref(), Some("on"));
-    }
 
     const CANONICAL: &str = r#"[meta]
 profile = "custom"

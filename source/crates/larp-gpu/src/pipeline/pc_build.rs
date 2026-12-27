@@ -38,7 +38,7 @@ pub(crate) struct PcPolicies {
 
 impl PcPolicies {
     pub(crate) fn current(mesh_shaders: bool) -> Self {
-        let (sampler, feature) = cache::live_policies(mesh_shaders, crate::nvapi::qualify_rt_positions);
+        let (sampler, feature) = cache::live_policies(mesh_shaders, || ());
         Self { sampler, feature }
     }
 }
@@ -442,7 +442,6 @@ pub(crate) fn stage(shader: &Arc<Shader>, pc: &PcCachedShader, meta: &PcPassPipe
         heap_structures: false,
         quad: false,
         layer_constants: None,
-        nvapi_extn_param: None,
         fallback: false,
         specialized: Some(Arc::new(made)),
         plan,
@@ -912,7 +911,7 @@ mod tests {
         assert!(made.translated().host.static_samplers.is_empty());
         assert!(!made.plan.needs_t252 && made.plan.flat_tables.is_empty() && made.plan.promo_cbvs.is_empty());
         assert!(made.plan.stores);
-        assert!(made.user_data.is_none() && made.root_cbvs.is_empty() && made.nvapi_extn_param.is_none());
+        assert!(made.user_data.is_none() && made.root_cbvs.is_empty());
     }
 
     #[test]

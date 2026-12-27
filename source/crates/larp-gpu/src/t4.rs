@@ -336,11 +336,9 @@ pub(crate) fn report() {
         async_blas_eligible_batches = async_blas.eligible_batches,
         async_blas_packets_recorded = async_blas.packets_recorded,
         async_blas_builds_offloaded = async_blas.builds_offloaded,
-        async_blas_nvapi_builds_offloaded = async_blas.nvapi_builds_offloaded,
         async_blas_reject_compaction = async_blas.reject_compaction,
         async_blas_reject_posts = async_blas.reject_posts,
         async_blas_reject_early_refused = async_blas.reject_early_refused,
-        async_blas_reject_nvapi = async_blas.reject_nvapi,
         "P78 / async BLAS build flight counters"
     );
 }
@@ -362,7 +360,6 @@ impl Queue {
                 Type: crate::queues::T4_COMPUTE_TYPE,
                 ..Default::default()
             })?;
-            let _ = crate::nvapi::notify_out_of_band_queue(&queue, crate::nvapi::OutOfBandQueue::Ignore);
             crate::host::name(&queue, || "T4 P78 compute queue".to_owned());
             let fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
             Ok(Self {
@@ -497,7 +494,6 @@ pub(crate) struct Build<'a> {
     pub(crate) scratch_bytes: u64,
     pub(crate) result_bytes: u64,
     pub(crate) snapshot: Option<&'a Snapshot>,
-    pub(crate) nvapi_triangles: bool,
 }
 
 struct Recording {
@@ -539,14 +535,7 @@ impl Recording {
                 {
                     crate::barriers::t4_order_builds(&self.list);
                 }
-                if build.nvapi_triangles {
-                    if !crate::nvapi::build_blas_ex(&self.list, &desc, None) {
-                        let _ = self.list.Close();
-                        return Err(Reject::BuildEffects);
-                    }
-                } else {
-                    self.list.BuildRaytracingAccelerationStructure(&desc, None);
-                }
+                self.list.BuildRaytracingAccelerationStructure(&desc, None);
             }
             crate::barriers::t4_order_builds(&self.list);
             self.list.ResourceBarrier(&[crate::host::transition(scratch, uav, common)]);
@@ -790,8 +779,8 @@ mod tests {
             ..Default::default()
         });
         let packet = Packet::record(host, &[
-            Build { desc: &blas, scratch_bytes: blas_sizes.ScratchDataSizeInBytes, result_bytes: blas_sizes.ResultDataMaxSizeInBytes, snapshot: None, nvapi_triangles: false },
-            Build { desc: &tlas, scratch_bytes: tlas_sizes.ScratchDataSizeInBytes, result_bytes: tlas_sizes.ResultDataMaxSizeInBytes, snapshot: Some(&snapshot), nvapi_triangles: false },
+            Build { desc: &blas, scratch_bytes: blas_sizes.ScratchDataSizeInBytes, result_bytes: blas_sizes.ResultDataMaxSizeInBytes, snapshot: None },
+            Build { desc: &tlas, scratch_bytes: tlas_sizes.ScratchDataSizeInBytes, result_bytes: tlas_sizes.ResultDataMaxSizeInBytes, snapshot: Some(&snapshot) },
         ]).expect("record paired BLAS/TLAS packet");
         unsafe {
             assert_eq!(packet.direct.GetType(), D3D12_COMMAND_LIST_TYPE_DIRECT);

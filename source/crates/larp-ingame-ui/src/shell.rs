@@ -699,7 +699,7 @@ impl OverlayShell {
             self.hint.show(ToastKind::BootHint, t, HINT_SECONDS);
             host.trigger_toast(ToastKind::BootHint);
         }
-        for id in [SettingId::PathTracing, SettingId::StandaloneRtao] {
+        for id in [SettingId::StandaloneRtao] {
             self.held[id.index()] = host.held_reason(id);
         }
         self.poll_bundle(t, host);
@@ -1017,16 +1017,8 @@ impl OverlayShell {
             self.close_sheet(t);
         }
         match id {
-            SettingId::PathTracing if v != value::PT_OFF => self.adopt_from_host(
-                &[SettingId::Upscaler, SettingId::RayReconstruction, SettingId::RtQuality, SettingId::RtGiUltra],
-                host,
-            ),
-            SettingId::Upscaler | SettingId::RayReconstruction | SettingId::RtGiUltra => {
-                self.adopt_from_host(&[SettingId::PathTracing], host);
-            }
             _ => {}
         }
-        self.refresh_linked(id, live, host);
         self.refresh_preset(id, host);
         if id == SettingId::RawTweaks && self.found.is_some() {
             self.found = self.search();
@@ -1055,33 +1047,6 @@ impl OverlayShell {
             self.clamp_focus(t, false);
         }
         Ok(true)
-    }
-
-    fn adopt_from_host(&mut self, coupled: &[SettingId], host: &dyn OverlayHost) {
-        for &id in coupled {
-            let Some(v) = host.current(id) else { continue };
-            self.settings.set(id, v);
-            let when = host.timing(id);
-            self.effective[id.index()] = when;
-            if when != When::Start {
-                self.restart.mark_applied(id, v);
-            }
-        }
-    }
-
-    fn refresh_linked(&mut self, id: SettingId, live: bool, host: &mut dyn OverlayHost) {
-        let partner = match id {
-            SettingId::Upscaler => SettingId::RayReconstruction,
-            SettingId::RayReconstruction => SettingId::Upscaler,
-            _ => return,
-        };
-        let Some(v) = host.current(partner) else {
-            return;
-        };
-        self.settings.set(partner, v);
-        if live {
-            self.restart.mark_applied(partner, v);
-        }
     }
 
     fn refresh_preset(&mut self, id: SettingId, host: &dyn OverlayHost) {
@@ -1806,7 +1771,7 @@ mod tests {
     use crate::input::{InputKind, Key, PadButton, PadFamily, Verdict};
     use crate::showcase::{RecordingHost, display_4k};
     use crate::truth::Status;
-    use larp_settings_core::pipeline::{GpuVendor, NvidiaArch, PipelineIntent, SystemCaps};
+    use larp_settings_core::pipeline::{FgMultiplier, PipelineIntent, SystemCaps};
     use larp_ui::primitives::{Kind, Rect, Shape};
 
     const SPEC: OutputSpec = OutputSpec::new(1920, 1080, 1);
@@ -2159,31 +2124,8 @@ mod tests {
     }
 
     #[test]
-    fn leaving_a_path_tracing_prerequisite_shows_path_tracing_off_with_nothing_pending() {
-        for (id, off) in [
-            (SettingId::Upscaler, value::UPSCALER_OFF),
-            (SettingId::RayReconstruction, value::OFF),
-            (SettingId::RtGiUltra, value::OFF),
-        ] {
-            let on = Rig::quiet_boot()
-                .with(SettingId::Upscaler, value::UPSCALER_DLSS)
-                .with(SettingId::RayReconstruction, value::ON)
-                .with(SettingId::RtGiUltra, value::ON)
-                .with(SettingId::PathTracing, value::PT_FULL);
-            let mut r = Rig::new(on);
-            r.open_settled();
-            r.host.holds.push((SettingId::PathTracing, value::PT_OFF));
-            r.shell.write(id, off, false, r.t, &mut r.host).unwrap();
-            assert_eq!(r.shell.settings().get(SettingId::PathTracing), value::PT_OFF, "{id:?}");
-            assert_eq!(r.shell.effective(SettingId::PathTracing), When::Reset, "{id:?}");
-            assert_eq!(r.shell.restart.applied().get(SettingId::PathTracing), value::PT_OFF, "{id:?}");
-            assert!(r.shell.pending_restart().is_empty(), "{id:?}: {:?}", r.shell.pending_restart());
-        }
-    }
-
-    #[test]
     fn a_choice_that_is_not_running_shows_why_until_it_runs() {
-        for (id, v) in [(SettingId::PathTracing, value::PT_FULL), (SettingId::StandaloneRtao, value::ON)] {
+        for (id, v) in [(SettingId::StandaloneRtao, value::ON)] {
             let mut r = Rig::new(Rig::quiet_boot().with(id, v));
             r.open_settled();
             assert_eq!(r.shell.view().held[id.index()], None);
@@ -2225,24 +2167,6 @@ mod tests {
             assert_eq!(others().map(|id| r.shell.settings().get(id)).collect::<Vec<_>>(), before);
             assert!(r.shell.pending_restart().is_empty(), "{:?}", r.shell.pending_restart());
         }
-    }
-
-    #[test]
-    fn turning_path_tracing_on_adopts_its_prerequisites_without_a_restart_banner() {
-        let mut r = Rig::quiet();
-        r.open_settled();
-        r.host.holds.extend([
-            (SettingId::Upscaler, value::UPSCALER_DLSS),
-            (SettingId::RayReconstruction, value::ON),
-            (SettingId::RtQuality, value::RT_CRISP),
-            (SettingId::RtGiUltra, value::ON),
-        ]);
-        r.shell.write(SettingId::PathTracing, value::PT_LITE, false, r.t, &mut r.host).unwrap();
-        for id in [SettingId::RayReconstruction, SettingId::RtGiUltra] {
-            assert!(r.shell.settings().is_on(id), "{id:?}");
-        }
-        assert_eq!(r.shell.settings().get(SettingId::RtQuality), value::RT_CRISP);
-        assert!(r.shell.pending_restart().is_empty(), "{:?}", r.shell.pending_restart());
     }
 
     #[test]
@@ -2781,23 +2705,23 @@ mod tests {
     #[test]
     fn auto_fix_repairs_flashes_and_undo_restores_through_the_host() {
         let boot = Rig::quiet_boot()
-            .with(SettingId::RayReconstruction, value::ON)
-            .with(SettingId::Upscaler, 1);
+            .with(SettingId::Upscaler, value::UPSCALER_OFF)
+            .with(SettingId::FrameGen, value::FG_2X);
         let mut r = Rig::new(boot);
         r.key(Key::F10);
-        assert_eq!(r.shell.truth().first().map(|(f, _)| f), Some(Feature::RayReconstruction));
+        assert_eq!(r.shell.truth().first().map(|(f, _)| f), Some(Feature::FrameGen));
         r.key(Key::X);
         assert!(r.shell.truth().is_empty());
-        assert_eq!(r.shell.settings().get(SettingId::Upscaler), value::UPSCALER_DLSS);
-        assert_eq!(r.shell.settings().get(SettingId::RayReconstruction), value::ON);
-        assert!(r.shell.flash_level(SettingId::Upscaler) > 0.99);
+        assert_eq!(r.shell.settings().get(SettingId::Upscaler), value::UPSCALER_OFF);
+        assert_eq!(r.shell.settings().get(SettingId::FrameGen), value::FG_OFF);
+        assert!(r.shell.flash_level(SettingId::FrameGen) > 0.99);
         assert!(r.shell.undo_available());
         assert_eq!(r.host.toasts, vec![ToastKind::AutoFixed]);
         r.advance(0.5);
-        assert!(r.shell.flash_level(SettingId::Upscaler) < 0.3);
+        assert!(r.shell.flash_level(SettingId::FrameGen) < 0.3);
         r.key(Key::X);
-        assert_eq!(r.shell.truth().first().map(|(f, _)| f), Some(Feature::RayReconstruction));
-        assert_eq!(r.host.undone, vec![vec![(SettingId::Upscaler, 1)]]);
+        assert_eq!(r.shell.truth().first().map(|(f, _)| f), Some(Feature::FrameGen));
+        assert_eq!(r.host.undone, vec![vec![(SettingId::FrameGen, value::FG_2X)]]);
         assert_eq!(r.host.toasts, vec![ToastKind::AutoFixed, ToastKind::Undone]);
         assert!(!r.shell.undo_available());
     }
@@ -2805,11 +2729,11 @@ mod tests {
     #[test]
     fn auto_fix_clears_every_blocked_feature_in_one_press() {
         let boot = Rig::quiet_boot()
-            .with(SettingId::RayReconstruction, value::ON)
-            .with(SettingId::Upscaler, 1)
+            .with(SettingId::Upscaler, value::UPSCALER_OFF)
+            .with(SettingId::FrameGen, value::FG_2X)
             .with(SettingId::Hdr, value::ON);
         let mut r = Rig::new(boot);
-        r.host.caps = Some(SystemCaps { hdr_capable: false, ..crate::showcase::rtx_50_caps() });
+        r.host.caps = Some(SystemCaps { hdr_capable: false, ..crate::showcase::full_caps() });
         r.key(Key::F10);
         assert_eq!(r.shell.truth().count(), 2);
         r.key(Key::X);
@@ -2826,7 +2750,7 @@ mod tests {
             .with(SettingId::Vsync, value::ON)
             .with(SettingId::FrameGen, value::FG_3X);
         let mut r = Rig::new(boot);
-        r.host.caps = Some(SystemCaps { refresh_hz: Some(60), ..crate::showcase::rtx_50_caps() });
+        r.host.caps = Some(SystemCaps { refresh_hz: Some(60), ..crate::showcase::full_caps() });
         r.open_settled();
         let truth = r.shell.truth();
         assert!(matches!(truth.status(Feature::FrameGen), Status::Adjusted(_)), "{truth:?}");
@@ -2842,8 +2766,8 @@ mod tests {
     #[test]
     fn without_a_host_pipeline_no_feature_is_flagged() {
         let boot = Rig::quiet_boot()
-            .with(SettingId::RayReconstruction, value::ON)
-            .with(SettingId::Upscaler, 1);
+            .with(SettingId::Upscaler, value::UPSCALER_OFF)
+            .with(SettingId::FrameGen, value::FG_2X);
         let mut r = Rig::new(boot);
         r.host.no_pipeline = true;
         r.key(Key::F10);
@@ -2855,16 +2779,14 @@ mod tests {
     #[test]
     fn a_locked_row_keeps_its_feature_flagged_but_offers_no_fix() {
         let boot = Rig::quiet_boot()
-            .with(SettingId::RayReconstruction, value::ON)
-            .with(SettingId::Upscaler, 1)
-            .with(SettingId::Reflex, 0);
+            .with(SettingId::Upscaler, value::UPSCALER_OFF)
+            .with(SettingId::FrameGen, value::FG_2X);
         let mut r = Rig::new(boot);
-        r.host.caps = Some(SystemCaps { gpu_vendor: GpuVendor::Amd, nvidia_arch: NvidiaArch::None, ..crate::showcase::rtx_50_caps() });
-        r.host.fixed = vec![SettingId::RayReconstruction];
-        r.host.intent = Some(PipelineIntent { ray_reconstruction: true, ..PipelineIntent::default() });
+        r.host.fixed = vec![SettingId::FrameGen];
+        r.host.intent = Some(PipelineIntent { fg_multiplier: FgMultiplier::X2, ..PipelineIntent::default() });
         r.key(Key::F10);
         let truth = r.shell.truth();
-        assert!(matches!(truth.status(Feature::RayReconstruction), Status::Blocked { fix: None, .. }), "{truth:?}");
+        assert!(matches!(truth.status(Feature::FrameGen), Status::Blocked { fix: None, .. }), "{truth:?}");
         r.key(Key::X);
         assert_eq!(r.shell.settings(), &boot);
     }
@@ -2897,8 +2819,8 @@ mod tests {
     #[test]
     fn closing_the_sheet_hides_undo_and_x_reaches_the_game() {
         let boot = Rig::quiet_boot()
-            .with(SettingId::RayReconstruction, value::ON)
-            .with(SettingId::Upscaler, 1);
+            .with(SettingId::Upscaler, value::UPSCALER_OFF)
+            .with(SettingId::FrameGen, value::FG_2X);
         let mut r = Rig::new(boot);
         r.key(Key::F10);
         r.key(Key::X);
@@ -2909,7 +2831,7 @@ mod tests {
         assert!(!r.shell.view().undo_live);
         assert_eq!(r.key(Key::X), Verdict::Pass);
         assert!(r.host.undone.is_empty());
-        assert_eq!(r.shell.settings().get(SettingId::Upscaler), value::UPSCALER_DLSS);
+        assert_eq!(r.shell.settings().get(SettingId::FrameGen), value::FG_OFF);
     }
 
     #[test]
@@ -2990,18 +2912,18 @@ mod tests {
     #[test]
     fn a_failed_auto_fix_keeps_the_conflict_and_offers_no_undo() {
         let boot = Rig::quiet_boot()
-            .with(SettingId::RayReconstruction, value::ON)
-            .with(SettingId::Upscaler, 1);
+            .with(SettingId::Upscaler, value::UPSCALER_OFF)
+            .with(SettingId::FrameGen, value::FG_2X);
         let mut r = Rig::new(boot);
-        r.host.fail_apply = Some(SettingId::Upscaler);
+        r.host.fail_apply = Some(SettingId::FrameGen);
         r.key(Key::F10);
         r.key(Key::X);
-        assert_eq!(r.shell.truth().first().map(|(f, _)| f), Some(Feature::RayReconstruction));
+        assert_eq!(r.shell.truth().first().map(|(f, _)| f), Some(Feature::FrameGen));
         assert!(!r.shell.undo_available());
         assert!(r.host.persisted.is_empty());
         assert_eq!(
             r.host.toasts,
-            vec![ToastKind::ApplyFailed(SettingId::Upscaler)]
+            vec![ToastKind::ApplyFailed(SettingId::FrameGen)]
         );
     }
 
@@ -3102,7 +3024,7 @@ mod tests {
             SLOT_MIDDLE | SLOT_CORNER
         );
         let shown = r.packet.stamp();
-        let id = SettingId::Reflex;
+        let id = SettingId::FrameGen;
         let at = r.hit_center(node::ROW_BASE + id.index() as u32, Some(Part::StepRight));
         let before = *r.shell.settings();
         let focus = r.shell.focused();
@@ -3128,7 +3050,7 @@ mod tests {
         let cases = [
             (
                 SettingId::Upscaler,
-                value::UPSCALER_DLSS,
+                value::UPSCALER_FSR,
                 [(Arrow::Right, 1), (Arrow::Left, 0), (Arrow::Left, 0)],
             ),
             (
@@ -3143,7 +3065,7 @@ mod tests {
                 let mut r = Rig::with_spec(Rig::quiet_boot().with(id, start), spec);
                 r.open_settled();
                 r.shell.set_tab(id.spec().home, r.t);
-                r.focus(SettingId::Reflex);
+                r.focus(SettingId::FrameGen);
                 r.build();
                 let stamp = r.packet.stamp();
                 let label = r.row_hit(id, Part::Label);
@@ -3154,7 +3076,7 @@ mod tests {
                 assert_eq!(r.shell.focused(), Some(id), "{spec:?} {id:?} label");
                 assert_eq!(r.shell.settings(), &before);
                 assert_eq!(r.host.calls(), calls);
-                r.focus(SettingId::Reflex);
+                r.focus(SettingId::FrameGen);
                 r.build();
                 let stamp = r.packet.stamp();
                 r.click(((lx + rx) * 0.5, cy), stamp);
@@ -3485,22 +3407,6 @@ mod tests {
         r.key(Key::Right);
         assert_eq!(r.host.applied.last(), Some(&(glyphs, 1, When::Start)));
         assert!(r.shell.pending_restart().contains(glyphs));
-    }
-
-    #[test]
-    fn leaving_dlss_rr_refreshes_the_ray_reconstruction_row_from_the_host() {
-        let boot = Rig::quiet_boot().with(SettingId::RayReconstruction, value::ON);
-        let mut r = Rig::new(boot);
-        r.host.holds = vec![(SettingId::RayReconstruction, value::OFF)];
-        r.key(Key::F10);
-        r.shell.set_tab(Tab::Graphics, r.t);
-        r.focus(SettingId::Upscaler);
-        r.key(Key::Right);
-        assert_eq!(r.shell.settings().get(SettingId::Upscaler), 1);
-        assert_eq!(r.shell.settings().get(SettingId::RayReconstruction), value::OFF);
-        assert!(r.shell.truth().is_empty());
-        assert!(r.shell.pending_restart().is_empty());
-        assert!(r.host.applied.iter().all(|w| w.0 != SettingId::RayReconstruction));
     }
 
     #[test]
@@ -3939,8 +3845,8 @@ mod tests {
     #[test]
     fn rows_that_overflow_scroll_to_keep_the_focused_one_whole() {
         let boot = Rig::quiet_boot()
-            .with(SettingId::RayReconstruction, value::ON)
-            .with(SettingId::Upscaler, 1);
+            .with(SettingId::Upscaler, value::UPSCALER_OFF)
+            .with(SettingId::FrameGen, value::FG_2X);
         let mut r = Rig::new(boot);
         r.open_settled();
         assert!(!r.shell.truth().is_empty());
@@ -3971,20 +3877,7 @@ mod tests {
     }
 
     #[test]
-    fn v070_exit_game_clamped_and_dlss_rr_dimming_work_in_quick_panel() {
-        use crate::settings::row_disabled_reason;
-
-        // DLSS-RR dimming: RrMode disabled when not RR, DlssPreset disabled under RR.
-        let mut s = Settings::defaults();
-        s.set(SettingId::Upscaler, value::UPSCALER_DLSS);
-        s.set(SettingId::RayReconstruction, value::OFF);
-        assert_eq!(row_disabled_reason(&s, SettingId::RrMode), Some("Needs DLSS RR"));
-        assert_eq!(row_disabled_reason(&s, SettingId::DlssPreset), None);
-
-        s.set(SettingId::Upscaler, value::UPSCALER_DLSS_RR);
-        assert_eq!(row_disabled_reason(&s, SettingId::RrMode), None);
-        assert_eq!(row_disabled_reason(&s, SettingId::DlssPreset), Some("DLSS only"));
-
+    fn v070_exit_game_and_clamped_rows_work_in_quick_panel() {
         // Clamped bitmask propagated from host to view, and Exit Game activates host.exit_game().
         let mut r = Rig::quiet();
         r.host.clamped = vec![SettingId::RtQuality];

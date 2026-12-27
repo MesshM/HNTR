@@ -108,471 +108,77 @@ fn slash_search_obeys_surface_and_raw_visibility() {
     );
 }
 
-fn hardware() -> [SystemCaps; 6] {
-    let template = SystemCaps {
-        gpu_vendor: GpuVendor::Nvidia,
-        nvidia_arch: NvidiaArch::Blackwell50,
-        vram_mib: 32768,
-        hags_enabled: true,
-        has_streamline_dll: true,
-        has_dlssg_dll: true,
-        has_mfg_unlocker_dll: true,
-        has_sm86_fg_dll: true,
+fn hardware() -> [SystemCaps; 2] {
+    let full = SystemCaps {
+        vram_mib: 16384,
         has_xess_fg_dll: true,
-        has_dlss5_fp8: true,
-        has_dlss5_fp16: true,
         hdr_capable: true,
         vrr_capable: true,
         refresh_hz: Some(144),
     };
-    [
-        template, // RTX 5090
-        SystemCaps {
-            nvidia_arch: NvidiaArch::Ada40,
-            vram_mib: 16384,
-            ..template
-        }, // RTX 4080
-        SystemCaps {
-            nvidia_arch: NvidiaArch::Ampere30,
-            vram_mib: 8192,
-            ..template
-        }, // RTX 3070
-        SystemCaps {
-            nvidia_arch: NvidiaArch::Turing20,
-            vram_mib: 8192,
-            ..template
-        }, // RTX 2070
-        SystemCaps {
-            gpu_vendor: GpuVendor::Amd,
-            nvidia_arch: NvidiaArch::None,
-            vram_mib: 16384,
-            ..template
-        }, // RX 9070 XT
-        SystemCaps {
-            gpu_vendor: GpuVendor::Intel,
-            nvidia_arch: NvidiaArch::None,
-            vram_mib: 12288,
-            ..template
-        }, // Arc B580
-    ]
+    [full, SystemCaps { vram_mib: 8192, has_xess_fg_dll: false, hdr_capable: false, ..full }]
 }
 
-fn features(pipeline: &EffectivePipeline) -> [&FeatureTruth; 9] {
-    [
-        &pipeline.upscaler,
-        &pipeline.ray_reconstruction,
-        &pipeline.frame_gen,
-        &pipeline.mfg_unlocker,
-        &pipeline.sm86_fg,
-        &pipeline.dlss5_nr,
-        &pipeline.latency,
-        &pipeline.frame_warp,
-        &pipeline.hdr,
-    ]
+fn features(pipeline: &EffectivePipeline) -> [&FeatureTruth; 4] {
+    [&pipeline.upscaler, &pipeline.frame_gen, &pipeline.frame_warp, &pipeline.hdr]
 }
 
 #[test]
 fn exhaustive_pipeline_matrix_has_no_silent_noops_or_broken_fixes() {
-    let upscalers = [
-        Upscaler::Off,
-        Upscaler::Dlss,
-        Upscaler::Fsr,
-        Upscaler::DittoSr,
-        Upscaler::Xess,
-    ];
-    let backends = [
-        FgBackend::Auto,
-        FgBackend::Off,
-        FgBackend::DlssStreamline,
-        FgBackend::DlssNgx,
-        FgBackend::Fsr,
-        FgBackend::Xess,
-        FgBackend::Mvfg,
-    ];
-    let multipliers = [
-        FgMultiplier::Off,
-        FgMultiplier::X2,
-        FgMultiplier::X3,
-        FgMultiplier::X4,
-        FgMultiplier::X5,
-        FgMultiplier::X6,
-    ];
-    let modes = [
-        LatencyMode::Off,
-        LatencyMode::Reflex,
-        LatencyMode::ReflexBoost,
-        LatencyMode::FrameWarp,
-    ];
     let mut intent = PipelineIntent::default();
-    let mut states = 0;
-    let mut fixes = 0;
-    let mut sm86_states = 0;
-    for hardware in hardware() {
-        for mask in [0b1111111, 0b0000000, 0b1011000] {
-            let caps = SystemCaps {
-                has_streamline_dll: mask & 1 != 0,
-                has_dlssg_dll: mask & 2 != 0,
-                has_mfg_unlocker_dll: mask & 4 != 0,
-                has_xess_fg_dll: mask & 8 != 0,
-                has_dlss5_fp8: mask & 16 != 0,
-                has_dlss5_fp16: mask & 32 != 0,
-                has_sm86_fg_dll: mask & 64 != 0,
-                ..hardware
-            };
-            for upscaler in upscalers {
-                intent.upscaler = upscaler;
-                for rr in [false, true] {
-                    intent.ray_reconstruction = rr;
-                    for backend in backends {
+    let (mut states, mut fixes) = (0, 0);
+    for caps in hardware() {
+        for upscaler in [Upscaler::Off, Upscaler::Fsr, Upscaler::DittoSr, Upscaler::Xess] {
+            for backend in [FgBackend::Auto, FgBackend::Off, FgBackend::Fsr, FgBackend::Xess, FgBackend::Mvfg] {
+                for mult in ["off", "2x", "3x", "4x", "5x", "6x"].map(|m| FgMultiplier::from_token(m).unwrap()) {
+                    for (warp, with_fg, vsync, hdr) in
+                        (0..16).map(|bits| (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0))
+                    {
+                        intent.upscaler = upscaler;
                         intent.fg_backend = backend;
-                        for mult in multipliers {
-                            intent.fg_multiplier = mult;
-                            for mode in modes {
-                                intent.latency_mode = mode;
-                                for nr in [false, true] {
-                                    intent.dlss_nr = nr;
-                                    // Rotate independent knobs across the full cross product above.
-                                    intent.mfg_unlocker =
-                                        [MfgUnlocker::Auto, MfgUnlocker::Off, MfgUnlocker::On]
-                                            [states % 3];
-                                    intent.dlss_nr_build =
-                                        [DlssNrBuild::Auto, DlssNrBuild::Fp8, DlssNrBuild::Fp16]
-                                            [(states / 11) % 3];
-                                    intent.frame_warp_with_fg = states % 5 == 0;
-                                    intent.vsync = states % 9 == 0;
-                                    intent.sm86_fg = states % 13 < 6;
-                                    intent.sm86_fg_engine =
-                                        [Sm86FgEngine::Xess, Sm86FgEngine::Dlss][(states / 13) % 2];
-                                    intent.frame_rate = if states % 7 == 0 { 60 } else { 0 };
-                                    let pipeline = resolve_pipeline(&intent, &caps);
-                                    for (index, truth) in
-                                        features(&pipeline).into_iter().enumerate()
-                                    {
-                                        if truth.requested != "off" && truth.effective == "off" {
-                                            assert!(
-                                                matches!(&truth.status, FeatureStatus::Blocked { reason, .. } if !reason.is_empty()),
-                                                "{intent:?} {caps:?} {truth:?}"
-                                            );
-                                        }
-                                        if let FeatureStatus::Blocked { fix: Some(fix), .. } =
-                                            &truth.status
-                                        {
-                                            fixes += 1;
-                                            let mut repaired = intent.clone();
-                                            apply_fix(&mut repaired, fix);
-                                            let pipeline_after_fix =
-                                                resolve_pipeline(&repaired, &caps);
-                                            let fixed = features(&pipeline_after_fix)[index];
-                                            assert!(
-                                                !matches!(
-                                                    fixed.status,
-                                                    FeatureStatus::Blocked { .. }
-                                                ),
-                                                "{intent:?} {caps:?} {truth:?} still blocked: {fixed:?}"
-                                            );
-                                        }
-                                    }
-                                    assert!(
-                                        pipeline.ray_reconstruction.effective == "off"
-                                            || pipeline.upscaler.effective == "dlss"
-                                    );
-                                    assert!(
-                                        pipeline.dlss5_nr.effective == "off"
-                                            || pipeline.upscaler.effective == "dlss"
-                                    );
-                                    assert!(
-                                        pipeline.dlss5_nr.effective != "fp8"
-                                            || caps.nvidia_arch == NvidiaArch::Blackwell50
-                                                && caps.has_dlss5_fp8
-                                    );
-                                    assert!(
-                                        pipeline.dlss5_nr.effective != "fp16"
-                                            || caps.has_dlss5_fp16
-                                    );
-                                    assert!(
-                                        pipeline.frame_warp.effective == "off"
-                                            || pipeline.fg_backend == FgBackend::Off
-                                            || intent.frame_warp_with_fg
-                                    );
-                                    if backend == FgBackend::DlssStreamline {
-                                        assert!(matches!(
-                                            pipeline.fg_backend,
-                                            FgBackend::Off | FgBackend::DlssStreamline
-                                        ));
-                                        if !caps.has_streamline_dll
-                                            || !caps.has_dlssg_dll
-                                            || caps.gpu_vendor != GpuVendor::Nvidia
-                                        {
-                                            assert_eq!(pipeline.fg_backend, FgBackend::Off);
-                                        }
-                                    }
-                                    if matches!(
-                                        pipeline.fg_backend,
-                                        FgBackend::DlssStreamline | FgBackend::DlssNgx
-                                    ) {
-                                        assert!(matches!(
-                                            pipeline.latency.effective.as_str(),
-                                            "reflex" | "reflex_boost"
-                                        ));
-                                    }
-                                    if pipeline.sm86_fg.effective == "on" {
-                                        assert!(intent.sm86_fg);
-                                        assert_eq!(pipeline.fg_backend, FgBackend::DlssStreamline);
-                                        assert_eq!(pipeline.mfg_unlocker.effective, "off");
-                                        assert!(caps.has_sm86_fg_dll && caps.has_streamline_dll);
-                                        assert!(mode != LatencyMode::FrameWarp || intent.frame_warp_with_fg);
-                                        assert!(
-                                            intent.sm86_fg_engine == Sm86FgEngine::Dlss
-                                                || pipeline.fg_multiplier.factor() <= 4
-                                        );
-                                        sm86_states += 1;
-                                    }
-                                    if pipeline.mfg_unlocker.effective == "on" {
-                                        assert_eq!(pipeline.fg_backend, FgBackend::DlssStreamline);
-                                        let minimum = match caps.nvidia_arch {
-                                            NvidiaArch::Ada40 => 3,
-                                            NvidiaArch::Ampere30 | NvidiaArch::Turing20 => 2,
-                                            arch => panic!("unexpected unlocker architecture: {arch:?}"),
-                                        };
-                                        assert!(pipeline.fg_multiplier.factor() >= minimum);
-                                        assert_ne!(mode, LatencyMode::FrameWarp);
-                                        assert!(caps.has_mfg_unlocker_dll);
-                                    }
-                                    states += 1;
-                                }
+                        intent.fg_multiplier = mult;
+                        intent.latency_mode = if warp { LatencyMode::FrameWarp } else { LatencyMode::Off };
+                        (intent.frame_warp_with_fg, intent.vsync, intent.hdr) = (with_fg, vsync, hdr);
+                        intent.frame_rate = if states % 7 == 0 { 60 } else { 0 };
+                        let caps = SystemCaps { refresh_hz: caps.refresh_hz.filter(|_| states % 3 == 0), ..caps };
+                        let pipeline = resolve_pipeline(&intent, &caps);
+                        for (index, truth) in features(&pipeline).into_iter().enumerate() {
+                            if truth.requested != "off" && truth.effective == "off" {
+                                assert!(
+                                    matches!(&truth.status, FeatureStatus::Blocked { reason, .. } if !reason.is_empty()),
+                                    "{intent:?} {caps:?} {truth:?}"
+                                );
+                            }
+                            if let FeatureStatus::Blocked { fix: Some(fix), .. } = &truth.status {
+                                fixes += 1;
+                                let mut repaired = intent.clone();
+                                apply_fix(&mut repaired, fix);
+                                let after = resolve_pipeline(&repaired, &caps);
+                                assert!(
+                                    !matches!(features(&after)[index].status, FeatureStatus::Blocked { .. }),
+                                    "{intent:?} {caps:?} {truth:?} still blocked"
+                                );
                             }
                         }
+                        assert!(
+                            pipeline.frame_warp.effective == "off" || pipeline.fg_backend == FgBackend::Off || with_fg
+                        );
+                        assert!(pipeline.fg_backend != FgBackend::Xess || caps.has_xess_fg_dll);
+                        assert!(pipeline.fg_backend != FgBackend::Fsr || pipeline.fg_multiplier.factor() <= 2);
+                        states += 1;
                     }
                 }
             }
         }
     }
-    assert_eq!(states, 60_480);
-    assert!(fixes > 10_000);
-    assert!(sm86_states > 0);
-}
-
-fn sm86_intent(engine: &str, multiplier: &str) -> PipelineIntent {
-    PipelineIntent::from_lmb(&LmbDoc::parse(&format!(
-        "[graphics]\nupscaler = 'dlss'\nfg_backend = 'auto'\nfg_multiplier = '{multiplier}'\nsm86_fg = 'on'\nsm86_fg_engine = '{engine}'\n"
-    )))
-}
-
-#[test]
-fn sm86_is_off_by_default_and_changes_nothing_until_it_is_turned_on() {
-    let intent = PipelineIntent::default();
-    assert!(!intent.sm86_fg && !intent.sm86_fg_hud);
-    assert_eq!(intent.sm86_fg_engine, Sm86FgEngine::Xess);
-    for caps in hardware() {
-        for multiplier in [FgMultiplier::Off, FgMultiplier::X2, FgMultiplier::X6] {
-            let intent = PipelineIntent { fg_multiplier: multiplier, ..PipelineIntent::default() };
-            let installed = resolve_pipeline(&intent, &caps);
-            let missing = resolve_pipeline(&intent, &SystemCaps { has_sm86_fg_dll: false, ..caps });
-            assert_eq!(installed, missing);
-            assert_eq!(installed.sm86_fg.status, FeatureStatus::Off);
-            assert!(!installed.format_boot_receipt().contains("SM86"));
-        }
-    }
-}
-
-#[test]
-fn sm86_unlocks_every_rtx_generation_and_caps_only_the_xess_engine() {
-    for caps in &hardware()[..4] {
-        let caps = SystemCaps { has_mfg_unlocker_dll: false, ..*caps };
-        for (engine, requested, expected) in [
-            ("xess", "2x", FgMultiplier::X2),
-            ("xess", "3x", FgMultiplier::X3),
-            ("xess", "4x", FgMultiplier::X4),
-            ("xess", "5x", FgMultiplier::X4),
-            ("xess", "6x", FgMultiplier::X4),
-            ("dlss", "2x", FgMultiplier::X2),
-            ("dlss", "3x", FgMultiplier::X3),
-            ("dlss", "4x", FgMultiplier::X4),
-            ("dlss", "5x", FgMultiplier::X5),
-            ("dlss", "6x", FgMultiplier::X6),
-        ] {
-            let pipeline = resolve_pipeline(&sm86_intent(engine, requested), &caps);
-            assert_eq!(pipeline.sm86_fg.status, FeatureStatus::Active);
-            assert_eq!(pipeline.fg_backend, FgBackend::DlssStreamline);
-            assert_eq!(pipeline.fg_multiplier, expected, "{engine} {requested}");
-            assert_eq!(
-                matches!(pipeline.frame_gen.status, FeatureStatus::Adjusted { .. }),
-                expected.as_str() != requested
-            );
-            assert!(pipeline.format_boot_receipt().contains("SM86 frame generation: on -> on"));
-        }
-    }
-}
-
-#[test]
-fn sm86_guardrails_name_the_missing_requirement() {
-    let ready = hardware()[2];
-    let reason = |intent: &PipelineIntent, caps: &SystemCaps| {
-        let pipeline = resolve_pipeline(intent, caps);
-        match pipeline.sm86_fg.status {
-            FeatureStatus::Blocked { reason, fix } => {
-                assert_eq!(fix, Some(FixPatch::SetSm86Fg(false)));
-                reason
-            }
-            status => panic!("expected a block, got {status:?}"),
-        }
-    };
-    for engine in ["xess", "dlss"] {
-        let intent = sm86_intent(engine, "2x");
-        assert!(reason(&intent, &hardware()[4]).contains("NVIDIA RTX"));
-        assert!(reason(&intent, &SystemCaps { has_sm86_fg_dll: false, ..ready }).contains("bin/sm86"));
-        assert!(reason(&intent, &SystemCaps { has_streamline_dll: false, ..ready }).contains("bin/streamline"));
-        assert!(reason(&intent, &SystemCaps { hags_enabled: false, ..ready }).contains("HAGS"));
-        let other_backend = PipelineIntent { fg_backend: FgBackend::Fsr, ..intent.clone() };
-        assert!(reason(&other_backend, &ready).contains("Streamline"));
-        assert!(reason(&sm86_intent(engine, "off"), &ready).contains("2x"));
-        let mut warp = PipelineIntent { latency_mode: LatencyMode::FrameWarp, ..intent };
-        assert!(reason(&warp, &ready).contains("Frame Warp"));
-        warp.frame_warp_with_fg = true;
-        assert_eq!(resolve_pipeline(&warp, &ready).sm86_fg.status, FeatureStatus::Active);
-    }
-}
-
-#[test]
-fn sm86_and_the_mfg_unlocker_never_run_together() {
-    for caps in &hardware()[..4] {
-        let mut intent = sm86_intent("dlss", "4x");
-        for mode in [MfgUnlocker::Auto, MfgUnlocker::Off, MfgUnlocker::On] {
-            intent.mfg_unlocker = mode;
-            let pipeline = resolve_pipeline(&intent, caps);
-            assert_eq!(pipeline.sm86_fg.effective, "on");
-            assert_eq!(pipeline.mfg_unlocker.effective, "off");
-            assert_eq!(
-                matches!(
-                    &pipeline.mfg_unlocker.status,
-                    FeatureStatus::Blocked { reason, fix: Some(FixPatch::SetMfgUnlocker(MfgUnlocker::Off)) }
-                        if reason.contains("cannot run together")
-                ),
-                mode == MfgUnlocker::On
-            );
-        }
-        intent.sm86_fg = false;
-        intent.mfg_unlocker = MfgUnlocker::On;
-        let mfg = resolve_pipeline(&intent, caps);
-        assert_eq!(mfg.sm86_fg.effective, "off");
-        assert_eq!(mfg.mfg_unlocker.effective == "on", caps.nvidia_arch != NvidiaArch::Blackwell50);
-    }
-}
-
-#[test]
-fn sm86_environment_values_override_the_file_and_are_reported() {
-    let doc = LmbDoc::parse("[graphics]\nfg_multiplier = '2x'\nsm86_fg = 'off'\n");
-    for (value, expected) in [("1", true), ("on", true), ("TRUE", true), ("0", false), ("off", false), ("junk", false)] {
-        let intent = resolve_pipeline_intent(&doc, |name| match name {
-            "LARP_SM86_FG" => Some(value.to_owned()),
-            "LARP_SM86_FG_ENGINE" => Some("DLSS".to_owned()),
-            "LARP_SM86_FG_HUD" => Some("1".to_owned()),
-            _ => None,
-        });
-        assert_eq!(intent.sm86_fg, expected, "{value}");
-        assert_eq!(intent.sm86_fg_engine, Sm86FgEngine::Dlss);
-        assert!(intent.sm86_fg_hud);
-        assert_eq!(
-            resolve_pipeline(&intent, &hardware()[2]).sm86_fg.status,
-            FeatureStatus::OverriddenByEnv { env_var: "LARP_SM86_FG".to_owned() }
-        );
-    }
-}
-
-#[test]
-fn sm86_file_values_are_normalised_and_survive_presets() {
-    for (raw, expected) in [("true", "on"), ("1", "on"), ("'on'", "on"), ("false", "off"), ("'no'", "off")] {
-        let mut doc = LmbDoc::parse(&format!("[graphics]\nsm86_fg = {raw}\n"));
-        migrate_in_place(&mut doc);
-        assert_eq!(doc.get("graphics", "sm86_fg").and_then(LmbValue::as_str), Some(expected), "{raw}");
-    }
-    for id in [SettingId::Sm86Fg, SettingId::Sm86FgEngine, SettingId::Sm86FgHud] {
-        assert_eq!(setting(id).preset_scope, PresetScope::UserPersonal);
-    }
-}
-
-#[test]
-fn sm86_probe_needs_every_payload_dll_beside_the_proxy() {
-    let root = std::env::temp_dir().join(format!("larp-sm86-probe-{}", std::process::id()));
-    let bin = root.join("bin");
-    for dll in SM86_FG_DLLS {
-        assert!(!probe_install_dlls(&bin, None, None).has_sm86_fg_dll);
-        let path = bin.join("sm86").join(dll);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, []).unwrap();
-    }
-    for exe_dir in [&bin, &root] {
-        let dlls = probe_install_dlls(exe_dir, None, None);
-        assert!(dlls.has_sm86_fg_dll);
-        assert!(normalize_caps(&RawHardwareProbe { dlls, ..RawHardwareProbe::default() }).has_sm86_fg_dll);
-    }
-    for dll in SM86_FG_DLLS {
-        let path = bin.join("sm86").join(dll);
-        fs::remove_file(&path).unwrap();
-        assert!(!probe_install_dlls(&bin, None, None).has_sm86_fg_dll, "{dll}");
-        fs::write(path, []).unwrap();
-    }
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn stream_and_ngx_requirements_have_one_click_fixes() {
-    let mut caps = hardware()[0];
-    let request = |fg_backend| PipelineIntent {
-        fg_backend,
-        fg_multiplier: FgMultiplier::X4,
-        latency_mode: LatencyMode::Off,
-        ..PipelineIntent::default()
-    };
-    let intent = request(FgBackend::DlssStreamline);
-    let native = resolve_pipeline(&intent, &caps);
-    assert_eq!(native.fg_multiplier, FgMultiplier::X4);
-    assert_eq!(native.mfg_unlocker.effective, "off");
-    assert_eq!(native.latency.effective, "reflex");
-    assert!(matches!(
-        native.latency.status,
-        FeatureStatus::Adjusted { .. }
-    ));
-    for (streamline, dlssg, hags) in [
-        (false, true, true),
-        (true, false, true),
-        (true, true, false),
-    ] {
-        caps.has_streamline_dll = streamline;
-        caps.has_dlssg_dll = dlssg;
-        caps.hags_enabled = hags;
-        let pipeline = resolve_pipeline(&intent, &caps);
-        assert!(matches!(
-            pipeline.frame_gen.status,
-            FeatureStatus::Blocked {
-                fix: Some(FixPatch::SetFgMultiplier(FgMultiplier::Off)),
-                ..
-            }
-        ));
-    }
-    let ngx = resolve_pipeline(&request(FgBackend::DlssNgx), &hardware()[0]);
-    assert_eq!(ngx.fg_multiplier, FgMultiplier::X2);
-    assert_eq!(ngx.latency.effective, "reflex");
+    assert_eq!(states, 3_840);
+    assert!(fixes > 0);
 }
 
 #[test]
 fn frame_generation_without_an_active_upscaler_is_blocked_with_a_working_fix() {
-    let backends = [
-        FgBackend::Auto,
-        FgBackend::DlssStreamline,
-        FgBackend::DlssNgx,
-        FgBackend::Xess,
-        FgBackend::Fsr,
-    ];
-    let without_upscaler = hardware()
-        .into_iter()
-        .map(|caps| (Upscaler::Off, caps))
-        .chain(
-            hardware()
-                .into_iter()
-                .skip(4)
-                .map(|caps| (Upscaler::Dlss, caps)),
-        );
+    let backends = [FgBackend::Auto, FgBackend::Xess, FgBackend::Fsr, FgBackend::Mvfg];
+    let without_upscaler = hardware().into_iter().map(|caps| (Upscaler::Off, caps));
     for (upscaler, caps) in without_upscaler {
         for fg_backend in backends {
             for fg_multiplier in [FgMultiplier::X2, FgMultiplier::X4] {
@@ -609,24 +215,6 @@ fn frame_generation_without_an_active_upscaler_is_blocked_with_a_working_fix() {
     }
     let caps = hardware()[0];
     for (upscaler, fg_backend, fg_multiplier, expected) in [
-        (
-            Upscaler::Dlss,
-            FgBackend::Auto,
-            FgMultiplier::X4,
-            FgBackend::DlssStreamline,
-        ),
-        (
-            Upscaler::Dlss,
-            FgBackend::DlssStreamline,
-            FgMultiplier::X4,
-            FgBackend::DlssStreamline,
-        ),
-        (
-            Upscaler::Dlss,
-            FgBackend::DlssNgx,
-            FgMultiplier::X2,
-            FgBackend::DlssNgx,
-        ),
         (
             Upscaler::Fsr,
             FgBackend::Auto,
@@ -670,99 +258,6 @@ fn frame_generation_without_an_active_upscaler_is_blocked_with_a_working_fix() {
             pipeline.frame_gen
         );
     }
-}
-
-#[test]
-fn mfg_and_warp_exclusions_and_refresh_limit_are_explicit() {
-    let mut caps = hardware()[1];
-    let mut intent = PipelineIntent {
-        fg_backend: FgBackend::DlssStreamline,
-        fg_multiplier: FgMultiplier::X3,
-        ..PipelineIntent::default()
-    };
-    assert_eq!(
-        resolve_pipeline(&intent, &caps).mfg_unlocker.effective,
-        "on"
-    );
-    caps.has_mfg_unlocker_dll = false;
-    let limited = resolve_pipeline(&intent, &caps);
-    assert_eq!(limited.fg_multiplier, FgMultiplier::X2);
-    assert!(matches!(
-        limited.frame_gen.status,
-        FeatureStatus::Adjusted { .. }
-    ));
-    intent.mfg_unlocker = MfgUnlocker::On;
-    assert!(matches!(
-        resolve_pipeline(&intent, &caps).frame_gen.status,
-        FeatureStatus::Blocked {
-            fix: Some(FixPatch::SetFgMultiplier(FgMultiplier::X2)),
-            ..
-        }
-    ));
-    caps.has_mfg_unlocker_dll = true;
-    intent.mfg_unlocker = MfgUnlocker::Auto;
-    intent.fg_backend = FgBackend::DlssStreamline;
-    intent.latency_mode = LatencyMode::FrameWarp;
-    let conflicting = resolve_pipeline(&intent, &caps);
-    assert_eq!(conflicting.mfg_unlocker.effective, "off");
-    assert!(matches!(
-        conflicting.frame_warp.status,
-        FeatureStatus::Blocked {
-            fix: Some(FixPatch::SetFgMultiplier(FgMultiplier::Off)),
-            ..
-        }
-    ));
-    intent.frame_warp_with_fg = true;
-    intent.vsync = true;
-    caps.refresh_hz = Some(60);
-    let limited = resolve_pipeline(&intent, &caps);
-    assert_eq!(limited.frame_warp.effective, "on");
-    assert_eq!(limited.fg_multiplier, FgMultiplier::X2);
-    assert!(matches!(
-        limited.frame_gen.status,
-        FeatureStatus::Adjusted { .. }
-    ));
-}
-
-#[test]
-fn neural_rendering_model_folders_and_env_override_receipts() {
-    let mut caps = hardware()[0];
-    let mut intent = PipelineIntent {
-        dlss_nr: true,
-        ..PipelineIntent::default()
-    };
-    assert_eq!(resolve_pipeline(&intent, &caps).dlss5_nr.effective, "fp8");
-    caps.has_dlss5_fp8 = false;
-    assert_eq!(resolve_pipeline(&intent, &caps).dlss5_nr.effective, "fp16");
-    caps.has_dlss5_fp16 = false;
-    let receipt = resolve_pipeline(&intent, &caps).format_boot_receipt();
-    assert!(receipt.contains("bin/dlssnr/fp8"));
-    assert!(receipt.contains("bin/dlssnr/fp16"));
-    assert!(receipt.lines().count() <= 18);
-    caps.nvidia_arch = NvidiaArch::Ada40;
-    caps.has_dlss5_fp8 = true;
-    assert!(
-        resolve_pipeline(&intent, &caps)
-            .format_boot_receipt()
-            .contains("bin/dlssnr/fp16")
-    );
-    intent.upscaler = Upscaler::Fsr;
-    intent.ray_reconstruction = true;
-    intent.overridden_keys.insert("LARP_UPSCALER".into());
-    let pipeline = resolve_pipeline(&intent, &caps);
-    assert_eq!(
-        pipeline.upscaler.status,
-        FeatureStatus::OverriddenByEnv {
-            env_var: "LARP_UPSCALER".into()
-        }
-    );
-    assert!(matches!(
-        pipeline.ray_reconstruction.status,
-        FeatureStatus::Blocked {
-            fix: Some(FixPatch::SetRayReconstruction(false)),
-            ..
-        }
-    ));
 }
 
 #[test]
@@ -925,7 +420,7 @@ LARP_FG_BACKEND = "ngx"
         Some("150")
     );
     for (section, key, expected) in [
-        ("graphics", "upscaler", "dlss"),
+        ("graphics", "upscaler", "fsr"),
         ("graphics", "directional_shadow_quality", "high"),
         ("graphics", "volumetrics_quality", "low"),
         ("graphics", "soft_shadows", "medium"),
@@ -941,10 +436,6 @@ LARP_FG_BACKEND = "ngx"
         );
     }
     assert_eq!(
-        doc.get("graphics", "ray_reconstruction"),
-        Some(&LmbValue::Bool(true))
-    );
-    assert_eq!(
         doc.get("graphics", "tree_tessellation"),
         Some(&LmbValue::Bool(true))
     );
@@ -954,30 +445,6 @@ LARP_FG_BACKEND = "ngx"
     ));
     assert_eq!(doc.section("graphics.game").count(), 1);
     assert_eq!(migrate_in_place(&mut doc), MigrationReport::default());
-}
-
-#[test]
-fn sparse_v07_upscaler_preserves_ray_reconstruction_choice() {
-    for (upscaler, expected_rr) in [("dlss", false), ("dlss-rr", true)] {
-        let mut doc = LmbDoc::parse(&format!("[graphics]\nupscaler = \"{upscaler}\"\n"));
-        migrate_in_place(&mut doc);
-        assert_eq!(doc.get("graphics", "upscaler"), Some(&"dlss".into()));
-        assert_eq!(
-            doc.get("graphics", "ray_reconstruction"),
-            Some(&LmbValue::Bool(expected_rr))
-        );
-        assert_eq!(migrate_in_place(&mut doc), MigrationReport::default());
-    }
-
-    for canonical in [
-        "fg_backend = auto",
-        "fg_multiplier = off",
-        "latency_mode = reflex",
-    ] {
-        let mut doc = LmbDoc::parse(&format!("[graphics]\nupscaler = dlss\n{canonical}\n"));
-        migrate_in_place(&mut doc);
-        assert_eq!(doc.get("graphics", "ray_reconstruction"), None);
-    }
 }
 
 #[test]
@@ -1016,15 +483,15 @@ fn migration_normalizes_overlay_style_and_retires_unknown_values() {
 }
 
 #[test]
-fn migration_drops_a_saved_standalone_gi_and_keeps_path_tracing() {
+fn migration_drops_a_saved_standalone_gi() {
     for section in ["graphics", "graphics.game"] {
         for saved in [true, false] {
-            let mut doc = LmbDoc::parse("[graphics]\npath_tracing = \"full\"\n");
+            let mut doc = LmbDoc::parse("[graphics]\nstandalone_rtao = true\n");
             doc.set(section, "pt_gi_only", LmbValue::Bool(saved));
             let report = migrate_in_place(&mut doc);
             assert_eq!(report.removed_retired, [format!("{section}.pt_gi_only")]);
             assert_eq!(doc.get(section, "pt_gi_only"), None);
-            assert_eq!(doc.get("graphics", "path_tracing"), Some(&LmbValue::from("full")));
+            assert_eq!(doc.get("graphics", "standalone_rtao"), Some(&LmbValue::Bool(true)));
             assert_eq!(migrate_in_place(&mut doc), MigrationReport::default());
         }
     }
@@ -1082,22 +549,22 @@ fn all_legacy_frame_gen_routes_keep_their_identity() {
         ),
         (
             "frame_generator = dlss\nstreamline = on\nframe_generation = 4x",
-            "dlss_streamline",
+            "auto",
             "4x",
         ),
         (
             "frame_generator = dlss\nstreamline = off\nframe_generation = 2x",
-            "dlss_ngx",
+            "auto",
             "2x",
         ),
         (
             "frame_generator = dlss\nfg_backend = ngx\nframe_generation = 2x",
-            "dlss_ngx",
+            "auto",
             "2x",
         ),
         (
             "frame_generator = skodar\nstreamline = on\nframe_generation = 6x",
-            "dlss_streamline",
+            "auto",
             "6x",
         ),
         (
@@ -1133,11 +600,11 @@ fn all_legacy_frame_gen_routes_keep_their_identity() {
         ),
         (
             "fg_backend = dlss_ngx\nfg_multiplier = 3x\nframe_generator = fsr",
-            "dlss_ngx",
+            "auto",
             "3x",
         ),
     ] {
-        let mut doc = LmbDoc::parse(&format!("[graphics]\n{legacy}\nreflex = boost\n"));
+        let mut doc = LmbDoc::parse(&format!("[graphics]\n{legacy}\nreflex = boost\nframe_warp = on\n"));
         migrate_in_place(&mut doc);
         assert_eq!(
             doc.get("graphics", "fg_backend").and_then(LmbValue::as_str),
@@ -1151,7 +618,7 @@ fn all_legacy_frame_gen_routes_keep_their_identity() {
         assert_eq!(
             doc.get("graphics", "latency_mode")
                 .and_then(LmbValue::as_str),
-            Some("reflex_boost")
+            Some("frame_warp")
         );
         assert_eq!(doc.section("graphics").count(), 3);
         assert_eq!(migrate_in_place(&mut doc), MigrationReport::default());
@@ -1175,7 +642,7 @@ fn each_builtin_applies_detects_and_validates_on_its_target_gpu() {
         LmbDoc::parse("[display]\nmonitor = secondary\n[overrides]\nLARP_TEST = preserve\n");
     for (preset, gpu) in BUILTIN_PRESETS
         .iter()
-        .zip([gpus[1], gpus[1], gpus[2], gpus[2], gpus[0]])
+        .zip([gpus[0], gpus[0], gpus[1], gpus[1], gpus[0]])
     {
         // Reuse the same document to exercise clearing prior preset-owned fields.
         apply_preset(&mut doc, preset);
@@ -1265,7 +732,7 @@ cache_dir = 'C:\cache'
 [graphics]
 upscaler = "fsr"
 view_distance = 1.25
-sharpen_mode = 'C:\bin\inject.dll'
+fg_camera = 'C:\bin\inject.dll'
 loader_path = '/tmp/a'
 [display]
 vsync = true
@@ -1287,7 +754,7 @@ LARP_RR_MODE = "off"
     assert!(!imported.stripped_keys.iter().any(|key| key.starts_with("addons.")));
     for stripped in [
         "meta.cache_dir",
-        "graphics.sharpen_mode",
+        "graphics.fg_camera",
         "graphics.loader_path",
         "display.monitor",
         "updates.channel",
@@ -1408,17 +875,9 @@ fn toxic_dirty_config_preset_reset_wipes_all_quality_and_raw_keeps_user_personal
             SettingId::ViewDistance => LmbValue::Float(1.5),
             SettingId::RtUltra => LmbValue::from("max"),
             SettingId::RtGiUltra => LmbValue::Bool(true),
-            SettingId::PathTracing => LmbValue::from("full"),
-            SettingId::DlssNr => LmbValue::Bool(true),
-            SettingId::DlssNrIntensity => LmbValue::Int(77),
-            SettingId::DlssNrStructure => LmbValue::Int(81),
-            SettingId::DlssNrTone => LmbValue::Int(23),
-            SettingId::DlssNrSkin => LmbValue::Int(19),
-            SettingId::DlssNrBuild => LmbValue::from("fp8"),
             SettingId::TextureDetail => LmbValue::from("2 levels down"),
             SettingId::TextureBias => LmbValue::from("2"),
             SettingId::Sharpening => LmbValue::Float(0.9),
-            SettingId::SharpenMode => LmbValue::from("cas"),
             SettingId::Vignette => LmbValue::Bool(false),
             SettingId::AimVignette => LmbValue::Bool(false),
             SettingId::MotionBlur => LmbValue::Bool(false),
@@ -1646,7 +1105,6 @@ sync_interval = 0
 
 [graphics]
 graphics_preset = "ultra"
-mfg_unlocker = true
 fg_backend = "skodar"
 
 [raw_block]
@@ -1674,20 +1132,11 @@ water_reflection_ssr = "false"
     assert_eq!(doc.get("display", "sync_interval"), None);
     assert_eq!(doc.get("meta", "profile"), Some(&LmbValue::from("high_end_pc")));
     assert_eq!(
-        doc.get("graphics", "mfg_unlocker"),
+        doc.get("graphics", "fg_backend"),
         Some(&LmbValue::from("auto"))
     );
-    assert_eq!(
-        doc.get("graphics", "fg_backend"),
-        Some(&LmbValue::from("dlss_streamline"))
-    );
     assert!(!setting(SettingId::FgBackend).accepts("skodar"));
-    assert_eq!(
-        FgBackend::from_token("skodar"),
-        Some(FgBackend::DlssStreamline)
-    );
-    assert_eq!(FgBackend::parse("Skodar"), Some(FgBackend::DlssStreamline));
-    assert_eq!(FgBackend::DlssStreamline.label(), "Streamline (Skodar)");
+    assert_eq!(FgBackend::parse("Skodar"), Some(FgBackend::Auto));
     assert_eq!(FgBackend::parse("mvfg"), Some(FgBackend::Mvfg));
     assert_eq!(FgBackend::Mvfg.label(), "MVFG");
 
@@ -1721,209 +1170,6 @@ water_reflection_ssr = "false"
 
     // Second migration is strictly idempotent.
     assert_eq!(migrate_in_place(&mut doc), MigrationReport::default());
-}
-
-#[test]
-fn normalize_caps_and_probe_install_dlls_resolve_all_5_caps_divergences() {
-    let dir = std::env::temp_dir().join(format!("larp-core-caps-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    let bin = dir.join("bin");
-    let sl = bin.join("streamline");
-    fs::create_dir_all(&sl).unwrap();
-    for dll in [
-        "sl.interposer.dll",
-        "sl.common.dll",
-        "sl.dlss_g.dll",
-        "sl.reflex.dll",
-        "sl.pcl.dll",
-    ] {
-        fs::write(sl.join(dll), b"").unwrap();
-    }
-    // Put root-level mfg/winmm.dll (must NOT count!)
-    fs::create_dir_all(dir.join("mfg")).unwrap();
-    fs::write(dir.join("mfg/winmm.dll"), b"").unwrap();
-
-    // Case 1: RTX 20 preserves Turing20 (never collapses to Ampere30)
-    // Case 5: root-level mfg/winmm.dll is ignored
-    let dlls = probe_install_dlls(&bin, None, None);
-    let rtx20 = normalize_caps(&RawHardwareProbe {
-        vendor_id: Some(0x10DE),
-        nvidia_arch: Some(NvidiaArch::Turing20),
-        vram_mib: 8192,
-        hags_registry_value: Some(true),
-        dlls,
-        ..RawHardwareProbe::default()
-    });
-    assert_eq!(rtx20.gpu_vendor, GpuVendor::Nvidia);
-    assert_eq!(rtx20.nvidia_arch, NvidiaArch::Turing20);
-    assert!(rtx20.has_streamline_dll);
-    assert!(!rtx20.has_mfg_unlocker_dll);
-
-    // Putting winmm.dll in bin/mfg/ DOES count.
-    fs::create_dir_all(bin.join("mfg")).unwrap();
-    fs::write(bin.join("mfg/winmm.dll"), b"").unwrap();
-    let rtx20_mfg = normalize_caps(&RawHardwareProbe {
-        vendor_id: Some(0x10DE),
-        nvidia_arch: Some(NvidiaArch::Turing20),
-        vram_mib: 8192,
-        hags_registry_value: Some(true),
-        dlls: probe_install_dlls(&bin, None, None),
-        ..RawHardwareProbe::default()
-    });
-    assert!(rtx20_mfg.has_mfg_unlocker_dll);
-
-    // Case 4: missing sl.pcl.dll disables has_streamline_dll.
-    fs::remove_file(sl.join("sl.pcl.dll")).unwrap();
-    let no_pcl = normalize_caps(&RawHardwareProbe {
-        vendor_id: Some(0x10DE),
-        nvidia_arch: Some(NvidiaArch::Blackwell50),
-        dlls: probe_install_dlls(&bin, None, None),
-        ..RawHardwareProbe::default()
-    });
-    assert!(!no_pcl.has_streamline_dll);
-
-    // Cases 2 & 3: DXGI probe failure (vendor_id: None) fails open to NVIDIA Blackwell,
-    // while known non-NVIDIA vendor zeroes nvidia_arch to None.
-    let failed_probe = normalize_caps(&RawHardwareProbe::default());
-    assert_eq!(failed_probe.gpu_vendor, GpuVendor::Nvidia);
-    assert_eq!(failed_probe.nvidia_arch, NvidiaArch::Blackwell50);
-    assert!(failed_probe.hdr_capable && failed_probe.vrr_capable);
-
-    let amd = normalize_caps(&RawHardwareProbe {
-        vendor_id: Some(0x1002),
-        nvidia_arch: Some(NvidiaArch::Ada40),
-        ..RawHardwareProbe::default()
-    });
-    assert_eq!(amd.gpu_vendor, GpuVendor::Amd);
-    assert_eq!(amd.nvidia_arch, NvidiaArch::None);
-    assert!(!amd.has_mfg_unlocker_dll);
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn probe_install_dlls_honors_custom_streamline_dir_and_dlss_path() {
-    let dir = std::env::temp_dir().join(format!("larp-core-sl-override-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    let bin = dir.join("bin");
-    let custom_sl = dir.join("custom-streamline");
-    let custom_dlss = dir.join("custom-dlss");
-    let empty_override = dir.join("empty-streamline");
-    fs::create_dir_all(&bin).unwrap();
-    fs::create_dir_all(&custom_sl).unwrap();
-    fs::create_dir_all(&custom_dlss).unwrap();
-    fs::create_dir_all(&empty_override).unwrap();
-
-    let sl_dlls = [
-        "sl.interposer.dll",
-        "sl.common.dll",
-        "sl.dlss_g.dll",
-        "sl.reflex.dll",
-        "sl.pcl.dll",
-    ];
-    for dll in sl_dlls {
-        fs::write(custom_sl.join(dll), b"").unwrap();
-        fs::write(custom_dlss.join(dll), b"").unwrap();
-    }
-    fs::write(custom_dlss.join("nvngx_dlss.dll"), b"").unwrap();
-
-    let caps_for = |dlls| {
-        normalize_caps(&RawHardwareProbe {
-            vendor_id: Some(0x10DE),
-            nvidia_arch: Some(NvidiaArch::Blackwell50),
-            dlls,
-            ..RawHardwareProbe::default()
-        })
-    };
-
-    // Without overrides, empty bin/ has no Streamline DLLs.
-    assert!(!caps_for(probe_install_dlls(&bin, None, None)).has_streamline_dll);
-
-    // Custom LARP_STREAMLINE_DIR with all 5 DLLs sets has_streamline_dll = true.
-    assert!(
-        caps_for(probe_install_dlls_with_overrides(
-            &bin,
-            Some(&custom_sl),
-            None,
-            None,
-            None,
-        ))
-        .has_streamline_dll
-    );
-
-    // LARP_DLSS_PATH (directory or file inside directory) is searched when LARP_STREAMLINE_DIR is unset.
-    assert!(
-        caps_for(probe_install_dlls_with_overrides(
-            &bin,
-            None,
-            Some(&custom_dlss),
-            None,
-            None,
-        ))
-        .has_streamline_dll
-    );
-    assert!(
-        caps_for(probe_install_dlls_with_overrides(
-            &bin,
-            None,
-            Some(&custom_dlss.join("nvngx_dlss.dll")),
-            None,
-            None,
-        ))
-        .has_streamline_dll
-    );
-
-    // Explicit LARP_STREAMLINE_DIR takes strict precedence over bin/streamline (matches slfg::dir_in).
-    let bin_sl = bin.join("streamline");
-    fs::create_dir_all(&bin_sl).unwrap();
-    for dll in sl_dlls {
-        fs::write(bin_sl.join(dll), b"").unwrap();
-    }
-    assert!(
-        !caps_for(probe_install_dlls_with_overrides(
-            &bin,
-            Some(&empty_override),
-            Some(&custom_dlss),
-            None,
-            None,
-        ))
-        .has_streamline_dll
-    );
-
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn a_root_level_executable_finds_frame_generation_libraries_under_bin() {
-    let dir = std::env::temp_dir().join(format!("larp-core-root-exe-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    let streamline = dir.join("bin/streamline");
-    let dlss = dir.join("bin/dlss");
-    let mfg = dir.join("bin/mfg");
-    for folder in [&streamline, &dlss, &mfg] {
-        fs::create_dir_all(folder).unwrap();
-    }
-    fs::write(dlss.join("nvngx_dlss.dll"), b"").unwrap();
-    let probe = || {
-        probe_install_dlls_with_overrides(&dir, Some(&streamline), Some(&dlss), None, None)
-    };
-    assert!(!probe().has_dlssg_dll && !probe().has_external_mfg_dll);
-
-    let dlssg = streamline.join("nvngx_dlssg.dll");
-    fs::write(&dlssg, b"").unwrap();
-    assert!(probe().has_dlssg_dll);
-    fs::remove_file(dlssg).unwrap();
-    assert!(!probe().has_dlssg_dll);
-
-    for name in ["winmm.dll", "MFGUnlocker.dll"] {
-        let unlocker = mfg.join(name);
-        fs::write(&unlocker, b"").unwrap();
-        assert!(probe().has_external_mfg_dll, "{name}");
-        fs::remove_file(unlocker).unwrap();
-        assert!(!probe().has_external_mfg_dll, "{name}");
-    }
-
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1977,7 +1223,7 @@ fn comfort_toggles_are_user_personal_and_survive_preset_switches() {
 #[test]
 fn resolve_pipeline_intent_covers_all_10_env_override_divergences() {
     let base = LmbDoc::parse(
-        "[graphics]\nupscaler = \"dlss\"\nfg_backend = \"auto\"\nfg_multiplier = \"2x\"\nlatency_mode = \"reflex\"\n",
+        "[graphics]\nupscaler = \"fsr\"\nfg_backend = \"auto\"\nfg_multiplier = \"2x\"\n",
     );
     let run = |pairs: &[(&str, &str)]| {
         resolve_pipeline_intent(&base, |name| {
@@ -1992,19 +1238,10 @@ fn resolve_pipeline_intent_covers_all_10_env_override_divergences() {
     assert_eq!(run(&[("LARP_UPSCALER", "0")]).upscaler, Upscaler::Off);
     assert_eq!(run(&[("LARP_UPSCALER", "false")]).upscaler, Upscaler::Off);
 
-    // 3 & 4: LARP_FG_BACKEND=sl -> DlssStreamline, native -> DlssNgx, skodar -> DlssStreamline
-    assert_eq!(
-        run(&[("LARP_FG_BACKEND", "sl")]).fg_backend,
-        FgBackend::DlssStreamline
-    );
-    assert_eq!(
-        run(&[("LARP_FG_BACKEND", "native")]).fg_backend,
-        FgBackend::DlssNgx
-    );
-    assert_eq!(
-        run(&[("LARP_FG_BACKEND", "skodar")]).fg_backend,
-        FgBackend::DlssStreamline
-    );
+    // 3 & 4: the retired NVIDIA backends read as Auto
+    for name in ["sl", "native", "skodar", "dlss_ngx"] {
+        assert_eq!(run(&[("LARP_FG_BACKEND", name)]).fg_backend, FgBackend::Auto, "{name}");
+    }
 
     // 5: LARP_FRAME_GENERATOR records canonical env var name in overridden_keys
     let fg_gen = run(&[("LARP_FRAME_GENERATOR", "fsr")]);
@@ -2024,16 +1261,6 @@ fn resolve_pipeline_intent_covers_all_10_env_override_divergences() {
         assert!(warp.overridden_keys.contains("LARP_FRAME_WARP"), "val={val}");
     }
 
-    // Forced env LARP_MFG_UNLOCKER=1 still maps to MfgUnlocker::On
-    assert_eq!(
-        run(&[("LARP_MFG_UNLOCKER", "1")]).mfg_unlocker,
-        MfgUnlocker::On
-    );
-    // Retired Skodar via env or TOML still requires Reflex in resolve_pipeline!
-    let skodar_intent = run(&[("LARP_FG_BACKEND", "skodar"), ("LARP_REFLEX", "off")]);
-    let effective = resolve_pipeline(&skodar_intent, &hardware()[0]);
-    assert_eq!(effective.fg_backend, FgBackend::DlssStreamline);
-    assert_eq!(effective.latency.effective, "reflex");
 }
 
 #[test]
@@ -2138,7 +1365,7 @@ fn builtin_preset_keeps_misplaced_personal_title_fields_by_rehoming_them() {
 fn imported_preset_leaves_the_raw_block_table_alone() {
     let mut doc = LmbDoc::parse("[raw_block]\ntexture_quality = \"ultra\"\nnot_a_title_field = 3\n");
     let before = doc.clone();
-    apply_preset(&mut doc, &Preset::new("mine", LmbDoc::parse("[graphics]\nupscaler = \"dlss\"\n")));
+    apply_preset(&mut doc, &Preset::new("mine", LmbDoc::parse("[graphics]\nupscaler = \"fsr\"\n")));
     assert_eq!(doc.section("raw_block").collect::<Vec<_>>(), before.section("raw_block").collect::<Vec<_>>());
 }
 
@@ -2161,7 +1388,7 @@ fn migration_rehomes_misplaced_raw_block_title_fields_unless_the_canonical_key_i
 #[test]
 fn an_explicit_other_frame_generator_ignores_an_inherited_xess_fg() {
     let base = LmbDoc::parse(
-        "[graphics]\nupscaler = \"dlss\"\nfg_backend = \"auto\"\nfg_multiplier = \"2x\"\nlatency_mode = \"reflex\"\n",
+        "[graphics]\nupscaler = \"fsr\"\nfg_backend = \"auto\"\nfg_multiplier = \"2x\"\n",
     );
     let run = |pairs: &[(&str, &str)]| {
         resolve_pipeline_intent(&base, |name| {
@@ -2173,9 +1400,8 @@ fn an_explicit_other_frame_generator_ignores_an_inherited_xess_fg() {
     };
     for (var, value, backend) in [
         ("LARP_FG_BACKEND", "fsr", FgBackend::Fsr),
-        ("LARP_FG_BACKEND", "dlss_ngx", FgBackend::DlssNgx),
-        ("LARP_FG_BACKEND", "ngx", FgBackend::DlssNgx),
-        ("LARP_FG_BACKEND", "streamline", FgBackend::DlssStreamline),
+        ("LARP_FG_BACKEND", "mvfg", FgBackend::Mvfg),
+        ("LARP_FG_BACKEND", "ngx", FgBackend::Auto),
         ("LARP_FG_BACKEND", "off", FgBackend::Off),
         ("LARP_FG_BACKEND", "0", FgBackend::Off),
         ("LARP_FG_BACKEND", "false", FgBackend::Off),
@@ -2196,30 +1422,3 @@ fn an_explicit_other_frame_generator_ignores_an_inherited_xess_fg() {
     assert_eq!(inherited.fg_backend, FgBackend::Xess);
 }
 
-#[test]
-fn reflex_frame_warp_with_frame_warp_switched_off_is_plain_reflex_and_keeps_legacy_mfg() {
-    let base = LmbDoc::parse(
-        "[graphics]\nupscaler = \"dlss\"\nfg_backend = \"dlss_streamline\"\nfg_multiplier = \"4x\"\nlatency_mode = \"reflex\"\n",
-    );
-    let run = |pairs: &[(&str, &str)]| {
-        resolve_pipeline_intent(&base, |name| {
-            pairs
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(name))
-                .map(|(_, v)| (*v).to_owned())
-        })
-    };
-    let ada = hardware()[1];
-    for off in ["off", "0", "false", "OFF"] {
-        let intent = run(&[("LARP_REFLEX", "frame_warp"), ("LARP_FRAME_WARP", off)]);
-        assert_eq!(intent.latency_mode, LatencyMode::Reflex, "{off}");
-        let effective = resolve_pipeline(&intent, &ada);
-        assert_eq!(effective.latency.effective, "reflex", "{off}");
-        assert_eq!(effective.fg_multiplier, FgMultiplier::X4, "{off}");
-        assert_eq!(effective.mfg_unlocker.effective, "on", "{off}");
-        assert_eq!(effective.frame_warp.effective, "off", "{off}");
-    }
-    let warp = run(&[("LARP_REFLEX", "frame_warp")]);
-    assert_eq!(warp.latency_mode, LatencyMode::FrameWarp);
-    assert_eq!(resolve_pipeline(&warp, &ada).mfg_unlocker.effective, "off");
-}

@@ -357,7 +357,7 @@ extern "system" fn window_proc(
     // window the picture is shown in becomes a borderless one over its
     // monitor, or goes back.
     if matches!(message, wm::WM_DISPLAYCHANGE | wm::WM_MOVE) {
-        larp_gpu::dlssfg::display_changed();
+        larp_gpu::framegen::display_changed();
     }
     if message == wm::WM_SETTINGCHANGE {
         super::theme::apply_for_setting(hwnd, lparam);

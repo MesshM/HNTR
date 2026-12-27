@@ -14,7 +14,7 @@
 //! instance). One copy a list ([`crate::host::HostList::hudless`]); a
 //! list that recorded one has it taken at its submission
 //! ([`submitted`], from `crate::host`), and the present of its target
-//! ([`presented`], from `crate::dlssfg`) takes the first copy submitted
+//! ([`presented`], from `crate::framegen`) takes the first copy submitted
 //! for it since the target's last present.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -73,10 +73,9 @@ pub(crate) fn update_wanted() {
     });
     let needed = hudless_needed(
         off,
-        crate::dlssfg::generated_each(),
-        crate::dlssfg::native_armed(),
-        crate::slfg::live(),
-        crate::dlssfg::asked_count(),
+        crate::framegen::generated_each(),
+        crate::framegen::native_armed(),
+        crate::framegen::asked_count(),
         crate::framewarp::wanted(),
         crate::mv_flicker::enabled(),
     );
@@ -114,7 +113,7 @@ pub(crate) fn native_ui_alpha_enabled() -> bool {
 
 #[inline]
 fn interface_wanted() -> bool {
-    ui_alpha_enabled() && wanted() && crate::slfg::live() && crate::dlssfg::asked_count() != 0
+    false
 }
 
 #[inline]
@@ -174,7 +173,7 @@ fn ui_texture(desc: D3D12_RESOURCE_DESC, viewed: DXGI_FORMAT, size: [u32; 2]) ->
         ours.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
         ours.Alignment = 0;
         let textures = (0..UI_TEXTURE_COUNT)
-            .map(|_| crate::dlssfg::texture(&ours, COPY_REST).map(Arc::new))
+            .map(|_| crate::framegen::texture(&ours, COPY_REST).map(Arc::new))
             .collect::<Option<Vec<_>>>()?;
         *slot = Some(HudlessTextures { size, format: viewed.0, textures });
     }
@@ -371,7 +370,7 @@ impl ReplayTarget {
         ours.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
         ours.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
         ours.Alignment = 0;
-        let texture = crate::dlssfg::texture(&ours, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)?;
+        let texture = crate::framegen::texture(&ours, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)?;
         let view = TargetView::of(&texture)?;
         Some(Arc::new(ReplayTarget { texture: Arc::new(texture), view, leasing: AtomicBool::new(false) }))
     }
@@ -816,7 +815,7 @@ fn scratch(target: &ID3D12Resource) -> Option<Arc<Scratch>> {
     let mut ours = desc;
     ours.Flags = D3D12_RESOURCE_FLAG_NONE;
     ours.Alignment = 0;
-    let make = || crate::dlssfg::texture(&ours, COPY_REST);
+    let make = || crate::framegen::texture(&ours, COPY_REST);
     let made = Arc::new(Scratch { before: make()?, with: make()? });
     sets.push(made.clone());
     Some(made)
@@ -972,9 +971,9 @@ fn hudless_texture(target: &ID3D12Resource, id: u64) -> Option<Arc<ID3D12Resourc
         ours.Format = format;
         ours.Flags = D3D12_RESOURCE_FLAG_NONE;
         ours.Alignment = 0;
-        let count = if crate::framewarp::wanted() || crate::slfg::ready() { 6 } else { 4 };
+        let count = if crate::framewarp::wanted() { 6 } else { 4 };
         let textures = (0..count)
-            .map(|_| crate::dlssfg::texture(&ours, COPY_REST).map(Arc::new))
+            .map(|_| crate::framegen::texture(&ours, COPY_REST).map(Arc::new))
             .collect::<Option<Vec<_>>>()?;
         *slot = Some(HudlessTextures { size, format: format.0, textures });
     }
@@ -1091,13 +1090,12 @@ fn hudless_needed(
     off: bool,
     generated_each: u32,
     native_armed: bool,
-    slfg_live: bool,
     asked_count: u32,
     framewarp_wanted: bool,
     mv_flicker_enabled: bool,
 ) -> bool {
     !off && (generated_each != 0
-        || ((native_armed || slfg_live) && asked_count != 0)
+        || (native_armed && asked_count != 0)
         || framewarp_wanted
         || mv_flicker_enabled)
 }
@@ -1365,7 +1363,7 @@ pub(crate) mod tests {
                 SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
                 ..Default::default()
             };
-            crate::dlssfg::texture(&desc, D3D12_RESOURCE_STATE_COMMON).unwrap()
+            crate::framegen::texture(&desc, D3D12_RESOURCE_STATE_COMMON).unwrap()
         };
         let shown = make();
         let plane = crate::resource::HostTexture::new_for_test(make(), crate::barriers::LAYOUT_COMMON);
@@ -1397,7 +1395,7 @@ pub(crate) mod tests {
 
     pub(crate) fn shown_target(size: [u32; 2]) -> TitleTarget {
         crate::slfg::testing::LIVE.set(true);
-        crate::dlssfg::ask(1);
+        crate::framegen::ask(1);
         WANTED.store(true, Ordering::Relaxed);
         let shown = TitleTarget::new(size);
         assert!(presented(&shown.host.texture).is_none());
@@ -1738,7 +1736,7 @@ pub(crate) mod tests {
             assert!(matches!(frames.hud(), Hud::Drawn(_)));
             present_plane();
             assert_eq!(held(), (true, true, true));
-            crate::dlssfg::ask(0);
+            crate::framegen::ask(0);
             WANTED.store(true, Ordering::Relaxed);
             for _ in 0..2 {
                 present_plane();

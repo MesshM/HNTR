@@ -461,7 +461,7 @@ const FRESH_FRAMES: u64 = 2;
 const CAMERA_RING: usize = 4;
 /// GPU-synchronous camera view extracted from the reflection resolve CBV,
 /// converted from the title's right-handed camera basis (`-Z` forward) into left-handed
-/// row-vector view space (`+Z` forward, matching `dlssfg::View` and `rrdecode`).
+/// row-vector view space (`+Z` forward, matching `framegen::View` and `rrdecode`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GpuCamera {
     pub(crate) eye: [f32; 3],
@@ -568,7 +568,7 @@ fn wtv_distance(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4]) -> Option<(f32, f32)> {
 }
 
 /// 4-slot sequence-ordered GPU camera ring so pipelined Frame `N+1` recording `71883e40`
-/// before Frame `N` calls `dlss::dispatch()` never overwrites Frame `N`'s camera or silently
+/// before Frame `N` calls `upscaling::dispatch()` never overwrites Frame `N`'s camera or silently
 /// hands Frame `N+1`'s camera to Frame `N`.
 ///
 /// Because `crate::frame::current()` is a single monotonic global counter (`c0 <= f1 <= c2`
@@ -578,8 +578,8 @@ fn wtv_distance(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4]) -> Option<(f32, f32)> {
 /// - When exactly one fresh unconsumed camera exists (or all fresh unconsumed cameras are
 ///   identical), it is returned unambiguously.
 /// - When `>= 2` distinct fresh unconsumed cameras exist, callers disambiguate with the
-///   calling thread's viewport camera (`dlssfg::camera_matrices`) outside the lock, or return
-///   `None` (falling back to `dlssfg::camera_matrices` / `LAST_VALID_RR_CAMERA`) rather than
+///   calling thread's viewport camera (`framegen::camera_matrices`) outside the lock, or return
+///   `None` (falling back to `framegen::camera_matrices` / `LAST_VALID_RR_CAMERA`) rather than
 ///   binding the wrong frame.
 struct GpuCameraRing {
     entries: [Option<CameraEntry>; CAMERA_RING],
@@ -1346,8 +1346,8 @@ mod tests {
         }
 
         fn camera(&self, eye: f32) -> Pose {
-            let lens = crate::dlssfg::View::projection_only(self.planes, self.fov, self.render, true).expect("a lens");
-            let mut projection = crate::dlssfg::single(&lens.to_clip);
+            let lens = crate::framegen::View::projection_only(self.planes, self.fov, self.render, true).expect("a lens");
+            let mut projection = crate::framegen::single(&lens.to_clip);
             projection[2] = projection[2].map(|value| -value);
             Pose { position: [eye, 0.0, 0.0], projection, ..posed(0.0) }
         }
@@ -1360,15 +1360,15 @@ mod tests {
             note_fg_camera(list, Some(depth.clone()), self.camera(eye));
         }
 
-        fn upscale(&self, list: &HostList, depth: &Arc<HostTexture>) -> crate::dlssfg::SyncedView {
+        fn upscale(&self, list: &HostList, depth: &Arc<HostTexture>) -> crate::framegen::SyncedView {
             let (planes, fov, render) = (self.planes, self.fov, self.render);
-            crate::dlssfg::SyncedView::at_submission(list, Some(depth.clone()), move |camera| {
-                crate::dlssfg::View::synced(camera, planes, fov, render, true, [0.0; 2])
+            crate::framegen::SyncedView::at_submission(list, Some(depth.clone()), move |camera| {
+                crate::framegen::View::synced(camera, planes, fov, render, true, [0.0; 2])
             })
         }
     }
 
-    fn eye_of(view: &crate::dlssfg::SyncedView) -> Option<f32> {
+    fn eye_of(view: &crate::framegen::SyncedView) -> Option<f32> {
         view.get().map(|view| view.axes()[3][0])
     }
 
@@ -1869,7 +1869,7 @@ mod tests {
         assert_eq!(cam.eye, pos);
         let native = crate::upscaler::control::resolve_view(cam, [1920, 1080], [0.1, 5000.0], 1.0, true).unwrap();
         assert_eq!(native.axes()[3], pos);
-        assert_eq!(crate::dlssfg::single(&native.from_world), cam.world_to_view_lh);
+        assert_eq!(crate::framegen::single(&native.from_world), cam.world_to_view_lh);
         assert_eq!(native.to_clip[2][..2], [0.0; 2]);
         assert_eq!(cam.scale, [1.25, 2.222]);
         assert_eq!(cam.jitter, [0.00025, -0.0005]);

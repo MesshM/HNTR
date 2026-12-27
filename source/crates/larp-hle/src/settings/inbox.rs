@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
 use larp_game::settings::When as EngineWhen;
-use larp_gpu::dlss;
+use larp_gpu::upscaling;
 use larp_gpu::hot_swap::{self, LiveProbe};
 use larp_gpu::mv_flicker;
 use larp_gpu::rrdecode;
@@ -587,93 +587,33 @@ pub(crate) fn parse_batch(text: &str) -> ParsedBatch {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DiagKey {
-    ReloadPtShaders,
     Counters,
     Warp,
     WarpJson,
-    RrPreset,
-    RrMask,
-    RrHitDistance,
-    RrHitFilter,
     MvFlicker,
     SkipPipelines,
-    RrReflectionCut,
-    RrFullRate,
-    PtRealBounce,
-    PtUncappedLights,
-    RrSpecularMotion,
-    RrGlassCut,
-    RrWaterCut,
-    RrExposureKnee,
     RtaoHalfRes,
-    PtBounceFullEstimator,
-    PtRetireProbeResolve,
-    PtSunStats,
-    PtPlantShadows,
-    PtReservoirs,
-    PtRadianceCache,
-    PtGiOnly,
 }
 
 impl DiagKey {
     #[cfg(test)]
     pub const ALL: [Self; 26] = [
-        Self::ReloadPtShaders,
         Self::Counters,
         Self::Warp,
         Self::WarpJson,
-        Self::RrPreset,
-        Self::RrMask,
-        Self::RrHitDistance,
-        Self::RrHitFilter,
         Self::MvFlicker,
         Self::SkipPipelines,
-        Self::RrReflectionCut,
-        Self::RrFullRate,
-        Self::PtRealBounce,
-        Self::PtUncappedLights,
-        Self::RrSpecularMotion,
-        Self::RrGlassCut,
-        Self::RrWaterCut,
-        Self::RrExposureKnee,
         Self::RtaoHalfRes,
-        Self::PtBounceFullEstimator,
-        Self::PtRetireProbeResolve,
-        Self::PtSunStats,
-        Self::PtPlantShadows,
-        Self::PtReservoirs,
-        Self::PtRadianceCache,
-        Self::PtGiOnly,
     ];
 
     pub const fn canonical_name(self) -> &'static str {
         match self {
-            Self::ReloadPtShaders => "diag.reload_pt_shaders",
             Self::Counters => "diag.counters",
             Self::Warp => "diag.warp",
             Self::WarpJson => "diag.warp_json",
-            Self::RrPreset => "diag.rr_preset",
-            Self::RrMask => "diag.rr_mask",
-            Self::RrHitDistance => "diag.rr_hit_distance",
-            Self::RrHitFilter => "diag.rr_hit_filter",
             Self::MvFlicker => "diag.mv_flicker",
             Self::SkipPipelines => "diag.skip_pipelines",
-            Self::RrReflectionCut => "diag.rr_reflection_cut",
-            Self::RrFullRate => "diag.rr_full_rate",
-            Self::PtRealBounce => "diag.pt_real_bounce",
-            Self::PtUncappedLights => "diag.pt_uncapped_lights",
-            Self::RrSpecularMotion => "diag.rr_specular_motion",
-            Self::RrGlassCut => "diag.rr_glass_cut",
-            Self::RrWaterCut => "diag.rr_water_cut",
-            Self::RrExposureKnee => "diag.rr_exposure_knee",
             Self::RtaoHalfRes => "diag.rtao_half_res",
-            Self::PtBounceFullEstimator => "diag.pt_bounce_full_estimator",
-            Self::PtRetireProbeResolve => "diag.pt_retire_probe_resolve",
-            Self::PtSunStats => "diag.pt_sun_stats",
-            Self::PtPlantShadows => "diag.pt_plant_shadows",
-            Self::PtReservoirs => "diag.pt_reservoirs",
-            Self::PtRadianceCache => "diag.pt_radiance_cache",
-            Self::PtGiOnly => "diag.pt_gi_only",
         }
     }
 
@@ -681,32 +621,12 @@ impl DiagKey {
         let lower = key.trim().to_ascii_lowercase();
         let short = lower.strip_prefix("diag.").unwrap_or(&lower);
         match short {
-            "reload_pt_shaders" => Some(Self::ReloadPtShaders),
             "counters" => Some(Self::Counters),
             "warp" => Some(Self::Warp),
             "warp_json" => Some(Self::WarpJson),
-            "rr_preset" => Some(Self::RrPreset),
-            "rr_mask" => Some(Self::RrMask),
-            "rr_hit_distance" => Some(Self::RrHitDistance),
-            "rr_hit_filter" => Some(Self::RrHitFilter),
             "mv_flicker" => Some(Self::MvFlicker),
             "skip_pipelines" => Some(Self::SkipPipelines),
-            "rr_reflection_cut" => Some(Self::RrReflectionCut),
-            "rr_full_rate" => Some(Self::RrFullRate),
-            "pt_real_bounce" => Some(Self::PtRealBounce),
-            "pt_uncapped_lights" => Some(Self::PtUncappedLights),
-            "rr_specular_motion" => Some(Self::RrSpecularMotion),
-            "rr_glass_cut" => Some(Self::RrGlassCut),
-            "rr_water_cut" => Some(Self::RrWaterCut),
-            "rr_exposure_knee" => Some(Self::RrExposureKnee),
             "rtao_half_res" => Some(Self::RtaoHalfRes),
-            "pt_bounce_full_estimator" => Some(Self::PtBounceFullEstimator),
-            "pt_retire_probe_resolve" => Some(Self::PtRetireProbeResolve),
-            "pt_sun_stats" => Some(Self::PtSunStats),
-            "pt_plant_shadows" => Some(Self::PtPlantShadows),
-            "pt_reservoirs" => Some(Self::PtReservoirs),
-            "pt_radiance_cache" => Some(Self::PtRadianceCache),
-            "pt_gi_only" => Some(Self::PtGiOnly),
             _ => None,
         }
     }
@@ -1046,7 +966,7 @@ impl Controller {
                 .saturating_duration_since(queued_at)
                 .as_millis()
                 .min(u128::from(u64::MAX)) as u64;
-            let reset_count = dlss::reset_count();
+            let reset_count = upscaling::reset_count();
             let settled = !timed_out_waiting_init && !expect.warp_requested;
             LAST_INBOX_SEQ.store(seq, Ordering::Release);
             let json = format_done_json(seq, std::process::id(), applied_ms, reset_count, settled, &results);
@@ -1054,10 +974,10 @@ impl Controller {
             return true;
         }
 
-        let target_own = expect.target_upscaler.unwrap_or(probe.upscaler_mode) == dlss::OWN;
+        let target_own = expect.target_upscaler.unwrap_or(probe.upscaler_mode) == upscaling::OWN;
         let expect_dlss_reset = expect.expect_dlss_reset && !target_own;
         let required_reset_gen = if expect_dlss_reset {
-            dlss::request_reset()
+            upscaling::request_reset()
         } else {
             0
         };
@@ -1143,7 +1063,7 @@ impl Controller {
                             pending.required_reset_gen = pending.required_reset_gen.max(probe.reset_req_gen);
                         }
                         let reset_settled = !pending.expect.expect_dlss_reset
-                            || probe.upscaler_mode == dlss::OWN
+                            || probe.upscaler_mode == upscaling::OWN
                             || probe.evaluated_count == 0
                             || (pending.upscaler_switch_observed
                                 && probe.reset_done_gen >= pending.required_reset_gen);
@@ -1181,7 +1101,7 @@ impl Controller {
             .saturating_duration_since(pending.started_at)
             .as_millis()
             .min(u128::from(u64::MAX)) as u64;
-        let reset_count = dlss::reset_count();
+        let reset_count = upscaling::reset_count();
         LAST_INBOX_SEQ.store(pending.seq, Ordering::Release);
         let json = format_done_json(
             pending.seq,
@@ -1208,20 +1128,7 @@ fn refresh_post_settle_effective(results: &mut [SettingResult]) {
             continue;
         }
         match item.key.as_str() {
-            "diag.rr_preset" => {
-                item.effective = Some(dlss::effective_rr_preset().to_owned());
-            }
-            "diag.rr_full_rate" => {
-                item.effective = Some(crate::rtultra::reflection_rate().as_str().to_owned());
-            }
-            "diag.rr_glass_cut" => item.effective = Some(bool_str(crate::rtultra::pane_cut_runs(GLASS))),
-            "diag.rr_water_cut" => item.effective = Some(bool_str(crate::rtultra::pane_cut_runs(WATER))),
             "graphics.standalone_rtao" => item.effective = Some(bool_str(larp_gpu::pt::rtao_running())),
-            "diag.pt_gi_only" => item.effective = Some(bool_str(larp_gpu::pt::gi_only_running())),
-            "graphics.path_tracing" => {
-                let running = larp_gpu::pt::ProfileMode::from_u8(larp_gpu::pt::runtime_mode());
-                item.effective = Some(running.as_str().to_owned());
-            }
             "raw_block.bvh_quality" => {
                 if let Some(running) = super::running_bvh_tier() {
                     item.effective = Some(bvh_tier_token(running));
@@ -1284,10 +1191,6 @@ pub(super) fn apply_batch(batch: &ParsedBatch, mut state: Option<&mut State>) ->
         }
     }
 
-    if let Some(target) = expect.target_upscaler {
-        let pending = crate::rtultra::follow_reflection_rate(target == dlss::DLSS_RR);
-        expect.expect_reflection_rate |= pending;
-    }
 
     (results, expect)
 }
@@ -1295,34 +1198,6 @@ pub(super) fn apply_batch(batch: &ParsedBatch, mut state: Option<&mut State>) ->
 fn apply_diag(diag: DiagKey, raw: &str, state: Option<&mut State>, expect: &mut ResetExpectations) -> SettingResult {
     let key = diag.canonical_name();
     match diag {
-        DiagKey::ReloadPtShaders => {
-            use larp_gpu::pt::live_shaders;
-            let report = if raw.eq_ignore_ascii_case("clear") {
-                live_shaders::clear()
-            } else {
-                let dir = if raw == "1" {
-                    std::env::var_os("LARP_PT_LIVE_SHADERS_DIR")
-                        .filter(|dir| !dir.is_empty())
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| {
-                            std::env::var_os("LARP_GAME_DIR").map(PathBuf::from)
-                                .unwrap_or_default().join("pt-live-shaders")
-                        })
-                } else if raw.is_empty() {
-                    return SettingResult::bad(key, raw, "expected 1, clear, or a shader directory");
-                } else {
-                    PathBuf::from(raw)
-                };
-                live_shaders::reload_from_dir(&dir)
-            };
-            let mut result = if report.errors.is_empty() {
-                SettingResult::ok(key, raw, ApplyStatus::Now, Some(report.generation.to_string()))
-            } else {
-                SettingResult::bad(key, raw, "one or more shaders could not be reloaded")
-            };
-            result.detail = Some(report.json());
-            result
-        }
         DiagKey::Counters => apply_counters(key, raw),
         DiagKey::Warp | DiagKey::WarpJson => {
             if expect.warp_requested {
@@ -1340,61 +1215,6 @@ fn apply_diag(diag: DiagKey, raw: &str, state: Option<&mut State>, expect: &mut 
                 Err(error) => SettingResult::bad(key, raw, error),
             }
         }
-        DiagKey::RrPreset => match hot_swap::parse_rr_preset(raw) {
-            Ok(preset) => {
-                dlss::ask_rr_preset(Some(preset));
-                expect.any_reset = true;
-                expect.expect_upscaler_reset = true;
-                expect.expect_dlss_reset = true;
-                SettingResult::ok(
-                    key,
-                    raw,
-                    ApplyStatus::Reset,
-                    Some(dlss::effective_rr_preset().to_owned()),
-                )
-            }
-            Err(err) => SettingResult::bad(key, raw, err),
-        },
-        DiagKey::RrMask => match hot_swap::parse_rr_mask(raw) {
-            Ok(mask) => {
-                dlss::set_rr_mask_mode(mask);
-                SettingResult::ok(
-                    key,
-                    raw,
-                    ApplyStatus::Now,
-                    Some(dlss::rr_mask_mode_name(dlss::rr_mask_mode()).to_owned()),
-                )
-            }
-            Err(err) => SettingResult::bad(key, raw, err),
-        },
-        DiagKey::RrHitDistance => match parse_tolerant_bool(raw) {
-            Some(on) => {
-                rrhit::set_hit_distance_enabled(on);
-                SettingResult::ok(
-                    key,
-                    raw,
-                    ApplyStatus::Now,
-                    Some(if rrhit::hit_distance_enabled() { "on" } else { "off" }.to_owned()),
-                )
-            }
-            None => SettingResult::bad(
-                key,
-                raw,
-                format!("invalid diag.rr_hit_distance: {raw:?} (expected bool)"),
-            ),
-        },
-        DiagKey::RrHitFilter => match hot_swap::parse_hit_filter(raw) {
-            Ok(filter) => {
-                rrdecode::set_hit_filter(filter);
-                SettingResult::ok(
-                    key,
-                    raw,
-                    ApplyStatus::Now,
-                    Some(rrdecode::hit_filter_name(rrdecode::hit_filter()).to_owned()),
-                )
-            }
-            Err(err) => SettingResult::bad(key, raw, err),
-        },
         DiagKey::MvFlicker => match mv_flicker::parse_mode(raw) {
             Some(mode) => {
                 mv_flicker::set_mode(mode);
@@ -1415,84 +1235,10 @@ fn apply_diag(diag: DiagKey, raw: &str, state: Option<&mut State>, expect: &mut 
             Ok(count) => SettingResult::ok(key, raw, ApplyStatus::Now, Some(count.to_string())),
             Err(err) => SettingResult::bad(key, raw, err),
         },
-        DiagKey::RrReflectionCut => apply_live_diag(key, raw, rrhit::set_reflection_cut_enabled, rrhit::reflection_cut_runs),
-        DiagKey::RrFullRate => {
-            let rate = match raw.trim().to_ascii_lowercase().as_str() {
-                "auto" | "default" => None,
-                _ => match ReflectionRate::parse(raw) {
-                    Some(rate) => Some(rate),
-                    None => return SettingResult::bad(key, raw, "expected half, grid, full, auto or default"),
-                },
-            };
-            let rate = match crate::rtultra::ask_reflection_rate(rate) {
-                Ok(rate) => rate,
-                Err(why) => return SettingResult::bad(key, raw, why),
-            };
-            expect.any_reset = true;
-            expect.expect_reflection_rate = true;
-            SettingResult::ok(key, raw, ApplyStatus::Reset, Some(rate.as_str().to_owned()))
-        }
-        DiagKey::PtRealBounce => {
-            apply_diag_switch(key, raw, larp_gpu::pt::set_real_bounce, larp_gpu::pt::real_bounce_asked)
-        }
-        DiagKey::PtUncappedLights => {
-            apply_diag_switch(key, raw, larp_gpu::pt::set_uncapped_lights, larp_gpu::pt::uncapped_lights_asked)
-        }
-        DiagKey::RrSpecularMotion => {
-            apply_live_diag(key, raw, rrdecode::set_specular_motion_enabled, rrdecode::specular_motion_enabled)
-        }
-        DiagKey::RrGlassCut => apply_pane_cut(key, raw, GLASS, rrhit::set_glass_cut_enabled, expect),
-        DiagKey::RrWaterCut => apply_pane_cut(key, raw, WATER, rrhit::set_water_cut_enabled, expect),
-        DiagKey::RrExposureKnee => apply_live_diag(
-            key, raw, rrdecode::frontdoor::set_exposure_knee_enabled, rrdecode::frontdoor::exposure_knee_enabled,
-        ),
         DiagKey::RtaoHalfRes => {
             apply_live_diag(key, raw, larp_gpu::pt::set_rtao_half_res_enabled, larp_gpu::pt::rtao_half_res_enabled)
         }
-        DiagKey::PtBounceFullEstimator => apply_live_diag(
-            key,
-            raw,
-            larp_gpu::pt::set_pt_bounce_full_estimator,
-            larp_gpu::pt::pt_bounce_full_estimator_enabled,
-        ),
-        DiagKey::PtRetireProbeResolve => apply_live_diag(
-            key,
-            raw,
-            larp_gpu::pt::request_retire_probe_resolve,
-            larp_gpu::pt::retire_probe_resolve_requested,
-        ),
-        DiagKey::PtSunStats => {
-            apply_live_diag(key, raw, larp_gpu::pt::set_sun_stats_enabled, larp_gpu::pt::sun_stats_enabled)
-        }
-        DiagKey::PtPlantShadows => apply_live_diag(
-            key,
-            raw,
-            larp_gpu::pt::plants::set_plant_shadows_enabled,
-            larp_gpu::pt::plants::plant_shadows_enabled,
-        ),
-        DiagKey::PtReservoirs => {
-            apply_live_diag(key, raw, larp_gpu::pt::set_pt_reservoirs_enabled, larp_gpu::pt::pt_reservoirs_enabled)
-        }
-        DiagKey::PtRadianceCache => apply_live_diag(
-            key,
-            raw,
-            larp_gpu::pt::set_pt_radiance_cache_enabled,
-            larp_gpu::pt::pt_radiance_cache_enabled,
-        ),
-        DiagKey::PtGiOnly => apply_gi_only(key, raw, state, expect),
     }
-}
-
-fn apply_gi_only(key: &str, raw: &str, state: Option<&mut State>, expect: &mut ResetExpectations) -> SettingResult {
-    let Some(on) = parse_tolerant_bool(raw) else {
-        return SettingResult::bad(key, raw, format!("invalid {key}: {raw:?} (expected bool)"));
-    };
-    if let Err(why) = overlay::ask_gi_only(state, on) {
-        return SettingResult::bad(key, raw, why);
-    }
-    expect.any_reset = true;
-    expect.expect_pt_switch = true;
-    SettingResult::ok(key, raw, ApplyStatus::Reset, Some(bool_str(on)))
 }
 
 fn apply_counters(key: &str, raw: &str) -> SettingResult {
@@ -1554,22 +1300,6 @@ fn apply_live_diag(key: &str, raw: &str, set: fn(bool), runs: fn() -> bool) -> S
 const GLASS: usize = 0;
 const WATER: usize = 1;
 
-fn apply_pane_cut(key: &str, raw: &str, pane: usize, set: fn(bool), expect: &mut ResetExpectations) -> SettingResult {
-    let applied = apply_live_diag(key, raw, set, || true);
-    if applied.status == ApplyStatus::Bad {
-        return applied;
-    }
-    crate::rtultra::follow_pane_rates();
-    let pending = crate::rtultra::pane_rate_pending(pane);
-    expect.any_reset |= pending;
-    expect.expect_pane_rates |= pending;
-    SettingResult {
-        status: if pending { ApplyStatus::Reset } else { ApplyStatus::Now },
-        effective: Some(bool_str(crate::rtultra::pane_cut_runs(pane))),
-        ..applied
-    }
-}
-
 fn bvh_tier_token(tier: u32) -> String {
     RAW_BLOCK_REGISTRY
         .iter()
@@ -1593,14 +1323,6 @@ fn normalize_registry_value(def: &SettingDef, raw: &str) -> String {
             "ultra performance" | "ultra_performance" | "ultra_perf" => "ultra-perf".to_owned(),
             "ultra quality" | "ultra_quality" => "ultra-quality".to_owned(),
             "dlaa" => "native".to_owned(),
-            other => other.to_owned(),
-        },
-        CoreId::RrMode => match t.to_ascii_lowercase().as_str() {
-            "performance" => "perf".to_owned(),
-            "ultra performance" | "ultra_performance" | "ultra_perf" => "ultra-perf".to_owned(),
-            "ultra quality" | "ultra_quality" => "ultra-quality".to_owned(),
-            "dlaa" => "native".to_owned(),
-            "auto" => "default".to_owned(),
             other => other.to_owned(),
         },
         CoreId::Movies if t.eq_ignore_ascii_case("intro") => "off".to_owned(),
@@ -1757,28 +1479,6 @@ pub(super) fn apply_text_live(s: &mut State, def: &'static SettingDef, text: &st
         &mut ResetExpectations::default(),
     );
     result.error.map_or(Ok(()), Err)
-}
-
-fn leave_path_tracing(s: &mut State, persist: bool) -> Result<(), String> {
-    let left = overlay::leave_path_tracing(s).map_err(|_| "path tracing could not be turned off".to_owned())?;
-    if left && persist {
-        persist_canonical_entry(Some(s), "graphics", "path_tracing", Some(LmbValue::from("off")))?;
-    }
-    Ok(())
-}
-
-fn persist_path_tracing(s: &mut State, mode: &str) -> Result<(), String> {
-    let path = lmb_config::active_path().ok_or_else(|| "no active lmb.toml".to_owned())?;
-    let _ = lmb_config::flush_lmb_writes_sync();
-    let crisp = overlay::runs_crisp(s);
-    lmb_config::update_canonical_atomic(&path, |doc| overlay::write_path_tracing(doc, mode, crisp))
-        .map_err(|e| format!("failed to persist graphics.path_tracing: {e}"))?;
-    if let Ok(o) = overlay::opt(s, "upscaler") {
-        s.store.ephemeral_opts.remove("upscaler");
-        s.file.set("upscaler", "dlss-rr", s.opts[o].def.page);
-    }
-    s.store.canon_doc = std::cell::OnceCell::new();
-    Ok(())
 }
 
 fn apply_raw_block_setting(
@@ -2043,23 +1743,19 @@ fn apply_live_or_reset_setting(
         // ---- 10 FrameReset settings ----
         CoreId::Upscaler => {
             let target_code = match lower.as_str() {
-                "off" => dlss::OWN,
-                "dlss" => dlss::DLSS,
-                "fsr" => dlss::FSR,
-                "dittosr" => dlss::DITTO,
-                "xess" => dlss::XESS,
+                "off" => upscaling::OWN,
+                "fsr" => upscaling::FSR,
+                "dittosr" => upscaling::DITTO,
+                "xess" => upscaling::XESS,
                 _ => return SettingResult::bad(key, raw, format!("unsupported upscaler: {raw:?}")),
             };
             match apply_opt_setting(s, def, "upscaler", Some(&lower), persist) {
                 Ok((ApplyStatus::Start, eff)) => SettingResult::start(key, raw, eff),
                 Ok((_, eff)) => {
-                    if let Err(err) = leave_path_tracing(s, persist) {
-                        return SettingResult::bad(key, raw, err);
-                    }
-                    expect.any_reset = true;
+                                        expect.any_reset = true;
                     expect.expect_upscaler_reset = true;
                     expect.target_upscaler = Some(target_code);
-                    if target_code != dlss::OWN {
+                    if target_code != upscaling::OWN {
                         expect.expect_dlss_reset = true;
                     }
                     let canonical_eff = eff.map(|e| if e == "dlss-rr" { "dlss".to_owned() } else { e });
@@ -2086,101 +1782,6 @@ fn apply_live_or_reset_setting(
                         ApplyStatus::Reset,
                         eff.map(|e| canonical_scale_token(&e)).or(Some(lower)),
                     )
-                }
-                Err(err) => SettingResult::bad(key, raw, err),
-            }
-        }
-        CoreId::DlssPreset => {
-            if let Err(err) = check_ui_lock(s, UiSettingId::DlssPreset, def) {
-                return SettingResult::bad(key, raw, err);
-            }
-            let kept = match lower.as_str() {
-                "default" => "",
-                "j" => "j",
-                "k" => "k",
-                "l" => "l",
-                "m" => "m",
-                _ => return SettingResult::bad(key, raw, format!("invalid dlss_preset: {raw:?}")),
-            };
-            dlss::set_sr_preset(kept);
-            if let Err(err) = apply_kept_cache_and_persist(s, "dlss_preset", kept, persist) {
-                return SettingResult::bad(key, raw, err);
-            }
-            expect.any_reset = true;
-            expect.expect_upscaler_reset = true;
-            expect.expect_dlss_reset = true;
-            let eff = if kept.is_empty() { "default" } else { kept }.to_owned();
-            SettingResult::ok(key, raw, ApplyStatus::Reset, Some(eff))
-        }
-        CoreId::RayReconstruction => {
-            let on = match parse_bool_checked(&lower, key, raw) {
-                Ok(b) => b,
-                Err(res) => return res,
-            };
-            let v = u8::from(on);
-            let o = match overlay::opt(s, "upscaler") {
-                Ok(o) => o,
-                Err(_) => return SettingResult::bad(key, raw, "upscaler option unavailable"),
-            };
-            if let Some(reason) = store::opt_lock(s, o) {
-                return SettingResult::bad(key, raw, lock_error(reason, def));
-            }
-            let target_text = match overlay::rr_text(s, u16::from(v)) {
-                Ok(t) => t,
-                Err(_) => {
-                    return SettingResult::bad(
-                        key,
-                        raw,
-                        "ray_reconstruction requires upscaler=dlss",
-                    );
-                }
-            };
-            if let Some(text) = target_text {
-                match apply_opt_setting(s, def, "upscaler", Some(text), persist) {
-                    Ok((ApplyStatus::Start, _)) => {
-                        let cur = overlay::chosen(&s.opts[o])
-                            .is_some_and(|t| t.eq_ignore_ascii_case("dlss-rr"));
-                        return SettingResult::start(key, raw, Some(bool_str(cur)));
-                    }
-                    Ok(_) => {
-                        expect.any_reset = true;
-                        expect.expect_upscaler_reset = true;
-                        expect.expect_dlss_reset = true;
-                        expect.target_upscaler = Some(if on { dlss::DLSS_RR } else { dlss::DLSS });
-                    }
-                    Err(err) => return SettingResult::bad(key, raw, err),
-                }
-            }
-            if !on && let Err(err) = leave_path_tracing(s, persist) {
-                return SettingResult::bad(key, raw, err);
-            }
-            let cur = overlay::chosen(&s.opts[o])
-                .is_some_and(|t| t.eq_ignore_ascii_case("dlss-rr"));
-            SettingResult::ok(key, raw, ApplyStatus::Reset, Some(bool_str(cur)))
-        }
-        CoreId::RrMode => {
-            let pick_text = if lower == "default" {
-                None
-            } else {
-                match engine_scale_token(&lower) {
-                    Some(tok) => Some(tok),
-                    None => return SettingResult::bad(key, raw, format!("invalid rr_mode: {raw:?}")),
-                }
-            };
-            match apply_opt_setting(s, def, "rr_mode", pick_text, persist) {
-                Ok((ApplyStatus::Start, eff)) => {
-                    SettingResult::start(key, raw, eff.map(|e| canonical_scale_token(&e)))
-                }
-                Ok((_, eff)) => {
-                    expect.any_reset = true;
-                    expect.expect_upscaler_reset = true;
-                    expect.expect_dlss_reset = true;
-                    let out = if pick_text.is_none() {
-                        "default".to_owned()
-                    } else {
-                        eff.map_or_else(|| lower.clone(), |e| canonical_scale_token(&e))
-                    };
-                    SettingResult::ok(key, raw, ApplyStatus::Reset, Some(out))
                 }
                 Err(err) => SettingResult::bad(key, raw, err),
             }
@@ -2278,40 +1879,6 @@ fn apply_live_or_reset_setting(
         }
 
         // ---- 36 Live settings ----
-        CoreId::LatencyMode => {
-            if let Err(err) = check_ui_lock(s, UiSettingId::Reflex, def) {
-                return SettingResult::bad(key, raw, err);
-            }
-            let current_eff = |st: &State| -> Option<String> {
-                if overlay::frame_warp_on(st) {
-                    return Some("frame_warp".to_owned());
-                }
-                overlay::opt(st, "reflex")
-                    .ok()
-                    .and_then(|o| overlay::effective(&st.opts[o]))
-                    .map(|t| match t {
-                        "off" => "off",
-                        "boost" => "reflex_boost",
-                        _ => "reflex",
-                    })
-                    .map(str::to_owned)
-            };
-            // Runtime Takes::Start: entering or leaving frame_warp requires restart; never mutate.
-            if lower == "frame_warp" || overlay::frame_warp_on(s) {
-                return SettingResult::start(key, raw, current_eff(s));
-            }
-            let reflex_pick = match lower.as_str() {
-                "off" => "off",
-                "reflex" => "on",
-                "reflex_boost" => "boost",
-                _ => return SettingResult::bad(key, raw, format!("invalid latency_mode: {raw:?}")),
-            };
-            match apply_opt_setting(s, def, "reflex", Some(reflex_pick), persist) {
-                Ok((ApplyStatus::Start, _)) => SettingResult::start(key, raw, current_eff(s)),
-                Ok((status, _)) => SettingResult::ok(key, raw, status, Some(lower)),
-                Err(err) => SettingResult::bad(key, raw, err),
-            }
-        }
         CoreId::Sharpening => {
             let f: f64 = lower.parse().unwrap_or(0.0);
             let pick = if f.abs() < 1e-6 {
@@ -2330,24 +1897,6 @@ fn apply_live_or_reset_setting(
                 Err(err) => SettingResult::bad(key, raw, err),
             }
         }
-        CoreId::SharpenMode => {
-            if let Err(err) = check_ui_lock(s, UiSettingId::SharpenMode, def) {
-                return SettingResult::bad(key, raw, err);
-            }
-            let (v, kept) = match lower.as_str() {
-                "nis" => (ui_value::SHARPEN_NIS, "nis"),
-                "cas" => (ui_value::SHARPEN_CAS, "cas"),
-                _ => return SettingResult::bad(key, raw, format!("invalid sharpen_mode: {raw:?}")),
-            };
-            let Some(mode) = overlay::sharpen_mode(v) else {
-                return SettingResult::bad(key, raw, format!("invalid sharpen_mode: {raw:?}"));
-            };
-            larp_gpu::sharpen::set_mode(mode);
-            if let Err(err) = apply_kept_cache_and_persist(s, "sharpen_mode", kept, persist) {
-                return SettingResult::bad(key, raw, err);
-            }
-            SettingResult::ok(key, raw, ApplyStatus::Now, Some(kept.to_owned()))
-        }
         CoreId::TextureDetail => match apply_opt_setting(s, def, "texture_detail", Some(&lower), persist) {
             Ok((ApplyStatus::Start, eff)) => SettingResult::start(key, raw, eff),
             Ok((status, eff)) => SettingResult::ok(key, raw, status, eff.or(Some(lower))),
@@ -2359,7 +1908,6 @@ fn apply_live_or_reset_setting(
             Err(err) => SettingResult::bad(key, raw, err),
         },
         CoreId::TextureBias => {
-            sampler::set_nvidia_curve(false);
             match apply_opt_setting(s, def, "texture_bias", Some(&lower), persist) {
                 Ok((ApplyStatus::Start, eff)) => SettingResult::start(key, raw, eff),
                 Ok((status, eff)) => SettingResult::ok(key, raw, status, eff.or(Some(lower))),
@@ -2968,36 +2516,6 @@ fn apply_live_or_reset_setting(
                 Err(why) => SettingResult::bad(key, raw, why),
             }
         }
-        CoreId::PathTracing => {
-            let mode = match lower.as_str() {
-                "off" => 0u16,
-                "lite" => 1,
-                "full" => 2,
-                _ => return SettingResult::bad(key, raw, format!("invalid path_tracing: {raw:?}")),
-            };
-            if mode != 0 && let Err(err) = check_ui_lock(s, UiSettingId::PathTracing, def) {
-                return SettingResult::bad(key, raw, err);
-            }
-            if let Err(why) = overlay::pick_path_tracing(s, mode) {
-                return SettingResult::bad(key, raw, why);
-            }
-            expect.any_reset = true;
-            expect.expect_pt_switch = true;
-            if mode != 0 {
-                expect.expect_upscaler_reset = true;
-                expect.expect_dlss_reset = true;
-                expect.target_upscaler = Some(dlss::DLSS_RR);
-            }
-            let saved = match (persist, mode) {
-                (false, _) => Ok(()),
-                (true, 0) => persist_canonical_entry(Some(s), def.section, def.key, Some(LmbValue::from("off"))),
-                (true, _) => persist_path_tracing(s, &lower),
-            };
-            if let Err(err) = saved {
-                return SettingResult::bad(key, raw, err);
-            }
-            SettingResult::ok(key, raw, ApplyStatus::Reset, Some(lower))
-        }
         CoreId::RtUltra => {
             let m = match lower.as_str() {
                 "crisp" | "auto" => 1,
@@ -3117,7 +2635,7 @@ fn apply_live_or_reset_setting(
                     return SettingResult::bad(key, raw, err);
                 }
             }
-            larp_gpu::dlssfg::set_camera_mode(camera);
+            larp_gpu::framegen::set_camera_mode(camera);
             SettingResult::ok(key, raw, ApplyStatus::Now, Some(camera.to_owned()))
         }
         CoreId::FrameWarpWithFg => {
@@ -3149,25 +2667,6 @@ fn apply_live_or_reset_setting(
             if persist
                 && let Err(err) =
                     persist_canonical_entry(Some(s), def.section, def.key, Some(LmbValue::from(lower.as_str())))
-            {
-                return SettingResult::bad(key, raw, err);
-            }
-            SettingResult::ok(key, raw, ApplyStatus::Now, Some(lower))
-        }
-        CoreId::DlssNrIntensity | CoreId::DlssNrStructure | CoreId::DlssNrTone | CoreId::DlssNrSkin => {
-            let field = match def.id {
-                CoreId::DlssNrIntensity => 0,
-                CoreId::DlssNrStructure => 1,
-                CoreId::DlssNrTone => 2,
-                _ => 3,
-            };
-            let Some(pct) = lower.parse::<f64>().ok().filter(|v| v.is_finite()) else {
-                return SettingResult::bad(key, raw, format!("invalid percentage {raw:?} for {key}"));
-            };
-            larp_gpu::nr::ask(field, Some((pct / 100.0).clamp(0.0, 1.0)));
-            if persist
-                && let Err(err) =
-                    persist_canonical_entry(Some(s), def.section, def.key, Some(LmbValue::Int(pct.round() as i64)))
             {
                 return SettingResult::bad(key, raw, err);
             }
@@ -3324,8 +2823,8 @@ pub(super) mod tests {
     struct FgResetGuard;
     impl Drop for FgResetGuard {
         fn drop(&mut self) {
-            larp_gpu::dlssfg::ask_generator(None);
-            larp_gpu::dlssfg::ask(0);
+            larp_gpu::framegen::ask_generator(None);
+            larp_gpu::framegen::ask(0);
         }
     }
 
@@ -3377,7 +2876,7 @@ pub(super) mod tests {
             world_live: true,
             dlss_live: false,
             has_pending_reset: false,
-            upscaler_mode: dlss::DLSS,
+            upscaler_mode: upscaling::DLSS,
             render_scale: 0.667,
             evaluated_count: 10,
             reset_req_gen: 0,
@@ -3625,7 +3124,7 @@ bad_line_without_equals
         let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _fg_guard = FgResetGuard;
         // Use native MVFG generator (live-switchable 2x..6x without Streamline proxy).
-        larp_gpu::dlssfg::ask_generator(Some(3));
+        larp_gpu::framegen::ask_generator(Some(3));
         let dir = scratch("classify");
         let mut s = fresh_state(dir.join("settings.ini"));
 
@@ -3730,13 +3229,13 @@ bad_line_without_equals
             assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
             return;
         }
-        use larp_gpu::dlssfg::camera_mode;
+        use larp_gpu::framegen::camera_mode;
         use larp_ingame_ui::settings::value::{FG_CAMERA_PROJECTION, FG_CAMERA_REAL};
 
         let request = Box::leak(Box::new(0u8));
-        dlss::reset_hooked(std::ptr::from_mut(request) as usize);
-        dlss::render_thread_hooked();
-        dlss::resetting();
+        upscaling::reset_hooked(std::ptr::from_mut(request) as usize);
+        upscaling::render_thread_hooked();
+        upscaling::resetting();
         let dir = scratch("fg-camera-live");
         let mut s = fresh_state(dir.join("settings.ini"));
         assert_eq!(camera_mode(), "real");
@@ -3768,12 +3267,12 @@ bad_line_without_equals
                 }
             }
         }
-        dlss::render_frame_begins(1);
+        upscaling::render_frame_begins(1);
         assert_eq!(*request, 0);
         assert!(!super::super::QUEUED.load(Ordering::Acquire));
 
-        dlss::request_pt_reset();
-        dlss::render_frame_begins(2);
+        upscaling::request_pt_reset();
+        upscaling::render_frame_begins(2);
         assert_eq!(*request, 1);
         lmb_config::set_active_path(None);
         let _ = std::fs::remove_dir_all(&dir);
@@ -3934,7 +3433,7 @@ bad_line_without_equals
         let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _fg_guard = FgResetGuard;
         // Enable live-switchable MVFG so fg_multiplier = 3x/4x exercises Reset + fg_settled barrier.
-        larp_gpu::dlssfg::ask_generator(Some(3));
+        larp_gpu::framegen::ask_generator(Some(3));
         let dir = scratch("settle");
         let inbox = dir.join("inbox.txt");
         let done = done_path_for(&inbox);
@@ -3952,7 +3451,7 @@ bad_line_without_equals
             world_live: true,
             dlss_live: true,
             has_pending_reset: true,
-            upscaler_mode: dlss::DLSS,
+            upscaler_mode: upscaling::DLSS,
             render_scale: 0.667,
             evaluated_count: 100,
             reset_req_gen: 10,
@@ -4095,10 +3594,10 @@ bad_line_without_equals
         let (bad_mvf_res, _) = apply_batch(&bad_mvf, Some(&mut s));
         assert_eq!(bad_mvf_res[0].status, ApplyStatus::Bad);
         // Reset diag globals back to defaults.
-        dlss::set_rr_mask_mode(dlss::RrMaskMode::Bias);
+        upscaling::set_rr_mask_mode(upscaling::RrMaskMode::Bias);
         rrhit::set_hit_distance_enabled(true);
         rrdecode::set_hit_filter(rrdecode::HitFilter::Bilateral3);
-        dlss::ask_rr_preset(None);
+        upscaling::ask_rr_preset(None);
         mv_flicker::set_mode(0);
 
         // Exercise remaining Live + FrameReset settings not covered in the classification test:
@@ -4411,10 +3910,10 @@ bad_line_without_equals
     impl Boot {
         fn new(name: &str) -> Self {
             let request = Box::into_raw(Box::new(0u8));
-            dlss::ask_upscaler(Some(dlss::OWN));
-            dlss::reset_hooked(request as usize);
-            dlss::render_thread_hooked();
-            dlss::resetting();
+            upscaling::ask_upscaler(Some(upscaling::OWN));
+            upscaling::reset_hooked(request as usize);
+            upscaling::render_thread_hooked();
+            upscaling::resetting();
             let dir = scratch(name);
             Self {
                 inbox: dir.join("settings.inbox"),
@@ -4434,7 +3933,7 @@ bad_line_without_equals
             let upscaler = overlay::opt(&boot.state, "upscaler").unwrap();
             overlay::set_pick(&mut boot.state, upscaler, Some("dlss")).unwrap();
             boot.frame_reset();
-            assert_eq!(dlss::upscaler_mode(), dlss::DLSS);
+            assert_eq!(upscaling::upscaler_mode(), upscaling::DLSS);
             boot
         }
 
@@ -4469,13 +3968,13 @@ bad_line_without_equals
         }
 
         fn reset_requested(&mut self) -> bool {
-            dlss::render_frame_begins(self.present);
+            upscaling::render_frame_begins(self.present);
             unsafe { std::mem::take(&mut *self.request) == 1 }
         }
 
         fn frame_reset(&mut self) {
             assert!(self.reset_requested());
-            dlss::resetting();
+            upscaling::resetting();
         }
 
         fn takes_now(&mut self, key: &str, value: &str, effective: &str) {
@@ -4777,15 +4276,15 @@ bad_line_without_equals
             for (env, sr, rr) in [("auto", Half, Full), ("half", Half, Half), ("grid", Grid, Grid), ("full", Full, Full)] {
                 unsafe { std::env::set_var("LARP_RR_FULL_RATE", env) };
                 let mut boot = Boot::new("menu-rate");
-                dlss::ask_upscaler(Some(dlss::DLSS_RR));
+                upscaling::ask_upscaler(Some(upscaling::DLSS_RR));
                 boot.frame_reset();
                 let title = ReflectionTitle::booted_from_env();
                 assert_eq!(reflection_rate(), rr);
-                for (mode, expected) in [(dlss::DLSS, sr), (dlss::DLSS_RR, rr)] {
-                    dlss::ask_upscaler(Some(mode));
+                for (mode, expected) in [(upscaling::DLSS, sr), (upscaling::DLSS_RR, rr)] {
+                    upscaling::ask_upscaler(Some(mode));
                     assert!(!reflection_rate_pending());
                     boot.frame_reset();
-                    assert_eq!(dlss::upscaler_mode(), mode);
+                    assert_eq!(upscaling::upscaler_mode(), mode);
                     title.frame_reset();
                     let (rows, culls, upscale) = title.rows();
                     let shift = u32::from(expected == Half);
@@ -4841,7 +4340,7 @@ bad_line_without_equals
                     if changes {
                         boot.frame_reset();
                     } else {
-                        dlss::resetting();
+                        upscaling::resetting();
                     }
                     title.frame_reset();
                     assert_eq!(crate::rtultra::reflection_rate(), rate, "{env}: {batch}");
@@ -4876,8 +4375,8 @@ bad_line_without_equals
                 boot.takes_now(key, "on", "on");
                 boot.takes_now(key, "off", "off");
             }
-            dlss::ask_upscaler(Some(dlss::DLSS_RR));
-            dlss::resetting();
+            upscaling::ask_upscaler(Some(upscaling::DLSS_RR));
+            upscaling::resetting();
             for (key, pane) in [("diag.rr_glass_cut", 0), ("diag.rr_water_cut", 1)] {
                 for value in ["on", "off", "on"] {
                     boot.ask(&format!("{key} = {value}"));
@@ -4918,8 +4417,8 @@ bad_line_without_equals
             assert!(rrhit::glass_cut_enabled() && rrhit::water_cut_enabled());
             let mut boot = Boot::new("pane-cuts-from-boot");
             let title = crate::rtultra::testing::ReflectionTitle::booted(None);
-            dlss::ask_upscaler(Some(dlss::DLSS_RR));
-            dlss::resetting();
+            upscaling::ask_upscaler(Some(upscaling::DLSS_RR));
+            upscaling::resetting();
             title.frame_reset();
             crate::rtultra::panes_recreated([false; 2]);
             let mut runs = ["off"; 2];

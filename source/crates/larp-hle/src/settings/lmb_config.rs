@@ -1167,10 +1167,8 @@ pub fn game_setting_location<'a>(key: &'a str) -> (&'static str, &'a str) {
         "manual_mip_bias" => ("raw_block", key),
         "upscaler"
         | "upscaler_mode"
-        | "rr_mode"
         | "frame_generator"
         | "frame_generation"
-        | "reflex"
         | "vram_limit"
         | "tree_tessellation_enabled" => ("graphics", key),
         _ => ("graphics.game", key),
@@ -1191,10 +1189,8 @@ pub static CANONICAL_GAME_KEYS: &[(&str, &str, &str)] = &[
     ("raw_block", "manual_mip_bias", "manual_mip_bias"),
     ("graphics", "upscaler", "upscaler"),
     ("graphics", "upscaler_mode", "upscaler_mode"),
-    ("graphics", "rr_mode", "rr_mode"),
     ("graphics", "frame_generator", "frame_generator"),
     ("graphics", "frame_generation", "frame_generation"),
-    ("graphics", "reflex", "reflex"),
     ("graphics", "vram_limit", "vram_limit"),
     ("graphics", "tree_tessellation_enabled", "tree_tessellation_enabled"),
 ];
@@ -1277,15 +1273,6 @@ pub fn toml_to_engine_game_value(key: &str, val: &LmbValue) -> Option<String> {
                 other => Some(other.to_owned()),
             }
         }
-        "rr_mode" => {
-            let s = val.as_str()?;
-            match s.trim().to_ascii_lowercase().as_str() {
-                "" | "default" | "auto" => None,
-                "ultra-perf" | "ultra_perf" | "ultra performance" => Some("ultra performance".to_owned()),
-                "perf" | "performance" => Some("performance".to_owned()),
-                other => Some(other.to_owned()),
-            }
-        }
         "vram_limit" => {
             let s = val.as_str()?;
             let t = s.trim().to_ascii_lowercase();
@@ -1363,7 +1350,7 @@ pub fn engine_game_value_to_toml(key: &str, text: &str) -> Option<LmbValue> {
         }
         "upscaler" => {
             if t.is_empty() || t.eq_ignore_ascii_case("default") {
-                Some(LmbValue::Str("dlss".to_owned()))
+                Some(LmbValue::Str("fsr".to_owned()))
             } else {
                 Some(LmbValue::Str(t.to_ascii_lowercase()))
             }
@@ -1375,15 +1362,9 @@ pub fn engine_game_value_to_toml(key: &str, text: &str) -> Option<LmbValue> {
             "ultra quality" | "ultra_quality" | "ultra-quality" => Some(LmbValue::Str("ultra-quality".to_owned())),
             other => Some(LmbValue::Str(other.to_owned())),
         },
-        "rr_mode" => match t.to_ascii_lowercase().as_str() {
-            "" | "default" | "auto" => Some(LmbValue::Str("default".to_owned())),
-            "ultra performance" => Some(LmbValue::Str("ultra-perf".to_owned())),
-            "performance" => Some(LmbValue::Str("perf".to_owned())),
-            other => Some(LmbValue::Str(other.to_owned())),
-        },
         "frame_generator" => {
             if t.is_empty() || t.eq_ignore_ascii_case("default") {
-                Some(LmbValue::Str("dlss".to_owned()))
+                Some(LmbValue::Str("auto".to_owned()))
             } else {
                 Some(LmbValue::Str(t.to_ascii_lowercase()))
             }
@@ -1391,13 +1372,6 @@ pub fn engine_game_value_to_toml(key: &str, text: &str) -> Option<LmbValue> {
         "frame_generation" => {
             if t.is_empty() || t.eq_ignore_ascii_case("default") {
                 Some(LmbValue::Str("off".to_owned()))
-            } else {
-                Some(LmbValue::Str(t.to_ascii_lowercase()))
-            }
-        }
-        "reflex" => {
-            if t.is_empty() || t.eq_ignore_ascii_case("default") {
-                Some(LmbValue::Str("on".to_owned()))
             } else {
                 Some(LmbValue::Str(t.to_ascii_lowercase()))
             }
@@ -1466,18 +1440,6 @@ pub fn read_game_settings(doc: &LmbDocument) -> Vec<(String, String)> {
         }
     }
     map.into_iter().collect()
-}
-
-/// DLSS Super Resolution choices shared by the in-game menu and startup.
-pub fn dlss_preset_choice(raw: &str) -> Option<&'static str> {
-    Some(match raw.trim().to_ascii_lowercase().as_str() {
-        "" | "auto" | "default" | "0" => "",
-        "j" | "10" => "j",
-        "k" | "11" => "k",
-        "l" | "12" => "l",
-        "m" | "13" => "m",
-        _ => return None,
-    })
 }
 
 /// Canonical controller prompt selector shared by the menu and startup plan.
@@ -1556,14 +1518,6 @@ fn forced_sync_interval(value: Option<&LmbValue>) -> Option<u32> {
 pub(super) fn hdr_brightness_choice(raw: f64) -> Option<String> {
     let (min, max) = HDR_BRIGHTNESS_RANGE;
     (raw.is_finite() && (min..=max).contains(&raw)).then(|| format!("{raw:.2}"))
-}
-
-pub(super) fn sharpen_mode_choice(raw: &str) -> Option<&'static str> {
-    Some(match raw.trim().to_ascii_lowercase().as_str() {
-        "nis" | "nvidia" | "default" => "nis",
-        "cas" | "fidelityfx" | "ffx" => "cas",
-        _ => return None,
-    })
 }
 
 pub(super) fn hud_mode(raw: &str) -> Option<&'static str> {
@@ -1700,50 +1654,24 @@ pub fn read_menu_values(doc: &LmbDocument) -> BTreeMap<String, String> {
     if let Some(brightness) = doc.get_f64("display", "hdr_brightness").and_then(hdr_brightness_choice) {
         out.insert("hdr_brightness".to_owned(), brightness);
     }
-    if let Some(mode) = doc.get_str("graphics", "sharpen_mode").as_deref().and_then(sharpen_mode_choice) {
-        out.insert("sharpen_mode".to_owned(), mode.to_owned());
-    }
     if let Some(rt) = doc.get_str("graphics", "rt_ultra") {
         let rt = rt.trim().to_ascii_lowercase();
         if !rt.is_empty() && rt != "off" {
             out.insert("rt_ultra".to_owned(), rt);
         }
     }
-    if let Some(preset) = doc.get_str("graphics", "dlss_preset").as_deref().and_then(dlss_preset_choice) {
-        let saved = if preset.is_empty() { "default" } else { preset };
-        out.insert("dlss_preset".to_owned(), saved.to_owned());
-    }
     if let Some(fw) = doc.get_str("graphics", "frame_warp") {
         if parse_tolerant_bool(&fw) == Some(true) {
             out.insert("frame_warp".to_owned(), "on".to_owned());
         }
     }
-    if let Some(b) = doc.get_bool("graphics", "dlss_nr") {
-        if b {
-            out.insert("dlss_nr".to_owned(), "1".to_owned());
-        }
-    }
     if let Some(b) = doc.get_bool("graphics", "depth_of_field") {
         out.insert("depth_of_field".to_owned(), if b { "on" } else { "off" }.to_owned());
     }
-    if let Some(sl) = doc.get_str("graphics", "streamline").or_else(|| doc.get_str("graphics", "fg_backend")) {
-        let sl = sl.trim().to_ascii_lowercase();
-        if matches!(sl.as_str(), "on" | "streamline") {
-            out.insert("fg_backend".to_owned(), "streamline".to_owned());
-        } else if matches!(sl.as_str(), "off" | "ngx") {
-            out.insert("fg_backend".to_owned(), "ngx".to_owned());
-        }
-    }
-    if let Some(mfg) = doc.get_str("graphics", "mfg_unlocker") {
-        match mfg.trim().to_ascii_lowercase().as_str() {
-            "on" | "1" | "true" => {
-                out.insert("mfg_unlocker".to_owned(), "1".to_owned());
-            }
-            "off" | "0" | "false" => {
-                out.insert("mfg_unlocker".to_owned(), "0".to_owned());
-            }
-            _ => {}
-        }
+    if let Some(generator @ ("off" | "fsr" | "xess" | "mvfg")) =
+        doc.get_str("graphics", "frame_generator").map(|v| v.trim().to_ascii_lowercase()).as_deref()
+    {
+        out.insert("fg_backend".to_owned(), generator.to_owned());
     }
     if let Some(sb) = doc.get_i64("graphics", "stream_budget") {
         if sb > 0 {
@@ -1857,18 +1785,9 @@ pub fn set_menu_value(doc: &mut LmbDocument, key: &str, to: Option<&str>) {
             let v = to.filter(|s| !s.is_empty()).unwrap_or("off");
             doc.set("graphics", "rt_ultra", LmbValue::Str(v.to_owned()));
         }
-        "dlss_preset" => {
-            let preset = to.and_then(dlss_preset_choice).filter(|p| !p.is_empty()).unwrap_or("default");
-            doc.set("graphics", "dlss_preset", LmbValue::Str(preset.to_owned()));
-        }
         "fg_backend" => {
-            let v = match to {
-                Some("streamline") => "on",
-                Some("ngx") => "off",
-                Some("") | None => "auto",
-                Some(other) => other,
-            };
-            doc.set("graphics", "streamline", LmbValue::Str(v.to_owned()));
+            let generator = to.filter(|v| !v.is_empty()).unwrap_or("auto");
+            doc.set("graphics", "frame_generator", LmbValue::Str(generator.to_owned()));
         }
         "frame_warp" => {
             let on = to.and_then(parse_tolerant_bool).unwrap_or(false);
@@ -1878,20 +1797,7 @@ pub fn set_menu_value(doc: &mut LmbDocument, key: &str, to: Option<&str>) {
             let brightness = to.and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| hdr_brightness_choice(*v).is_some());
             doc.set("display", "hdr_brightness", LmbValue::Float(brightness.unwrap_or(1.0)));
         }
-        "sharpen_mode" => {
-            let mode = to.and_then(sharpen_mode_choice).unwrap_or("cas");
-            doc.set("graphics", "sharpen_mode", LmbValue::Str(mode.to_owned()));
-        }
-        "dlss_nr" => doc.set("graphics", "dlss_nr", LmbValue::Bool(to.and_then(parse_tolerant_bool).unwrap_or(false))),
         "depth_of_field" => doc.set("graphics", "depth_of_field", LmbValue::Bool(to.and_then(parse_tolerant_bool).unwrap_or(true))),
-        "mfg_unlocker" => {
-            let v = match to {
-                Some("1") | Some("on") => "on",
-                Some("0") | Some("off") => "off",
-                _ => "auto",
-            };
-            doc.set("graphics", "mfg_unlocker", LmbValue::Str(v.to_owned()));
-        }
         "stream_budget" => {
             let n = to.and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
             doc.set("graphics", "stream_budget", LmbValue::Int(n));
@@ -1988,7 +1894,6 @@ pub struct LmbStartupPlan {
     pub auto_vrr: bool,
     pub stream_budget_mb: Option<u64>,
     pub card_budget_mb: Option<u64>,
-    pub skodar_at_start: bool,
 }
 
 impl LmbStartupPlan {
@@ -2035,17 +1940,6 @@ impl LmbStartupPlan {
         }
         out
     }
-}
-
-fn nr_fraction(value: &LmbValue) -> Option<String> {
-    let fraction = match value {
-        LmbValue::Int(percent) => *percent as f64 / 100.0,
-        other => {
-            let v = other.as_f64()?;
-            if v > 1.0 { v / 100.0 } else { v }
-        }
-    };
-    Some(format!("{:.2}", fraction.clamp(0.0, 1.0)))
 }
 
 pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
@@ -2150,8 +2044,8 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
         for (key, value) in read_game_settings(doc) {
             let Some(def) = super::SETTINGS.iter().find(|def| def.key == key) else { continue };
             if matches!(def.target, super::Target::FrameGeneration | super::Target::FrameGenerator
-                | super::Target::Upscaler | super::Target::UpscalerScale | super::Target::RrScale
-                | super::Target::RrPreset | super::Target::Reflex | super::Target::Sharpening)
+                | super::Target::Upscaler | super::Target::UpscalerScale
+                | super::Target::Sharpening)
                 && let Some(var) = def.env
                 && super::env_value(def, &value).is_some()
             {
@@ -2162,25 +2056,15 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
 
     let frame_generator = doc
         .get_str("graphics", "frame_generator")
-        .unwrap_or_else(|| "dlss".to_owned())
+        .unwrap_or_else(|| "auto".to_owned())
         .trim()
         .to_ascii_lowercase();
     let frame_warp_on = doc
         .get_str("graphics", "frame_warp")
         .and_then(|s| parse_tolerant_bool(&s))
         .unwrap_or(false);
-    // Legacy `frame_generator = "skodar"` aliases the unified Streamline DLSS-G backend.
-    plan.skodar_at_start = false;
 
     if !bench {
-        if let Some(preset) = doc
-            .get_str("graphics", "dlss_preset")
-            .as_deref()
-            .and_then(dlss_preset_choice)
-            .filter(|p| !p.is_empty())
-        {
-            push("LARP_DLSS_PRESET", preset.to_owned());
-        }
         if frame_warp_on {
             push("LARP_FRAME_WARP", "on".to_owned());
         }
@@ -2188,31 +2072,6 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
             let r = rt_ultra.trim().to_ascii_lowercase();
             if matches!(r.as_str(), "auto" | "crisp" | "max" | "raw" | "rr") {
                 push("LARP_RT_ULTRA", r);
-            }
-        }
-        let dlss_nr_on = match doc.get("graphics", "dlss_nr") {
-            Some(LmbValue::Bool(b)) => *b,
-            Some(LmbValue::Int(n)) => *n != 0,
-            Some(LmbValue::Str(s)) => parse_tolerant_bool(s).unwrap_or(false),
-            _ => false,
-        };
-        if dlss_nr_on {
-            push("LARP_DLSS_NR", "1".to_owned());
-            if let Some(b) = doc.get_str("graphics", "dlss_nr_build") {
-                let b = b.trim().to_ascii_lowercase();
-                if matches!(b.as_str(), "fp8" | "fp16" | "standard") {
-                    push("LARP_DLSS_NR_BUILD", b);
-                }
-            }
-            for (key, var) in [
-                ("dlss_nr_intensity", "LARP_DLSS_NR_INTENSITY"),
-                ("dlss_nr_structure", "LARP_DLSS_NR_STRUCTURE"),
-                ("dlss_nr_tone", "LARP_DLSS_NR_TONE"),
-                ("dlss_nr_skin", "LARP_DLSS_NR_SKIN"),
-            ] {
-                if let Some(fraction) = doc.get("graphics", key).and_then(nr_fraction) {
-                    push(var, fraction);
-                }
             }
         }
     }
@@ -2226,43 +2085,6 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
             "projection" => push("LARP_FG_CAMERA", camera),
             "real" | "synced" | "gpu" | "auto" | "default" => push("LARP_FG_CAMERA", "real".to_owned()),
             _ => {}
-        }
-    }
-
-    let streamline = doc
-        .get_str("graphics", "streamline")
-        .or_else(|| doc.get_str("graphics", "fg_backend"))
-        .unwrap_or_else(|| "auto".to_owned())
-        .trim()
-        .to_ascii_lowercase();
-    if !frame_warp_on {
-        match streamline.as_str() {
-            "off" | "ngx" | "dlss_ngx" => push("LARP_FG_BACKEND", "ngx".to_owned()),
-            "streamline" | "on" | "skodar" | "dlss_streamline" => push("LARP_FG_BACKEND", "streamline".to_owned()),
-            // Leave `LARP_FG_BACKEND` unset for `"auto"` so `slfg` keeps `PICKED_BY_DEFAULT = true`
-            // (auto-activates Streamline on RTX 40/50 + HAGS, fails soft cleanly on RTX 20/30 / HAGS-off / AMD).
-            _ => {}
-        }
-    }
-
-    let mfg = doc
-        .get_str("graphics", "mfg_unlocker")
-        .unwrap_or_else(|| "auto".to_owned())
-        .trim()
-        .to_ascii_lowercase();
-    match mfg.as_str() {
-        "on" | "1" | "true" => {
-            if !frame_warp_on {
-                push("LARP_MFG_UNLOCKER", "1".to_owned());
-            } else {
-                push("LARP_MFG_UNLOCKER", "0".to_owned());
-            }
-        }
-        "off" | "0" | "false" => push("LARP_MFG_UNLOCKER", "0".to_owned()),
-        _ => {
-            if frame_warp_on {
-                push("LARP_MFG_UNLOCKER", "0".to_owned());
-            }
         }
     }
 
@@ -2298,9 +2120,6 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
         _ => {}
     }
 
-    if let Some(mode) = doc.get_str("graphics", "sharpen_mode").as_deref().and_then(sharpen_mode_choice) {
-        push("LARP_SHARPEN_MODE", mode.to_owned());
-    }
     if doc.get_bool("graphics", "rt_gi_ultra").unwrap_or(false) {
         push("LARP_RT_GI_ULTRA", "1".to_owned());
     }
@@ -2655,24 +2474,6 @@ pub fn set_control_entry(doc: &mut LmbDocument, key: &str, value: Option<&str>) 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn dlss_auto_leaves_startup_unset_and_preset_m_stays_explicit() {
-        for (input, saved, env) in [
-            ("", "default", None),
-            ("default", "default", None),
-            ("m", "m", Some("m")),
-        ] {
-            let mut doc = LmbDocument::new();
-            set_menu_value(&mut doc, "dlss_preset", Some(input));
-            let doc = LmbDocument::parse(&doc.serialize());
-            assert_eq!(doc.get_str("graphics", "dlss_preset").as_deref(), Some(saved));
-            assert_eq!(read_menu_values(&doc)["dlss_preset"], saved);
-            let plan = build_startup_plan(&doc, false);
-            let actual = plan.menu_vars.iter().find(|(key, _)| *key == "LARP_DLSS_PRESET");
-            assert_eq!(actual.map(|(_, value)| value.as_str()), env);
-        }
-    }
 
     #[test]
     fn native_pc_port_keys_roundtrip_and_reach_startup() {
@@ -3826,24 +3627,6 @@ vignette = true
     }
 
     #[test]
-    fn dlss_nr_accepts_bool_int_and_string_switches() {
-        for toml in [
-            "[graphics]\ndlss_nr = true\n",
-            "[graphics]\ndlss_nr = \"true\"\n",
-            "[graphics]\ndlss_nr = \"on\"\n",
-            "[graphics]\ndlss_nr = \"1\"\n",
-            "[graphics]\ndlss_nr = 1\n",
-        ] {
-            let doc = LmbDocument::parse(toml);
-            let plan = build_startup_plan(&doc, false);
-            assert!(
-                plan.menu_vars.iter().any(|(k, v)| *k == "LARP_DLSS_NR" && v == "1"),
-                "expected LARP_DLSS_NR=1 for {toml:?}"
-            );
-        }
-    }
-
-    #[test]
     fn perf_overlay_style_corner_and_shader_toast_round_trip() {
         let var_of = |toml: &str, name: &str| {
             let doc = LmbDocument::parse(toml);
@@ -4012,7 +3795,7 @@ frame_rate = 90
         let (mut menu, mut overrides) = (plan.menu_vars, plan.overrides);
         menu.sort();
         overrides.sort();
-        (menu, overrides, (plan.heatwave_off, plan.auto_vrr, plan.stream_budget_mb, plan.card_budget_mb, plan.skodar_at_start))
+        (menu, overrides, (plan.heatwave_off, plan.auto_vrr, plan.stream_budget_mb, plan.card_budget_mb))
     }
 
     fn game(text: &str) -> BTreeMap<String, String> {

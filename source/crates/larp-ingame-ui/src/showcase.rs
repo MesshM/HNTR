@@ -11,7 +11,7 @@ use crate::settings::{SettingId, Settings, When, value};
 use crate::shell::{OverlayShell, node};
 use crate::telemetry::{FgHealth, FrameSample, PerfStatus};
 use crate::truth::PipelineBase;
-use larp_settings_core::pipeline::{GpuVendor, NvidiaArch, PipelineIntent, SystemCaps};
+use larp_settings_core::pipeline::{PipelineIntent, SystemCaps};
 
 pub const NAMES: [&str; 5] = [
     "01_hint_toast_4k.png",
@@ -137,7 +137,7 @@ impl OverlayHost for RecordingHost {
     fn pipeline_base(&self) -> Option<PipelineBase> {
         (!self.no_pipeline).then(|| PipelineBase {
             intent: self.intent.clone().unwrap_or_default(),
-            caps: self.caps.unwrap_or_else(rtx_50_caps),
+            caps: self.caps.unwrap_or_else(full_caps),
         })
     }
 
@@ -209,20 +209,11 @@ impl OverlayHost for RecordingHost {
     }
 }
 
-/// An RTX 50 machine with every optional runtime installed.
-pub fn rtx_50_caps() -> SystemCaps {
+/// A machine with every optional runtime installed.
+pub fn full_caps() -> SystemCaps {
     SystemCaps {
-        gpu_vendor: GpuVendor::Nvidia,
-        nvidia_arch: NvidiaArch::Blackwell50,
-        vram_mib: 32_768,
-        hags_enabled: true,
-        has_streamline_dll: true,
-        has_dlssg_dll: true,
-        has_mfg_unlocker_dll: true,
-        has_sm86_fg_dll: true,
+        vram_mib: 16_384,
         has_xess_fg_dll: true,
-        has_dlss5_fp8: true,
-        has_dlss5_fp16: true,
         hdr_capable: true,
         vrr_capable: true,
         refresh_hz: Some(144),
@@ -244,11 +235,10 @@ pub fn perf_status() -> PerfStatus {
     PerfStatus {
         fg: FgHealth::Active,
         fg_factor: 2,
-        fg_name: "Skodar",
-        upscaler: "DLSS K",
+        fg_name: "FSR",
+        upscaler: "FSR",
         rt: true,
         hdr: true,
-        reflex_cap_fps: 118,
         vram_used_gb: 9.8,
         vram_total_gb: 31.4,
         ram_used_gb: 18.4,
@@ -388,8 +378,8 @@ pub fn states(spec: OutputSpec) -> Result<Vec<(&'static str, OverlayShell)>, Pac
     out.push((NAMES[2], a.shell.clone()));
 
     let boot = Settings::defaults()
-        .with(SettingId::RayReconstruction, value::ON)
-        .with(SettingId::Upscaler, 1)
+        .with(SettingId::Upscaler, value::UPSCALER_OFF)
+        .with(SettingId::FrameGen, value::FG_2X)
         .with(SettingId::PerfHud, value::HUD_COMPACT)
         .with(SettingId::BootHint, value::OFF);
     let mut b = Driver::new(boot);
@@ -485,7 +475,7 @@ mod tests {
         assert!(!fixed.restart_banner_visible());
         assert!(fixed.undo_available());
         assert_eq!(fixed.toast_state(), ToastState::Visible);
-        assert!(fixed.view().flash[SettingId::Upscaler.index()] > 0.2);
+        assert!(fixed.view().flash[SettingId::FrameGen.index()] > 0.2);
     }
 
     fn overlaps(a: [i32; 4], b: [i32; 4]) -> bool {

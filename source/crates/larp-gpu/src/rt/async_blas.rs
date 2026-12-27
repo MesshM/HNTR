@@ -73,7 +73,6 @@ pub(crate) struct JobSummary {
     pub(crate) flags: u32,
     pub(crate) has_posts: bool,
     pub(crate) early_refused: bool,
-    pub(crate) nvapi_triangles: bool,
 }
 
 impl JobSummary {
@@ -94,14 +93,13 @@ pub(crate) enum FallbackReason {
     Compaction = 3,
     Posts = 4,
     EarlyRefused = 5,
-    NvapiRefused = 6,
-    NotDynamicBlas = 7,
-    ListIneligible = 8,
-    PostBuildPresent = 9,
-    PacketRecordFailed = 10,
+    NotDynamicBlas = 6,
+    ListIneligible = 7,
+    PostBuildPresent = 8,
+    PacketRecordFailed = 9,
 }
 
-const FALLBACK_COUNT: usize = 11;
+const FALLBACK_COUNT: usize = 10;
 
 /// Result of batch-level Async Compute gating.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,9 +146,6 @@ pub(crate) fn evaluate_batch(
         return GateVerdict::Allow { require_p78: false };
     }
     if p78_on {
-        if jobs.iter().any(|j| j.nvapi_triangles) {
-            return GateVerdict::Fallback(FallbackReason::NvapiRefused);
-        }
         return GateVerdict::Allow { require_p78: true };
     }
     GateVerdict::Fallback(FallbackReason::NotDynamicBlas)
@@ -163,12 +158,10 @@ pub(crate) struct Counters {
     pub(crate) eligible_batches: u64,
     pub(crate) packets_recorded: u64,
     pub(crate) builds_offloaded: u64,
-    pub(crate) nvapi_builds_offloaded: u64,
     pub(crate) reject_rehydrate: u64,
     pub(crate) reject_compaction: u64,
     pub(crate) reject_posts: u64,
     pub(crate) reject_early_refused: u64,
-    pub(crate) reject_nvapi: u64,
     pub(crate) reject_not_dynamic_blas: u64,
     pub(crate) reject_list: u64,
     pub(crate) reject_post_build: u64,
@@ -178,7 +171,6 @@ pub(crate) struct Counters {
 static ELIGIBLE_BATCHES: AtomicU64 = AtomicU64::new(0);
 static PACKETS_RECORDED: AtomicU64 = AtomicU64::new(0);
 static BUILDS_OFFLOADED: AtomicU64 = AtomicU64::new(0);
-static NVAPI_BUILDS_OFFLOADED: AtomicU64 = AtomicU64::new(0);
 static FALLBACKS: [AtomicU64; FALLBACK_COUNT] = [const { AtomicU64::new(0) }; FALLBACK_COUNT];
 static SHUTDOWN_LOGGED: AtomicBool = AtomicBool::new(false);
 
@@ -186,12 +178,9 @@ pub(crate) fn note_eligible() {
     ELIGIBLE_BATCHES.fetch_add(1, Ordering::Relaxed);
 }
 
-pub(crate) fn note_packet_recorded(builds: u64, nvapi_builds: u64) {
+pub(crate) fn note_packet_recorded(builds: u64) {
     PACKETS_RECORDED.fetch_add(1, Ordering::Relaxed);
     BUILDS_OFFLOADED.fetch_add(builds, Ordering::Relaxed);
-    if nvapi_builds > 0 {
-        NVAPI_BUILDS_OFFLOADED.fetch_add(nvapi_builds, Ordering::Relaxed);
-    }
 }
 
 pub(crate) fn note_fallback(reason: FallbackReason) {
@@ -203,12 +192,10 @@ pub(crate) fn snapshot_counters() -> Counters {
         eligible_batches: ELIGIBLE_BATCHES.load(Ordering::Relaxed),
         packets_recorded: PACKETS_RECORDED.load(Ordering::Relaxed),
         builds_offloaded: BUILDS_OFFLOADED.load(Ordering::Relaxed),
-        nvapi_builds_offloaded: NVAPI_BUILDS_OFFLOADED.load(Ordering::Relaxed),
         reject_rehydrate: FALLBACKS[FallbackReason::Rehydrate as usize].load(Ordering::Relaxed),
         reject_compaction: FALLBACKS[FallbackReason::Compaction as usize].load(Ordering::Relaxed),
         reject_posts: FALLBACKS[FallbackReason::Posts as usize].load(Ordering::Relaxed),
         reject_early_refused: FALLBACKS[FallbackReason::EarlyRefused as usize].load(Ordering::Relaxed),
-        reject_nvapi: FALLBACKS[FallbackReason::NvapiRefused as usize].load(Ordering::Relaxed),
         reject_not_dynamic_blas: FALLBACKS[FallbackReason::NotDynamicBlas as usize].load(Ordering::Relaxed),
         reject_list: FALLBACKS[FallbackReason::ListIneligible as usize].load(Ordering::Relaxed),
         reject_post_build: FALLBACKS[FallbackReason::PostBuildPresent as usize].load(Ordering::Relaxed),
@@ -222,12 +209,10 @@ pub(crate) fn log_shutdown() {
     let any = c.eligible_batches
         | c.packets_recorded
         | c.builds_offloaded
-        | c.nvapi_builds_offloaded
         | c.reject_rehydrate
         | c.reject_compaction
         | c.reject_posts
         | c.reject_early_refused
-        | c.reject_nvapi
         | c.reject_not_dynamic_blas
         | c.reject_list
         | c.reject_post_build
@@ -239,12 +224,10 @@ pub(crate) fn log_shutdown() {
         async_blas_eligible_batches = c.eligible_batches,
         async_blas_packets_recorded = c.packets_recorded,
         async_blas_builds_offloaded = c.builds_offloaded,
-        async_blas_nvapi_builds_offloaded = c.nvapi_builds_offloaded,
         async_blas_reject_rehydrate = c.reject_rehydrate,
         async_blas_reject_compaction = c.reject_compaction,
         async_blas_reject_posts = c.reject_posts,
         async_blas_reject_early_refused = c.reject_early_refused,
-        async_blas_reject_nvapi = c.reject_nvapi,
         async_blas_reject_not_dynamic_blas = c.reject_not_dynamic_blas,
         async_blas_reject_list = c.reject_list,
         async_blas_reject_post_build = c.reject_post_build,
@@ -263,7 +246,6 @@ mod tests {
             flags: ALLOW_UPDATE | flags,
             has_posts: false,
             early_refused: false,
-            nvapi_triangles: false,
         }
     }
 
@@ -277,7 +259,6 @@ mod tests {
             flags: 0x4, // PREFER_FAST_TRACE, no ALLOW_UPDATE
             has_posts: false,
             early_refused: false,
-            nvapi_triangles: false,
         }
     }
 
@@ -287,7 +268,6 @@ mod tests {
             flags: 0x8,
             has_posts: false,
             early_refused: false,
-            nvapi_triangles: false,
         }
     }
 
@@ -543,7 +523,6 @@ mod tests {
                 scratch_bytes: sizes.ScratchDataSizeInBytes,
                 result_bytes: sizes.ResultDataMaxSizeInBytes,
                 snapshot: None,
-                nvapi_triangles: false,
             }],
         )
         .expect("record dynamic BLAS async compute packet");
@@ -1011,7 +990,6 @@ mod tests {
                 scratch_bytes: blas_info.ScratchDataSizeInBytes.max(256),
                 result_bytes: blas_info.ResultDataMaxSizeInBytes.max(256),
                 snapshot: None,
-                nvapi_triangles: false,
             })
             .collect();
 
@@ -1220,7 +1198,6 @@ mod tests {
             scratch_bytes: blas_info.ScratchDataSizeInBytes.max(256),
             result_bytes: blas_info.ResultDataMaxSizeInBytes.max(256),
             snapshot: None,
-            nvapi_triangles: false,
         };
 
         let make_solo = |is_async_blas: bool| {
@@ -1377,7 +1354,6 @@ mod tests {
             scratch_bytes: blas_info.ScratchDataSizeInBytes.max(256),
             result_bytes: blas_info.ResultDataMaxSizeInBytes.max(256),
             snapshot: None,
-            nvapi_triangles: false,
         };
 
         // Hold t4_queue deterministically in-flight via a real D3D12 gate fence so Submission 2
