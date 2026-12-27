@@ -58,6 +58,11 @@ fn takes_ours(name: &str) -> bool {
         && patch.is_some_and(|patch| patch >= HEADERS_VERSION & 0xfff)
 }
 
+/// The first of the offered versions that takes these descriptions.
+fn ours(offered: &[(u64, String)]) -> Option<&(u64, String)> {
+    offered.iter().find(|(_, name)| takes_ours(name))
+}
+
 const SIGNAL_INDIRECT_SPECULAR: u32 = 1 << 5;
 const ENABLE_DEBUGGING: u32 = 1 << 0;
 const ENABLE_VALIDATION: u32 = 1 << 1;
@@ -463,7 +468,7 @@ struct Running {
     last: Option<Last>,
     /// What the context was made from, which the runtime may look at until it is destroyed
     /// (`ffx_api.h`, `ffxCreateContext`).
-    _made_from: Box<(Create, ffx::BackendDx12)>,
+    _made_from: Box<(Create, ffx::BackendDx12, ffx::OverrideVersion)>,
 }
 // SAFETY: the runtime's handle, used under its lock.
 unsafe impl Send for Running {}
@@ -601,15 +606,14 @@ impl Denoiser {
     fn with(device: &ID3D12Device, size: [u32; 2], debugging: bool, validation: bool) -> Result<Self, String> {
         let api = ffx::load_api(ffx::Library::Amd)?;
         let offered = ffx::versions_for_device(ffx::Library::Amd, CREATE, device);
-        let Some((_, offer)) = offered.first() else {
+        if offered.is_empty() {
             return Err("AMD's runtime offers no Ray Regeneration: it needs amd_fidelityfx_denoiser_dx12.dll beside \
                 amd_fidelityfx_loader_dx12.dll and a Radeon RX 9000 or later"
                 .to_owned());
-        };
-        // The one it makes when it is not told which.
-        if !takes_ours(offer) {
-            return Err(format!("amd_fidelityfx_denoiser_dx12.dll is {offer:?} and this program is made for 1.2.1"));
         }
+        let Some((version_id, offer)) = ours(&offered) else {
+            return Err(format!("amd_fidelityfx_denoiser_dx12.dll offers {offered:?} and this program is made for 1.2.1"));
+        };
         let debug = GlobalDebug {
             header: Header::new(CONFIGURE_GLOBAL_DEBUG),
             effect: EFFECT,
@@ -638,8 +642,11 @@ impl Denoiser {
             checkerboard_signals: 0,
             flags,
         };
-        let mut made_from = Box::new((create, ffx::backend_for_device(device)));
+        // Named, or the runtime might make another than the one that was looked at.
+        let version = ffx::OverrideVersion { header: Header::new(ffx::OVERRIDE_VERSION), version_id: *version_id };
+        let mut made_from = Box::new((create, ffx::backend_for_device(device), version));
         made_from.0.header.next = &raw mut made_from.1.header;
+        made_from.1.header.next = &raw mut made_from.2.header;
         let mut context: ffx::Context = std::ptr::null_mut();
         // SAFETY: a chain of descriptions that live until the call returns; no allocation callbacks.
         let result = unsafe { (api.create)(&mut context, &mut made_from.0.header, std::ptr::null()) };

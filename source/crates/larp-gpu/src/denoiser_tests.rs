@@ -316,6 +316,10 @@ fn only_a_runtime_that_takes_our_descriptions_is_used() {
     for other in ["FSR Ray Regeneration - 1.2.0", "1.1.0", "1.3.0", "2.2.1", "1.2", "FSR Ray Regeneration", ""] {
         assert!(!takes_ours(other), "{other:?}");
     }
+    // Whatever the runtime would take by itself, which may be the first.
+    let offered = [(3, "1.3.0"), (2, "1.2.2"), (1, "1.2.1")].map(|(id, name)| (id, name.to_owned()));
+    assert_eq!(ours(&offered).map(|(id, _)| *id), Some(2));
+    assert_eq!(ours(&offered[..1]), None);
 }
 
 #[test]
