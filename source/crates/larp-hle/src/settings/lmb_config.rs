@@ -2099,6 +2099,9 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     if doc.get_bool("graphics", "rt_gi_ultra").unwrap_or(false) {
         push("LARP_RT_GI_ULTRA", "1".to_owned());
     }
+    if doc.get_bool("graphics", "ray_regeneration").unwrap_or(false) {
+        push("LARP_RAY_REGENERATION", "1".to_owned());
+    }
     if doc.get_bool("graphics", "standalone_rtao").unwrap_or(false) {
         push("LARP_STANDALONE_RTAO", "1".to_owned());
     }
