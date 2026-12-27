@@ -115,7 +115,8 @@ pub(crate) fn load_xinput() -> anyhow::Result<()> {
         return Ok(());
     }
     let bytes = std::fs::read(&proxy)?;
-    let skip_proxy = configured_plugin_host().is_some_and(|host| {
+    // A clean launch loads the system's too: left alone, Windows would find the proxy first.
+    let skip_proxy = mods_disabled() || configured_plugin_host().is_some_and(|host| {
         let stem = Path::new(&host).file_stem().and_then(|s| s.to_str()).unwrap_or(&host);
         let log = format!("{stem}Loader.log");
         is_plugin_host_xinput_proxy(&bytes, &host, &log)
