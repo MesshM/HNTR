@@ -254,6 +254,25 @@ impl Drop for RollbackGuard {
     }
 }
 
+/// Keeps what an import is about to replace, for the player to take back: a mod's settings are often
+/// theirs. In `backups/mods`, one folder for each second.
+fn keep_replaced(root: &Path, rel: &Path, old: &[u8]) -> Result<()> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
+    let mut kept = inside(root, &Path::new("backups/mods").join(now.to_string()).join(rel))?;
+    let name = kept.file_name().context("Invalid mod filename")?.to_os_string();
+    let mut n = 1;
+    while kept.try_exists()? {
+        n += 1;
+        let mut other = name.clone();
+        other.push(format!(".{n}"));
+        kept.set_file_name(other);
+    }
+    let parent = kept.parent().context("Invalid mod folder")?;
+    fs::create_dir_all(parent)?;
+    no_link(parent)?;
+    atomic(&kept, old)
+}
+
 fn write_routed_file(
     root: &Path,
     rel_dest: &Path,
@@ -268,7 +287,11 @@ fn write_routed_file(
         no_link(parent)?;
     }
     if existed {
-        guard.replaced.push((dst.clone(), fs::read(&dst)?));
+        let old = fs::read(&dst)?;
+        if old != bytes {
+            keep_replaced(root, &clean_rel, &old)?;
+        }
+        guard.replaced.push((dst.clone(), old));
     }
     atomic(&dst, bytes)?;
     if !existed {
@@ -1052,6 +1075,23 @@ mod tests {
         drop(guard);
         assert_eq!(fs::read(root.join(rel))?, b"old");
         assert!(!root.join("bin/scripts/other.lua").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn an_import_keeps_a_copy_of_what_it_replaces() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let root = d.path();
+        let rel = Path::new("bin/scripts/car.ini");
+        for text in ["mine", "mine", "theirs"] {
+            let mut guard = RollbackGuard::new();
+            write_routed_file(root, rel, text.as_bytes(), &mut guard)?;
+            guard.commit();
+        }
+        let kept: Vec<_> = fs::read_dir(root.join("backups/mods"))?.collect::<Result<_, _>>()?;
+        assert_eq!(kept.len(), 1);
+        assert_eq!(fs::read(kept[0].path().join(rel))?, b"mine");
+        assert_eq!(fs::read(root.join(rel))?, b"theirs");
         Ok(())
     }
 
