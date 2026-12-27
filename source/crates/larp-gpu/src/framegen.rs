@@ -3455,9 +3455,14 @@ fn present_frame(
     // LARP_FG_REAL_AHEAD=1: only here, where another batch is about to be
     // generated. A pause or a frame presented as it is (above) lets what waits
     // go at once instead.
+    // The batch's slot is reused two frames from when it can start to be shown:
+    // after a wait, from its end, not from the frame's arrival (`now`, which
+    // still times the title's frames).
+    let mut ready = now;
     if each > 0 && real_ahead() == Some(1) {
         let _zone = larp_tracy::zone!("frame generation: wait for the frame before");
         presenting = wait_shown(presenting, &SHOWN, AHEAD_LIMIT, |p| p.as_ref().is_some_and(|p| !p.waiting.is_empty()));
+        ready = Instant::now();
     }
     let Some(p) = presenting.as_mut() else { return false };
     let slot = p.next_slot;
@@ -3808,7 +3813,7 @@ fn present_frame(
             present: title_frame,
             last: each,
             step,
-            by: reuse_by(now, p.interval, step),
+            by: reuse_by(ready, p.interval, step),
             made: None,
             warp: warp_batch,
             read: slot_read,
