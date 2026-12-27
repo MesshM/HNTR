@@ -2389,7 +2389,6 @@ my_list = [\"a\", \"b\"]\n";
         assert_eq!(cfg.meta.game_dir, r"D:\Games\New\Title");
         assert!(cfg.display.hdr);
         assert_eq!(cfg.display.resolution, "2560x1440");
-        assert_eq!(cfg.graphics.dlss_preset, "m");
         // Duplicate canonical key stripped from [graphics.game]
         assert!(!cfg.graphics.game.contains_key("resolution"));
         assert_eq!(cfg.graphics.game["texture_quality"], "ultra");
@@ -2431,7 +2430,6 @@ my_list = [\"a\", \"b\"]\n";
         assert_eq!(cfg.graphics.frame_generation, "2x");
         assert!(!cfg.graphics.game.contains_key("sync_interval"));
         assert!(!cfg.graphics.game.contains_key("alpha_transmission"));
-        assert_eq!(cfg.graphics.rr_mode, "default");
     }
 
     #[test]
@@ -2445,24 +2443,6 @@ my_list = [\"a\", \"b\"]\n";
             setting(SettingId::UpscalerMode).default
         );
         assert_eq!(cfg.ui.perf_overlay, setting(SettingId::PerfOverlay).default);
-        let rr = cfg.graphics.upscaler == "dlss-rr";
-        assert_eq!(rr, setting(SettingId::RayReconstruction).default == "on");
-    }
-
-    #[test]
-    fn default_and_presets_keep_rr_mode_default_so_it_follows_upscaler_mode() {
-        let mut cfg = LmbConfig::default();
-        assert_eq!(cfg.graphics.rr_mode, "default");
-        cfg.apply_profile("PS5 Pro").unwrap();
-        assert_eq!(cfg.graphics.upscaler_mode, "balanced");
-        assert_eq!(cfg.graphics.rr_mode, "default");
-        cfg.apply_profile("High End PC").unwrap();
-        assert_eq!(cfg.graphics.rr_mode, "default");
-        for preset in PRESET_NAMES {
-            cfg.graphics.rr_mode = "perf".into();
-            cfg.apply_profile(preset).unwrap();
-            assert_eq!(cfg.graphics.rr_mode, "default", "{preset}");
-        }
     }
 
     #[test]
@@ -2567,7 +2547,6 @@ my_list = [\"a\", \"b\"]\n";
         assert_eq!(game("volumetrics_quality"), Some("high"));
         assert_eq!(game("water_quality"), Some("high"));
         assert_eq!(game("desired_fps"), None);
-        assert_eq!(cfg.graphics.streamline, "auto");
         assert_eq!(game("ped_max_texture_quality"), Some("ultra"));
         assert_eq!(game("ped_prop_max_texture_quality"), Some("ultra"));
         assert_eq!(game("max_tex_upgrades_per_frame"), Some("20"));
@@ -2587,78 +2566,27 @@ my_list = [\"a\", \"b\"]\n";
             name,
             builtin_id,
             console,
-            upscaler,
             mode,
-            fg,
-            reflex,
             low_mem,
-            ui_half,
             stream_budget,
             vram_limit,
         ) in [
-            (
-                "low-end",
-                "low_spec_8gb",
-                "series-s",
-                "dlss",
-                "quality",
-                "2x",
-                "on",
-                "on",
-                "default",
-                3600,
-                "85",
-            ),
-            (
-                "low-spec",
-                "low_spec_8gb",
-                "series-s",
-                "dlss",
-                "quality",
-                "2x",
-                "on",
-                "on",
-                "default",
-                3600,
-                "85",
-            ),
-            (
-                "series-s", "series_s", "series-s", "dlss", "balanced", "2x", "on", "auto",
-                "default", 0, "off",
-            ),
-            (
-                "series-x", "series_x", "series-x", "dlss", "quality", "2x", "boost", "auto",
-                "default", 0, "off",
-            ),
-            (
-                "ps5-pro", "ps5_pro", "series-x", "dlss-rr", "balanced", "2x", "boost", "auto",
-                "default", 0, "off",
-            ),
-            (
-                "high-end",
-                "high_end_pc",
-                "series-x",
-                "dlss-rr",
-                "balanced",
-                "2x",
-                "boost",
-                "auto",
-                "default",
-                0,
-                "off",
-            ),
+            ("low-end", "low_spec_8gb", "series-s", "quality", "on", 3600, "85"),
+            ("low-spec", "low_spec_8gb", "series-s", "quality", "on", 3600, "85"),
+            ("series-s", "series_s", "series-s", "balanced", "auto", 0, "off"),
+            ("series-x", "series_x", "series-x", "quality", "auto", 0, "off"),
+            ("ps5-pro", "ps5_pro", "series-x", "balanced", "auto", 0, "off"),
+            ("high-end", "high_end_pc", "series-x", "balanced", "auto", 0, "off"),
         ] {
             let mut cfg = LmbConfig::default();
             cfg.apply_profile(name).unwrap();
             assert_eq!(cfg.meta.console, console, "{name}");
-            assert_eq!(cfg.graphics.upscaler, upscaler, "{name}");
+            assert_eq!(cfg.graphics.upscaler, "fsr", "{name}");
             assert_eq!(cfg.graphics.upscaler_mode, mode, "{name}");
-            assert_eq!(cfg.graphics.rr_mode, "default", "{name}");
-            assert_eq!(cfg.graphics.frame_generator, "dlss", "{name}");
-            assert_eq!(cfg.graphics.frame_generation, fg, "{name}");
-            assert_eq!(cfg.graphics.reflex, reflex, "{name}");
+            assert_eq!(cfg.graphics.frame_generator, "auto", "{name}");
+            assert_eq!(cfg.graphics.frame_generation, "2x", "{name}");
             assert_eq!(cfg.graphics.low_memory, low_mem, "{name}");
-            assert_eq!(cfg.graphics.ui_half, ui_half, "{name}");
+            assert_eq!(cfg.graphics.ui_half, "default", "{name}");
             assert_eq!(cfg.graphics.stream_budget, stream_budget, "{name}");
             assert_eq!(cfg.graphics.card_budget, 0, "{name}");
             assert_eq!(cfg.graphics.vram_limit, vram_limit, "{name}");
@@ -2721,7 +2649,6 @@ my_list = [\"a\", \"b\"]\n";
                 cfg.graphics.stream_budget = 4096;
                 cfg.graphics.low_memory = "on".into();
                 cfg.graphics.ui_half = "half".into();
-                cfg.graphics.rr_mode = "quality".into();
                 cfg.apply_profile(to).unwrap();
                 assert_eq!(cfg, want, "{from} -> {to}");
                 assert_eq!(cfg.display.frame_rate, 120, "{from} -> {to}");
@@ -3136,9 +3063,8 @@ future_ui_flag = \"keep\"\n";
         assert_eq!(cfg.meta.profile, "low_spec_8gb");
         assert_eq!(cfg.meta.console, "series-s");
         assert_eq!(cfg.graphics.stream_budget, 3600);
-        assert_eq!(cfg.graphics.upscaler, "dlss");
+        assert_eq!(cfg.graphics.upscaler, "fsr");
         assert_eq!(cfg.graphics.upscaler_mode, "quality");
-        assert_eq!(cfg.graphics.rr_rt_blend, "off");
         assert_eq!(cfg.graphics.low_memory, "on");
         assert_eq!(cfg.graphics.ui_half, "default");
         assert_eq!(cfg.graphics.vram_limit, "85");
@@ -3166,17 +3092,6 @@ future_ui_flag = \"keep\"\n";
                 LmbConfig::parse(&format!("[graphics]\nupscaler_mode = \"{alias}\"\n")).unwrap();
             assert_eq!(parsed.graphics.upscaler_mode, "ultra-quality", "{alias}");
         }
-        for legacy in [
-            "default", "auto", "off", "0", "on", "1", "true", "strip", "raw", "0.5",
-        ] {
-            let parsed =
-                LmbConfig::parse(&format!("[graphics]\nrr_rt_blend = \"{legacy}\"\n")).unwrap();
-            assert_eq!(parsed.graphics.rr_rt_blend, "off", "{legacy}");
-            assert!(
-                parsed.serialize().contains("rr_rt_blend = \"off\""),
-                "{legacy}"
-            );
-        }
     }
 
     #[test]
@@ -3200,34 +3115,22 @@ future_ui_flag = \"keep\"\n";
     }
 
     #[test]
-    fn rr_rt_blend_defaults_off_and_overrides_include_commented_guide() {
+    fn overrides_include_a_commented_guide() {
         let mut cfg = LmbConfig::default();
-        assert_eq!(cfg.graphics.rr_rt_blend, "off");
         let out = cfg.serialize();
-        assert!(out.contains("rr_rt_blend = \"off\""));
         assert!(out.contains(
             "# Texture bias defaults to the upscaler guide curve (auto). Uncomment for the softer Nyquist curve:\n# LARP_TEXTURE_BIAS = \"nyquist\"\n"
         ));
-        assert!(!out.contains("# LARP_TEXTURE_BIAS = \"nvidia\""));
-        assert!(out.contains("# LARP_DLSS_RR_PRESET = \"d\""));
         assert!(out.contains("# LARP_PREWARM_TIER = \"fast\""));
         assert_eq!(LmbConfig::parse(&out).unwrap(), cfg);
 
-        for preset in PRESET_NAMES {
-            cfg.graphics.rr_rt_blend = "on".into();
-            cfg.apply_profile(preset).unwrap();
-            assert_eq!(cfg.graphics.rr_rt_blend, "off", "{preset}");
-        }
-
         cfg.overrides
-            .insert("LARP_TEXTURE_BIAS".into(), "nvidia".into());
+            .insert("LARP_TEXTURE_BIAS".into(), "nyquist".into());
         let with_bias = cfg.serialize();
-        assert!(with_bias.contains("LARP_TEXTURE_BIAS = \"nvidia\"\n"));
+        assert!(with_bias.contains("LARP_TEXTURE_BIAS = \"nyquist\"\n"));
         assert!(!with_bias.contains("# LARP_TEXTURE_BIAS"));
-        assert!(with_bias.contains("# LARP_DLSS_RR_PRESET = \"d\""));
         let parsed_with_bias = LmbConfig::parse(&with_bias).unwrap();
         assert_eq!(parsed_with_bias.overrides, cfg.overrides);
-        assert_eq!(parsed_with_bias.graphics.rr_rt_blend, "off");
         let reloaded = LmbConfig::from_document(larp_settings_core::toml::LmbDoc::parse(
             &cfg.document().to_toml(),
         ));
@@ -3357,11 +3260,19 @@ future_ach_flag = "keep"
     }
 
     #[test]
-    fn retired_skodar_frame_generator_migrates_to_dlss_on_parse() -> Result<()> {
-        let cfg = LmbConfig::parse("[graphics]\nframe_generator = \"skodar\"\n")?;
-        assert_eq!(cfg.graphics.frame_generator, "dlss");
-        let upper = LmbConfig::parse("[graphics]\nframe_generator = \"Skodar\"\n")?;
-        assert_eq!(upper.graphics.frame_generator, "dlss");
+    fn nvidia_choices_of_older_files_migrate_to_the_amd_ones() -> Result<()> {
+        for old in ["dlss", "dlss-rr", "DLSS"] {
+            let cfg = LmbConfig::parse(&format!("[graphics]\nupscaler = \"{old}\"\n"))?;
+            assert_eq!(cfg.graphics.upscaler, "fsr", "{old}");
+        }
+        for old in ["skodar", "Skodar", "dlss"] {
+            let cfg = LmbConfig::parse(&format!("[graphics]\nframe_generator = \"{old}\"\n"))?;
+            assert_eq!(cfg.graphics.frame_generator, "auto", "{old}");
+        }
+        let cfg = LmbConfig::parse(
+            "[graphics]\nrr_mode = \"quality\"\nreflex = \"boost\"\nstreamline = \"on\"\n",
+        )?;
+        assert_eq!(cfg, LmbConfig::default());
         Ok(())
     }
 

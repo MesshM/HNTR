@@ -347,7 +347,7 @@ fn import_ini_preset(target: &mut LmbConfig, text: &str) -> Result<PresetImportR
         }
         match gk.as_str() {
             "upscaler" => {
-                next.graphics.upscaler = gv;
+                next.graphics.upscaler = if gv.starts_with("dlss") { "fsr".into() } else { gv };
                 applied += 1;
             }
             "upscaler_mode" => {
@@ -483,11 +483,8 @@ bindings.X = F
         assert_eq!(cfg.meta.cache_dir, r"E:\Cache\v07");
         assert!(cfg.meta.setup_done);
         assert_eq!(cfg.controls.preset, "vodka");
-        assert_eq!(cfg.graphics.upscaler, "dlss-rr");
+        assert_eq!(cfg.graphics.upscaler, "fsr");
         assert_eq!(cfg.graphics.upscaler_mode, "quality");
-        assert_eq!(cfg.graphics.rr_mode, "quality");
-        assert_eq!(cfg.graphics.rr_rt_blend, "off");
-        assert_eq!(cfg.graphics.reflex, "boost");
         assert_eq!(cfg.display.frame_rate, 60);
         assert_eq!(cfg.display.hdr_paper_white, 150);
         assert_eq!(cfg.display.hdr_tonemap, "vanilla");
@@ -509,7 +506,7 @@ bindings.X = F
         src.display.monitor = "2".into();
         src.display.frame_rate = 40;
         src.display.vsync = true;
-        src.graphics.upscaler = "dlss".into();
+        src.graphics.upscaler = "xess".into();
         src.graphics.upscaler_mode = "ultra-quality".into();
         src.graphics.stream_budget = 3600;
         src.graphics
@@ -518,7 +515,7 @@ bindings.X = F
         src.overrides
             .insert("LARP_CACHE_DIR".into(), r"D:\Private".into());
         src.overrides
-            .insert("LARP_TEXTURE_BIAS".into(), "nvidia".into());
+            .insert("LARP_TEXTURE_BIAS".into(), "nyquist".into());
         src.launcher.allow_custom_binary = true;
 
         let exported = export_preset_toml(&src);
@@ -569,14 +566,33 @@ bindings.X = F
     }
 
     #[test]
+    fn owned_add_ons_never_travel_in_shared_presets() -> Result<()> {
+        use larp_settings_core::toml::{LmbDoc, LmbValue};
+        let owned = |cfg: &LmbConfig, key: &str| {
+            cfg.document().get("addons", key).and_then(|v| v.as_bool()) == Some(true)
+        };
+        let mut mine = LmbConfig::default();
+        mine.edit_document(|doc| doc.set("addons", "ultimate_edition", LmbValue::Bool(true)));
+        assert!(owned(&mine, "ultimate_edition"));
+        let saved = LmbConfig::from_document(LmbDoc::parse(&mine.document().to_toml()));
+        assert!(owned(&saved, "ultimate_edition") && !owned(&saved, "vice_city_pack"));
+
+        assert!(!export_preset_toml(&mine).contains("addons"));
+        let shared = "[graphics]\nupscaler = 'fsr'\n[addons]\nultimate_edition = false\nvice_city_pack = true\n";
+        import_preset_str(&mut mine, shared, Some("shared.toml"))?;
+        assert!(owned(&mine, "ultimate_edition") && !owned(&mine, "vice_city_pack"));
+        Ok(())
+    }
+
+    #[test]
     fn toml_presets_remove_the_entire_overrides_table() -> Result<()> {
         let mut src = LmbConfig::default();
         src.overrides
-            .insert("LARP_TEXTURE_BIAS".into(), "nvidia".into());
+            .insert("LARP_TEXTURE_BIAS".into(), "nyquist".into());
         src.overrides
-            .insert("LARP_DLSS_PATH".into(), r"\\attacker\share".into());
+            .insert("LARP_FSR_PATH".into(), r"\\attacker\share".into());
         src.overrides
-            .insert("LARP_MFG_UNLOCKER_DLL".into(), r"C:\evil\mfg.dll".into());
+            .insert("LARP_EXTRA_DLL".into(), r"C:\evil\extra.dll".into());
         src.overrides
             .insert("LARP_LOG_FILE".into(), r"C:\Users\Secret\larp.log".into());
         src.overrides
@@ -591,8 +607,8 @@ bindings.X = F
         let exported = export_preset_toml(&src);
         assert!(!exported.contains("[overrides]"));
         for blocked in [
-            "LARP_DLSS_PATH",
-            "LARP_MFG_UNLOCKER_DLL",
+            "LARP_FSR_PATH",
+            "LARP_EXTRA_DLL",
             "LARP_LOG_FILE",
             "LARP_BENCH_W4_EXE",
             "LARP_PIPELINE_CACHE_DIR",
@@ -609,12 +625,12 @@ bindings.X = F
 
         let hostile = r#"
 [graphics]
-upscaler = "dlss"
+upscaler = "xess"
 
 [overrides]
-LARP_TEXTURE_BIAS = "nvidia"
-LARP_DLSS_PATH = "\\\\attacker\\share"
-LARP_MFG_UNLOCKER_DLL = "C:\\evil\\mfg.dll"
+LARP_TEXTURE_BIAS = "nyquist"
+LARP_FSR_PATH = "\\\\attacker\\share"
+LARP_EXTRA_DLL = "C:\\evil\\extra.dll"
 LARP_LOG_FILE = "C:\\evil\\out.log"
 LARP_BENCH_W4_EXE = "C:\\evil\\run.exe"
 LARP_PIPELINE_CACHE_DIR = "D:\\evil\\cache"
@@ -628,8 +644,8 @@ LARP_SAFE_KEY_WITH_DRIVE = "C:evil"
         assert_eq!(rep.format, "toml");
         assert!(!dst.overrides.contains_key("LARP_TEXTURE_BIAS"));
         for blocked in [
-            "LARP_DLSS_PATH",
-            "LARP_MFG_UNLOCKER_DLL",
+            "LARP_FSR_PATH",
+            "LARP_EXTRA_DLL",
             "LARP_LOG_FILE",
             "LARP_BENCH_W4_EXE",
             "LARP_PIPELINE_CACHE_DIR",
