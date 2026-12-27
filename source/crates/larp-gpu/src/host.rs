@@ -22890,10 +22890,16 @@ pub(crate) fn latency_owed(result: windows::core::HRESULT) {
     }
 }
 
+/// Frames in a row whose wait for the presents owed failed.
+static LATENCY_FAILED: AtomicU32 = AtomicU32::new(0);
+/// How many such frames retire the latency object. One is a hitch; presents
+/// that never hand their count back would cost a time-out every frame.
+const LATENCY_GIVE_UP: u32 = 3;
+
 /// Waits once for each present owed, so that at most the maximum latency are
-/// still queued; false when a wait fails.
-fn repay_latency(owed: u32, mut wait: impl FnMut() -> bool) -> bool {
-    (0..owed).all(|_| wait())
+/// still queued; returns how many are still owed when a wait fails.
+fn repay_latency(owed: u32, mut wait: impl FnMut() -> bool) -> u32 {
+    (0..owed).find(|_| !wait()).map_or(0, |paid| owed - paid)
 }
 
 fn native_buffer_count(frame_generation: bool, frame_warp: bool, asked: u32) -> u32 {
@@ -25692,12 +25698,21 @@ impl Host {
         // The presents frame generation made since the last frame (only
         // counted with LARP_MAX_FRAME_LATENCY), waited for before this one.
         let owed = LATENCY_OWED.swap(0, Ordering::Relaxed);
-        if let Some(wait) = &p.latency
-            // SAFETY: the live latency object of our swap chain.
-            && !repay_latency(owed, || unsafe { WaitForSingleObject(wait.0, 100) } == windows::Win32::Foundation::WAIT_OBJECT_0)
+        if owed != 0
+            && let Some(wait) = &p.latency
         {
-            p.latency = None;
-            tracing::warn!("swap-chain latency wait failed or timed out after generated frames");
+            // SAFETY: the live latency object of our swap chain.
+            let unpaid = repay_latency(owed, || unsafe { WaitForSingleObject(wait.0, 100) } == windows::Win32::Foundation::WAIT_OBJECT_0);
+            if unpaid == 0 {
+                LATENCY_FAILED.store(0, Ordering::Relaxed);
+            } else {
+                // Carried to the next frame.
+                LATENCY_OWED.fetch_add(unpaid, Ordering::Relaxed);
+                if LATENCY_FAILED.fetch_add(1, Ordering::Relaxed) + 1 >= LATENCY_GIVE_UP {
+                    p.latency = None;
+                    tracing::warn!("swap-chain latency wait failed or timed out after generated frames; no longer waited for");
+                }
+            }
         }
         if (p.width, p.height, p.format) != (width, height, format) {
             self.resize_presenter(p, width, height, format, frame)?;
@@ -26219,6 +26234,7 @@ impl Host {
                     let maximum = asked_latency().unwrap_or(if count == 2 { 2 } else { count.saturating_sub(1).max(1) });
                     // A new latency object starts with nothing owed.
                     LATENCY_OWED.store(0, Ordering::Relaxed);
+                    LATENCY_FAILED.store(0, Ordering::Relaxed);
                     if chain.SetMaximumFrameLatency(maximum).is_ok() {
                         let handle = chain.GetFrameLatencyWaitableObject();
                         if !handle.is_invalid() {
@@ -32664,19 +32680,26 @@ mod latency_tests {
     }
 
     #[test]
-    fn each_present_owed_is_waited_for_once_and_a_failed_wait_stops() {
+    fn each_present_owed_is_waited_for_once_and_what_is_unpaid_is_told() {
         let mut waits = 0;
-        assert!(repay_latency(0, || unreachable!()));
-        assert!(repay_latency(2, || {
-            waits += 1;
-            true
-        }));
+        assert_eq!(repay_latency(0, || unreachable!()), 0);
+        assert_eq!(
+            repay_latency(2, || {
+                waits += 1;
+                true
+            }),
+            0
+        );
         assert_eq!(waits, 2);
         waits = 0;
-        assert!(!repay_latency(3, || {
-            waits += 1;
-            false
-        }));
-        assert_eq!(waits, 1);
+        // The second wait fails: it and the third are still owed.
+        assert_eq!(
+            repay_latency(3, || {
+                waits += 1;
+                waits == 1
+            }),
+            2
+        );
+        assert_eq!(waits, 2);
     }
 }

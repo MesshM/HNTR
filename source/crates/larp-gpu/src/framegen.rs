@@ -2355,6 +2355,7 @@ impl Presenting {
     fn drop_waiting(&mut self) {
         DROPPED.fetch_add(self.waiting.len() as u64, Relaxed);
         self.waiting.clear();
+        SHOWN.notify_all();
     }
 
     fn queue_batch(&mut self, slot: usize, generated: u32) {
