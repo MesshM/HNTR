@@ -8,22 +8,21 @@
 //! checked against AMD's `ffx_antilag2_dx12.h` (MIT). Unlike that port, it
 //! stays on while frames are generated and marks them for the driver:
 //!
-//! - [`tick_start`]: the SDK's `Update`, once per game tick, on the title's
-//!   update thread before the tick reads the pad. It is where the driver
-//!   waits. The frame cap stays the layer's own (`maxFPS` is always 0).
-//! - [`end_of_frame`]: `MarkEndOfFrameRendering`, on the thread that presents
-//!   for the title, once its frame's work is submitted and before any frame
-//!   is generated.
+//! - [`end_of_frame`]: once per image of the title's, on the thread that
+//!   presents it, its work submitted and before any frame is generated. It
+//!   decides for that image: gives the driver the mode when it changes, and
+//!   marks `MarkEndOfFrameRendering`.
+//! - [`tick_start`]: the SDK's waiting `Update`, once per game tick, on the
+//!   title's update thread before the tick reads the pad. The frame cap stays
+//!   the layer's own (`maxFPS` is always 0).
 //! - [`frame_type`]: `SetFrameGenFrameType`, just before each of our
 //!   Presents, on whichever thread makes it.
 //! - With XeSS frame generation, whose Presents are not ours to mark, it is
-//!   off.
-//! - Outside a game (menus over it, loading screens) no tick runs while the
-//!   title keeps presenting; and the option can be turned off there. Either
-//!   way the title's presenting thread gives the driver "off" itself
-//!   ([`end_of_frame`]), and the next tick turns it on again.
-//! - Whether a batch of pictures is marked is settled when it is queued
-//!   ([`marking`]), so a generated picture and its real one are marked alike.
+//!   off; and outside a game (menus over it, loading screens), where the title
+//!   keeps presenting and no tick runs.
+//! - The pictures of an image are marked all or none, as decided when they
+//!   were queued ([`marking`]); and "off" waits until none that is to be
+//!   marked is still to be shown. Images queued meanwhile are not marked.
 //!
 //! The SDK puts the two markers on the render and presentation threads while
 //! `Update` runs on the input thread, so they take no lock: one that did would
@@ -34,8 +33,9 @@
 //! log. With the option off nothing is looked for, loaded or called.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{LazyLock, Mutex, OnceLock, PoisonError, TryLockError};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{S_FALSE, S_OK};
 use windows::core::{GUID, HRESULT, Interface};
@@ -163,19 +163,30 @@ static GIVEN: AtomicU32 = AtomicU32::new(NONE);
 static REFUSED: AtomicBool = AtomicBool::new(false);
 /// Serializes the mode changes and waits.
 static GIVING: Mutex<()> = Mutex::new(());
-/// The title's presents since its last game tick, counted while the driver has
-/// it on.
+/// Whether the image being presented is to be marked ([`end_of_frame`]).
+static MARKING: AtomicBool = AtomicBool::new(false);
+/// The title's images since its last game tick.
 static SINCE_TICK: AtomicU32 = AtomicU32::new(0);
-/// More presents than this without a tick: no game is being played. A tick
-/// runs for each frame of a game, a few presents behind at most.
+/// The last game tick noted, by [`now_ms`]; 0 is none yet.
+static LAST_TICK: AtomicU64 = AtomicU64::new(0);
+/// No game is being played once more images than this came without a tick,
+/// and for this long. A tick runs for each frame of a game, a few images
+/// behind at most; a hitch of the simulation alone is not enough.
 const IDLE_PRESENTS: u32 = 8;
+const IDLE_TIME: Duration = Duration::from_millis(250);
+
+/// Milliseconds since the first call, from 1.
+fn now_ms() -> u64 {
+    static START: LazyLock<Instant> = LazyLock::new(Instant::now);
+    u64::try_from(START.elapsed().as_millis()).unwrap_or(u64::MAX - 1) + 1
+}
 
 fn asked_by_env(raw: Option<&str>) -> bool {
     raw.map(str::trim).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true"))
 }
 
 /// Asks for Anti-Lag 2 or for it off, from any thread; the driver hears it at
-/// the next game tick.
+/// the next image.
 pub fn set(on: bool) {
     if WANTED.swap(on, Relaxed) != on {
         REFUSED.store(false, Relaxed);
@@ -239,15 +250,10 @@ fn create(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device) -> Result
     Ok(api)
 }
 
-/// Asked for, and able to mark what is presented: XeSS frame generation
-/// presents its frames itself.
-fn asked_now() -> bool {
-    wanted() && !crate::xefg::on()
-}
-
-/// Whether what is about to be presented is to be marked.
+/// Whether the image being presented is to be marked: the one decision of
+/// [`end_of_frame`], for what is queued or presented of it.
 pub(crate) fn marking() -> bool {
-    GIVEN.load(Relaxed) == MODE_ON
+    MARKING.load(Relaxed)
 }
 
 fn mark(flags: u32) {
@@ -259,11 +265,100 @@ fn mark(flags: u32) {
     }
 }
 
-/// The title's frame is submitted and about to be presented: turns Anti-Lag 2
-/// off if that is due, else the SDK's `MarkEndOfFrameRendering`.
+/// Why Anti-Lag 2 is to be off at an image, if it is. `quiet` is the time
+/// since the last game tick, none before the first.
+fn off_reason(asked: bool, xefg: bool, images: u32, quiet: Option<Duration>) -> Option<&'static str> {
+    if !asked {
+        return Some("turned off");
+    }
+    if xefg {
+        return Some("XeSS frame generation");
+    }
+    match quiet {
+        None => Some("no game tick yet"),
+        Some(quiet) if images > IDLE_PRESENTS && quiet >= IDLE_TIME => Some("no game ticks"),
+        Some(_) => None,
+    }
+}
+
+/// An image's one step: gives the driver the mode if it is to change, and
+/// says whether the image is marked. `give` answers none when the driver
+/// cannot be asked now; the next image asks again.
+fn step(
+    off: Option<&'static str>,
+    pending: impl FnOnce() -> bool,
+    given: &AtomicU32,
+    refused: &AtomicBool,
+    give: impl FnOnce(u32) -> Option<HRESULT>,
+) -> bool {
+    let on = given.load(Relaxed) == MODE_ON;
+    let Some(why) = off else {
+        if on {
+            return true;
+        }
+        if refused.load(Relaxed) {
+            return false;
+        }
+        return match give(MODE_ON) {
+            Some(S_OK) => {
+                tracing::info!("Anti-Lag 2 on");
+                given.store(MODE_ON, Relaxed);
+                true
+            }
+            Some(hr) => {
+                refused.store(true, Relaxed);
+                say_refused(hr);
+                false
+            }
+            None => false,
+        };
+    };
+    // Off waits for the pictures that are still to be marked.
+    if on && !pending() {
+        match give(MODE_OFF) {
+            Some(S_OK) => {
+                tracing::info!("Anti-Lag 2 off: {why}");
+                given.store(MODE_OFF, Relaxed);
+            }
+            // Still on: asked again at the next image.
+            Some(hr) => say_refused(hr),
+            None => {}
+        }
+    }
+    false
+}
+
+fn say_refused(hr: HRESULT) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    SAID.call_once(|| tracing::warn!(?hr, "Anti-Lag 2: the driver refused an update (said once)"));
+}
+
+/// The title's frame is submitted and about to be presented.
 pub(crate) fn end_of_frame() {
-    settle();
-    if marking() {
+    // With the option off, and the driver not on, this is all it costs.
+    if !wanted() && GIVEN.load(Relaxed) != MODE_ON {
+        MARKING.store(false, Relaxed);
+        return;
+    }
+    let images = SINCE_TICK.fetch_add(1, Relaxed).saturating_add(1);
+    let last = LAST_TICK.load(Relaxed);
+    let quiet = (last != 0).then(|| Duration::from_millis(now_ms().saturating_sub(last)));
+    let off = off_reason(wanted(), crate::xefg::on(), images, quiet);
+    // The interface is made at the first image that turns it on.
+    let interface = if off.is_none() { api() } else { API.get().and_then(|made| made.as_ref().ok()) };
+    let marked = interface.is_some_and(|api| {
+        step(off, crate::framegen::marked_pending, &GIVEN, &REFUSED, |mode| {
+            // Not waited for: a tick holds it through the driver's wait.
+            let _one = match GIVING.try_lock() {
+                Ok(one) => one,
+                Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+                Err(TryLockError::WouldBlock) => return None,
+            };
+            Some(api.update(Some(&mut ApiDataV1::mode(mode))))
+        })
+    });
+    MARKING.store(marked, Relaxed);
+    if marked {
         mark(SIGNAL_END_OF_FRAME);
     }
 }
@@ -277,92 +372,25 @@ pub(crate) fn frame_type(generated: bool, marked: bool) {
     }
 }
 
-/// Whether "off" is due at a present, without waiting for a tick: the option
-/// was turned off, or the ticks stopped.
-fn off_due(asked: bool, since_tick: u32) -> bool {
-    !asked || since_tick > IDLE_PRESENTS
-}
-
-/// Gives the driver "off" from the presenting thread when [`off_due`]. Never
-/// waits: a held lock is a tick in its update, and the next present looks
-/// again.
-fn settle() {
-    if !marking() {
-        return;
-    }
-    let since = SINCE_TICK.fetch_add(1, Relaxed).saturating_add(1);
-    if !off_due(asked_now(), since) {
-        return;
-    }
-    let Some(api) = API.get().and_then(|made| made.as_ref().ok()) else { return };
-    let _one = match GIVING.try_lock() {
-        Ok(one) => one,
-        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-        Err(TryLockError::WouldBlock) => return,
-    };
-    // Looked at again under the lock: a tick may have run meanwhile.
-    if off_due(asked_now(), SINCE_TICK.load(Relaxed)) {
-        let hr = update_tick(false, &GIVEN, &REFUSED, |data| api.update(data));
-        say_refused(hr, false);
-    }
-}
-
-fn say_refused(hr: HRESULT, wanted: bool) {
-    if hr != S_OK {
-        static SAID: std::sync::Once = std::sync::Once::new();
-        SAID.call_once(|| tracing::warn!(?hr, wanted, "Anti-Lag 2: the driver refused an update (said once)"));
-    }
-}
-
 /// One game tick's start, on the title's update thread, before the tick reads
-/// the pad.
-///
-/// With the option off, and the driver not on, a tick costs two atomic loads.
+/// the pad: where the driver waits, while it is on.
 pub(crate) fn tick_start() {
-    let wanted = asked_now();
-    if !wanted && GIVEN.load(Relaxed) != MODE_ON {
+    let on = GIVEN.load(Relaxed) == MODE_ON;
+    if !wanted() && !on {
         return;
     }
     SINCE_TICK.store(0, Relaxed);
-    if wanted && REFUSED.load(Relaxed) {
+    LAST_TICK.store(now_ms(), Relaxed);
+    if !on || !wanted() || crate::xefg::on() {
         return;
     }
-    let Some(api) = api() else { return };
+    let Some(api) = API.get().and_then(|made| made.as_ref().ok()) else { return };
     let _one = GIVING.lock().unwrap_or_else(PoisonError::into_inner);
-    let hr = update_tick(wanted, &GIVEN, &REFUSED, |data| api.update(data));
-    say_refused(hr, wanted);
-}
-
-/// The SDK's `Update`: the mode when it changed, then the null call that waits.
-fn update_tick(
-    wanted: bool,
-    given: &AtomicU32,
-    refused: &AtomicBool,
-    mut update: impl FnMut(Option<&mut ApiDataV1>) -> HRESULT,
-) -> HRESULT {
-    let previous = given.load(Relaxed);
-    if !wanted && previous != MODE_ON {
-        return S_OK;
-    }
-    let mode = if wanted { MODE_ON } else { MODE_OFF };
-    if previous != mode {
-        let hr = update(Some(&mut ApiDataV1::mode(mode)));
-        if hr != S_OK {
-            // A refused "off" is retried at the next tick: the driver is still on.
-            if wanted {
-                refused.store(true, Relaxed);
-            }
-            return hr;
-        }
-        tracing::info!("Anti-Lag 2 {}", if wanted { "on" } else { "off" });
-        given.store(mode, Relaxed);
-    }
-    if !wanted {
-        return S_OK;
-    }
     // `Update` accepts either answer to the waiting call.
-    let hr = update(None);
-    if hr == S_OK || hr == S_FALSE { S_OK } else { hr }
+    let hr = api.update(None);
+    if hr != S_OK && hr != S_FALSE {
+        say_refused(hr);
+    }
 }
 
 #[cfg(test)]
@@ -370,44 +398,84 @@ mod tests {
     use super::*;
     use windows::Win32::Foundation::E_FAIL;
 
-    fn tick(wanted: bool, given: &AtomicU32, refused: &AtomicBool, answer: HRESULT) -> (HRESULT, Vec<Option<u32>>) {
-        let mut calls = Vec::new();
-        let hr = update_tick(wanted, given, refused, |data| {
-            calls.push(data.map(|d| d.mode));
+    /// One image: whether it is marked, and the modes the driver was given.
+    fn image(
+        off: Option<&'static str>,
+        pending: bool,
+        given: &AtomicU32,
+        refused: &AtomicBool,
+        answer: Option<HRESULT>,
+    ) -> (bool, Vec<u32>) {
+        let mut modes = Vec::new();
+        let marked = step(off, || pending, given, refused, |mode| {
+            modes.push(mode);
             answer
         });
-        (hr, calls)
+        (marked, modes)
     }
 
     #[test]
-    fn the_mode_is_given_once_and_every_tick_on_waits() {
+    fn the_mode_is_given_once_when_it_changes() {
         let (given, refused) = (AtomicU32::new(NONE), AtomicBool::new(false));
-        assert_eq!(tick(false, &given, &refused, S_OK).1, []);
-        assert_eq!(tick(true, &given, &refused, S_OK).1, [Some(MODE_ON), None]);
-        assert_eq!(tick(true, &given, &refused, S_OK).1, [None]);
-        assert_eq!(tick(false, &given, &refused, S_OK).1, [Some(MODE_OFF)]);
-        assert_eq!(tick(false, &given, &refused, S_OK).1, []);
+        let off = Some("turned off");
+        assert_eq!(image(off, false, &given, &refused, Some(S_OK)), (false, vec![]));
+        assert_eq!(image(None, false, &given, &refused, Some(S_OK)), (true, vec![MODE_ON]));
+        assert_eq!(image(None, true, &given, &refused, Some(S_OK)), (true, vec![]));
+        assert_eq!(image(off, false, &given, &refused, Some(S_OK)), (false, vec![MODE_OFF]));
+        assert_eq!(image(off, false, &given, &refused, Some(S_OK)), (false, vec![]));
+    }
+
+    #[test]
+    fn off_waits_for_the_marked_pictures_and_marks_no_new_ones() {
+        let (given, refused) = (AtomicU32::new(MODE_ON), AtomicBool::new(false));
+        let off = Some("turned off");
+        for _ in 0..3 {
+            assert_eq!(image(off, true, &given, &refused, Some(S_OK)), (false, vec![]));
+            assert_eq!(given.load(Relaxed), MODE_ON);
+        }
+        assert_eq!(image(off, false, &given, &refused, Some(S_OK)), (false, vec![MODE_OFF]));
         assert_eq!(given.load(Relaxed), MODE_OFF);
+    }
+
+    #[test]
+    fn a_driver_that_cannot_be_asked_now_is_asked_at_the_next_image() {
+        let (given, refused) = (AtomicU32::new(NONE), AtomicBool::new(false));
+        assert_eq!(image(None, false, &given, &refused, None), (false, vec![MODE_ON]));
+        assert_eq!(image(None, false, &given, &refused, Some(S_OK)), (true, vec![MODE_ON]));
+        assert_eq!(image(Some("x"), false, &given, &refused, None), (false, vec![MODE_OFF]));
+        assert_eq!(given.load(Relaxed), MODE_ON);
     }
 
     #[test]
     fn only_s_ok_turns_it_on_and_a_refusal_is_not_asked_again() {
         for answer in [S_FALSE, E_FAIL] {
             let (given, refused) = (AtomicU32::new(NONE), AtomicBool::new(false));
-            assert_eq!(tick(true, &given, &refused, answer), (answer, vec![Some(MODE_ON)]));
+            assert_eq!(image(None, false, &given, &refused, Some(answer)), (false, vec![MODE_ON]));
             assert_eq!(given.load(Relaxed), NONE);
-            assert!(refused.load(Relaxed));
+            assert_eq!(image(None, false, &given, &refused, Some(S_OK)), (false, vec![]));
         }
     }
 
     #[test]
-    fn a_refused_off_is_retried_and_the_wait_accepts_s_false() {
+    fn a_refused_off_is_asked_again() {
         let (given, refused) = (AtomicU32::new(MODE_ON), AtomicBool::new(false));
-        assert_eq!(tick(true, &given, &refused, S_FALSE), (S_OK, vec![None]));
-        assert_eq!(tick(false, &given, &refused, E_FAIL), (E_FAIL, vec![Some(MODE_OFF)]));
+        assert_eq!(image(Some("x"), false, &given, &refused, Some(E_FAIL)), (false, vec![MODE_OFF]));
         assert_eq!(given.load(Relaxed), MODE_ON);
         assert!(!refused.load(Relaxed));
-        assert_eq!(tick(false, &given, &refused, S_OK).1, [Some(MODE_OFF)]);
+        assert_eq!(image(Some("x"), false, &given, &refused, Some(S_OK)), (false, vec![MODE_OFF]));
+    }
+
+    #[test]
+    fn a_game_is_left_only_after_enough_images_and_time_without_a_tick() {
+        let long = Some(IDLE_TIME);
+        let short = Some(IDLE_TIME - Duration::from_millis(1));
+        assert_eq!(off_reason(true, false, 1, Some(Duration::ZERO)), None);
+        assert_eq!(off_reason(true, false, IDLE_PRESENTS + 1, short), None);
+        assert_eq!(off_reason(true, false, IDLE_PRESENTS, long), None);
+        assert_eq!(off_reason(true, false, IDLE_PRESENTS + 1, long), Some("no game ticks"));
+        assert_eq!(off_reason(true, false, 1, None), Some("no game tick yet"));
+        assert_eq!(off_reason(false, false, 1, long), Some("turned off"));
+        assert_eq!(off_reason(true, true, 1, long), Some("XeSS frame generation"));
     }
 
     #[test]
@@ -417,14 +485,6 @@ mod tests {
         assert_eq!(SIGNAL_END_OF_FRAME, 0b10_0000);
         let data = ApiDataV2::marker(SIGNAL_END_OF_FRAME);
         assert_eq!((data.size, data.version, data.frame), (176, 2, 0));
-    }
-
-    #[test]
-    fn off_is_due_when_turned_off_or_when_the_ticks_stop() {
-        assert!(!off_due(true, 0));
-        assert!(!off_due(true, IDLE_PRESENTS));
-        assert!(off_due(true, IDLE_PRESENTS + 1));
-        assert!(off_due(false, 0));
     }
 
     #[test]

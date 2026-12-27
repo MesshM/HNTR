@@ -1789,9 +1789,6 @@ struct Presenting {
     /// The time between the title's last two presents.
     step: Duration,
     failures: u32,
-    /// The swap chain's latency object, with `LARP_MAX_FRAME_LATENCY` only:
-    /// waited on before each of our Presents.
-    latency: Option<Arc<crate::host::FrameLatency>>,
 }
 
 // SAFETY: host objects that are free-threaded (a swap chain, a fence, lists
@@ -1799,6 +1796,19 @@ struct Presenting {
 unsafe impl Send for Presenting {}
 
 static PRESENTING: Mutex<Option<Presenting>> = Mutex::new(None);
+
+/// Whether a picture Anti-Lag 2 is to mark still waits to be shown. A held
+/// lock counts as one: the pacer may be showing it.
+pub(crate) fn marked_pending() -> bool {
+    let presenting = match PRESENTING.try_lock() {
+        Ok(presenting) => presenting,
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return true,
+    };
+    presenting.as_ref().is_some_and(|p| {
+        p.waiting.iter().any(|w| p.batches[w.slot].as_ref().is_some_and(|batch| batch.marked))
+    })
+}
 /// Set when a native FG toggle-off drain timed out and kept `PRESENTING` alive
 /// so subsequent presents retry retirement without waiting for a resize.
 static PENDING_RETIRE: AtomicBool = AtomicBool::new(false);
@@ -1812,6 +1822,15 @@ static SHOWN: Condvar = Condvar::new();
 /// The longest a frame is held back for the one before it to be shown.
 const AHEAD_LIMIT: Duration = Duration::from_millis(100);
 
+/// A variable that takes 1 or 2; anything else is as unset.
+fn one_or_two(raw: Option<&str>) -> Option<u32> {
+    match raw.map(str::trim) {
+        Some("1") => Some(1),
+        Some("2") => Some(2),
+        _ => None,
+    }
+}
+
 /// `LARP_FG_REAL_AHEAD=1|2`: how many of the title's frames may be on the
 /// presenting side at once, the new one counted. 2, or unset, is as ever (the
 /// ring of [`SLOTS`]); with 1 a frame waits until the pictures of the one
@@ -1819,7 +1838,7 @@ const AHEAD_LIMIT: Duration = Duration::from_millis(100);
 fn real_ahead() -> Option<u32> {
     static ASKED: OnceLock<Option<u32>> = OnceLock::new();
     *ASKED.get_or_init(|| {
-        let asked = crate::host::one_or_two(std::env::var("LARP_FG_REAL_AHEAD").ok().as_deref());
+        let asked = one_or_two(std::env::var("LARP_FG_REAL_AHEAD").ok().as_deref());
         if let Some(frames) = asked {
             tracing::info!(frames, "frame generation: real frames ahead asked for (LARP_FG_REAL_AHEAD)");
         }
@@ -2113,7 +2132,6 @@ impl Presenting {
             anew: true,
             step: Duration::from_micros(33_333),
             failures: 0,
-            latency: None,
         })
     }
 
@@ -2595,18 +2613,12 @@ impl Presenting {
                     return false;
                 }
             }
-            if let Some(latency) = &self.latency {
-                latency.take_turn();
-            }
             // SAFETY: current buffer was written on PresentQueue (either directly or via copy_to_back).
             let hr = turn.present_swap_chain(|| unsafe {
                 crate::antilag::frame_type(generated, marked);
                 self.swap_chain.Present(sync_interval, flags)
             });
             crate::host::presented(hr);
-            if let Some(latency) = &self.latency {
-                latency.used(hr);
-            }
             crate::overlay::ingame::frame_presented_with(1);
             turn.presented();
             PRESENTED.fetch_add(1, Relaxed);
@@ -2614,17 +2626,11 @@ impl Presenting {
         }
         // SAFETY: the swap chain is owned by GRAPHICS and the current buffer was written there;
         // `with_present` serializes Present calls without stalling graphics queue submissions (#100).
-        if let Some(latency) = &self.latency {
-            latency.take_turn();
-        }
         let hr = host.with_present(|| unsafe {
             crate::antilag::frame_type(generated, marked);
             self.swap_chain.Present(sync_interval, flags)
         });
         crate::host::presented(hr);
-        if let Some(latency) = &self.latency {
-            latency.used(hr);
-        }
         crate::overlay::ingame::frame_presented_with(1);
         PRESENTED.fetch_add(1, Relaxed);
         true
@@ -3194,7 +3200,6 @@ pub(crate) fn present(
     plain: bool,
     bundle: (u64, u32),
     title_frame: u64,
-    latency: Option<Arc<crate::host::FrameLatency>>,
 ) -> bool {
     let ours = present_frame(
         host,
@@ -3208,7 +3213,6 @@ pub(crate) fn present(
         plain,
         bundle,
         title_frame,
-        latency,
     );
     if !ours {
         flush_carried(host, swap_chain);
@@ -3238,7 +3242,6 @@ fn present_frame(
     plain: bool,
     bundle: (u64, u32),
     title_frame: u64,
-    latency: Option<Arc<crate::host::FrameLatency>>,
 ) -> bool {
     // The frame's colour without the interface: this present's texture joins the
     // ring of textures the title presents, and the first copy submitted for it
@@ -3309,7 +3312,6 @@ fn present_frame(
     }
     let now = Instant::now();
     p.window = (window, format);
-    p.latency = latency;
     TITLE_FRAMES.fetch_add(1, Relaxed);
     NATIVE_FG_WIN_REAL.fetch_add(1, Relaxed);
     if let Some(last) = p.last.replace(now) {
@@ -3453,9 +3455,14 @@ fn present_frame(
     // LARP_FG_REAL_AHEAD=1: only here, where another batch is about to be
     // generated. A pause or a frame presented as it is (above) lets what waits
     // go at once instead.
+    // The batch's slot is reused two frames from when it can start to be shown:
+    // after a wait, from its end, not from the frame's arrival (`now`, which
+    // still times the title's frames).
+    let mut ready = now;
     if each > 0 && real_ahead() == Some(1) {
         let _zone = larp_tracy::zone!("frame generation: wait for the frame before");
         presenting = wait_shown(presenting, &SHOWN, AHEAD_LIMIT, |p| p.as_ref().is_some_and(|p| !p.waiting.is_empty()));
+        ready = Instant::now();
     }
     let Some(p) = presenting.as_mut() else { return false };
     let slot = p.next_slot;
@@ -3806,7 +3813,7 @@ fn present_frame(
             present: title_frame,
             last: each,
             step,
-            by: reuse_by(now, p.interval, step),
+            by: reuse_by(ready, p.interval, step),
             made: None,
             warp: warp_batch,
             read: slot_read,
@@ -4143,18 +4150,6 @@ fn pacer() {
             None => WAITING.wait(presenting).unwrap_or_else(|e| e.into_inner()),
             Some(None) => wait(presenting, Instant::now() + MADE_POLL, false),
             Some(Some(at)) if at > Instant::now() => wait(presenting, at, true),
-            // LARP_MAX_FRAME_LATENCY: the wait before a Present is made here
-            // with PRESENTING let go, so the title's thread is not held by it;
-            // then round again, as what waits may have changed.
-            Some(Some(_))
-                if let Some(latency) = presenting.as_ref().and_then(|p| p.latency.as_ref())
-                    && latency.wants_wait() =>
-            {
-                let latency = latency.clone();
-                drop(presenting);
-                latency.take_turn();
-                held(&PRESENTING)
-            }
             Some(Some(at)) => {
                 if let Some(p) = presenting.as_mut()
                     && let Some(w) = p.waiting.pop_front()
@@ -5742,6 +5737,15 @@ fn input_copies_read_exact_shader_layouts_in_list_and_recorded_ahead() {
 #[cfg(test)]
 mod ahead_tests {
     use super::*;
+
+    #[test]
+    fn only_one_and_two_are_taken() {
+        assert_eq!(one_or_two(Some("1")), Some(1));
+        assert_eq!(one_or_two(Some(" 2 ")), Some(2));
+        for raw in [None, Some(""), Some("0"), Some("3"), Some("on")] {
+            assert_eq!(one_or_two(raw), None, "{raw:?}");
+        }
+    }
 
     #[test]
     fn a_frame_waits_for_the_one_before_to_be_shown() {
