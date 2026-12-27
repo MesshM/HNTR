@@ -311,6 +311,14 @@ fn the_setting_is_off_unless_it_is_asked_for() {
 }
 
 #[test]
+fn only_a_runtime_that_takes_our_descriptions_is_used() {
+    assert!(["FSR Ray Regeneration - 1.2.1", "1.2.1", "1.2.4"].into_iter().all(takes_ours));
+    for other in ["FSR Ray Regeneration - 1.2.0", "1.1.0", "1.3.0", "2.2.1", "1.2", "FSR Ray Regeneration", ""] {
+        assert!(!takes_ours(other), "{other:?}");
+    }
+}
+
+#[test]
 fn without_amd_s_file_the_title_goes_on_denoising() {
     let folder = std::env::temp_dir().join(format!("larp-no-denoiser-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();

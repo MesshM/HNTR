@@ -41,7 +41,7 @@ Sustituye los tres pasos del filtro de reflejos opacos del juego: espacial (`0x3
 
 ### DLL
 
-Copiar `Kits/FidelityFX/signedbin/amd_fidelityfx_denoiser_dx12.dll` de la etiqueta `v2.4.0` a `bin\fsr`, junto a `amd_fidelityfx_loader_dx12.dll`. SHA-256 `4ca5182d5c8a855441e0c82673716e4776f9afcfadfdb4225d2fc6113b0f853c`, versión 1.2.1.4555. No va en el repositorio.
+Copiar `Kits/FidelityFX/signedbin/amd_fidelityfx_denoiser_dx12.dll` de la etiqueta `v2.4.0` a `bin\fsr`, junto a `amd_fidelityfx_loader_dx12.dll`. SHA-256 `4ca5182d5c8a855441e0c82673716e4776f9afcfadfdb4225d2fc6113b0f853c`, versión 1.2.1.4555. No va en el repositorio. El registro dice qué versión se usa. Solo se acepta la 1.2.1 o una corrección suya (1.2.x); con otra, filtra el juego y el registro dice por qué.
 
 ## Interruptores
 

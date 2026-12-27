@@ -47,6 +47,17 @@ const CONFIGURE_GLOBAL_DEBUG: u64 = 7;
 
 /// `FFX_DENOISER_VERSION`: the headers these descriptions are from.
 const HEADERS_VERSION: u32 = (1 << 22) | (2 << 12) | 1;
+/// Whether the runtime of this name ("FSR Ray Regeneration - 1.2.1") takes these descriptions: that of
+/// the headers, or a later correction of it. What another minor version changes in them is not known.
+fn takes_ours(name: &str) -> bool {
+    let number = name.rsplit([' ', 'v']).next().unwrap_or_default();
+    let mut parts = number.split('.').map(|part| part.parse::<u32>().ok());
+    let [major, minor, patch] = [(); 3].map(|()| parts.next().flatten());
+    major == Some(HEADERS_VERSION >> 22)
+        && minor == Some(HEADERS_VERSION >> 12 & 0x3ff)
+        && patch.is_some_and(|patch| patch >= HEADERS_VERSION & 0xfff)
+}
+
 const SIGNAL_INDIRECT_SPECULAR: u32 = 1 << 5;
 const ENABLE_DEBUGGING: u32 = 1 << 0;
 const ENABLE_VALIDATION: u32 = 1 << 1;
@@ -590,10 +601,14 @@ impl Denoiser {
     fn with(device: &ID3D12Device, size: [u32; 2], debugging: bool, validation: bool) -> Result<Self, String> {
         let api = ffx::load_api(ffx::Library::Amd)?;
         let offered = ffx::versions_for_device(ffx::Library::Amd, CREATE, device);
-        if offered.is_empty() {
+        let Some((_, offer)) = offered.first() else {
             return Err("AMD's runtime offers no Ray Regeneration: it needs amd_fidelityfx_denoiser_dx12.dll beside \
                 amd_fidelityfx_loader_dx12.dll and a Radeon RX 9000 or later"
                 .to_owned());
+        };
+        // The one it makes when it is not told which.
+        if !takes_ours(offer) {
+            return Err(format!("amd_fidelityfx_denoiser_dx12.dll is {offer:?} and this program is made for 1.2.1"));
         }
         let debug = GlobalDebug {
             header: Header::new(CONFIGURE_GLOBAL_DEBUG),
@@ -644,7 +659,7 @@ impl Denoiser {
         // SAFETY: a context the runtime made; it writes the usage.
         let known = unsafe { (api.query)(&mut context, &mut query.header) } == ffx::OK;
         tracing::info!(
-            version = offered[0].1,
+            version = ffx::provider(ffx::Library::Amd, &mut context).as_deref().unwrap_or(offer),
             ?size,
             card_memory_mb = known.then_some(usage.total >> 20),
             "ray regeneration: AMD's denoiser is made"
