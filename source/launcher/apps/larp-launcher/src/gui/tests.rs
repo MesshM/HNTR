@@ -943,7 +943,7 @@ fn focus_reloads_external_edits_or_asks() -> Result<()> {
     let outside = |heatwave: bool| -> Result<()> {
         let mut c = store::load_lmb(d.path())?;
         c.graphics.heatwave = heatwave;
-        c.ui.hud_specs = !c.ui.hud_specs;
+        c.ui.reduce_motion = !c.ui.reduce_motion;
         store::save_lmb(d.path(), &c, "outside")?;
         Ok(())
     };
@@ -1042,7 +1042,7 @@ fn close_flush_logs_and_never_traps() -> Result<()> {
     let mut a = app(d.path())?;
     a.edit("Vignette", |c| c.graphics.vignette = !c.graphics.vignette)?;
     let mut c = store::load_lmb(d.path())?;
-    c.ui.hud_specs = !c.ui.hud_specs;
+    c.ui.reduce_motion = !c.ui.reduce_motion;
     store::save_lmb(d.path(), &c, "outside")?;
     a.prepare_close();
     assert!(a.save_error.is_some());
@@ -2307,13 +2307,12 @@ fn gui_save_import_replaces_fresh_prologue_save_with_backup() -> Result<()> {
 }
 
 #[test]
-fn task4_sync_interval_hdr_1nit_tonemappers_and_classic_overlay_schema() -> Result<()> {
+fn task4_sync_interval_hdr_1nit_tonemappers_and_overlay_schema() -> Result<()> {
     let d = tempfile::tempdir()?;
     let mut a = app(d.path())?;
     a.show_advanced = true;
     assert_eq!(a.cfg.display.sync_interval, 0);
     assert_eq!(a.cfg.display.hdr_paper_white, 203);
-    assert_eq!(a.cfg.ui.perf_overlay_style, "modern");
     assert_eq!(a.cfg.ui.panel_corner, "top-right");
     assert!(a.cfg.ui.shader_toast);
 
@@ -2333,10 +2332,9 @@ fn task4_sync_interval_hdr_1nit_tonemappers_and_classic_overlay_schema() -> Resu
     a.set_row(key("hdr_tonemap"), "psychov")?;
     a.set_row(key("sync_interval"), "2")?;
 
-    // 2. Classic FPS monitor style, top-center HUD corner, shader compile banner toggle.
+    // 2. Top-center HUD corner, shader compile banner toggle.
     a.goto(Page::Overlay);
     frame(&mut a)?;
-    a.set_row(key("perf_overlay_style"), "classic")?;
     a.set_row(key("panel_corner"), "top-center")?;
     a.set_row(key("shader_toast"), "off")?;
 
@@ -2351,7 +2349,6 @@ fn task4_sync_interval_hdr_1nit_tonemappers_and_classic_overlay_schema() -> Resu
     assert_eq!(disk.display.sync_interval, 2);
     assert_eq!(disk.display.hdr_paper_white, 203);
     assert_eq!(disk.display.hdr_tonemap, "psychov");
-    assert_eq!(disk.ui.perf_overlay_style, "classic");
     assert_eq!(disk.ui.panel_corner, "top-center");
     assert!(!disk.ui.shader_toast);
     assert_eq!(disk.controls.ds_speaker_gain, 12);
@@ -2360,7 +2357,6 @@ fn task4_sync_interval_hdr_1nit_tonemappers_and_classic_overlay_schema() -> Resu
     let (env, _) = frontier::v07_env(&a.root, &disk, &frontier::Host::default())?;
     // Menu-owned settings persist via lmb.toml so F10 stays live and unlocked.
     assert!(!env.contains_key("LARP_SYNC_INTERVAL"));
-    assert!(!env.contains_key("LARP_PERF_OVERLAY_STYLE"));
     assert!(!env.contains_key("LARP_PANEL_CORNER"));
     assert!(!env.contains_key("LARP_SHADER_TOAST"));
     assert!(!env.contains_key("LARP_DS_SPEAKER"));
@@ -2369,12 +2365,25 @@ fn task4_sync_interval_hdr_1nit_tonemappers_and_classic_overlay_schema() -> Resu
 }
 
 #[test]
-fn the_f10_menu_style_row_sits_after_the_fps_monitor_style_and_saves_classic() -> Result<()> {
+fn the_f10_menu_style_row_sits_after_the_fps_counter_and_saves_classic() -> Result<()> {
     let d = tempfile::tempdir()?;
     let mut a = app(d.path())?;
     assert_eq!(a.cfg.ui.overlay_style, "modern");
     let row = ROWS[key("overlay_style")];
-    assert_eq!(key("overlay_style"), key("perf_overlay_style") + 1);
+    assert_eq!(key("overlay_style"), key("perf_overlay") + 1);
+    assert!(
+        !ROWS
+            .iter()
+            .any(|row| matches!(row.key, "perf_overlay_style" | "hud_specs"))
+    );
+    assert_eq!(
+        ROWS[key("perf_overlay")]
+            .choices()
+            .iter()
+            .map(|(_, label)| label.as_str())
+            .collect::<Vec<_>>(),
+        ["Off", "Simple", "Full"]
+    );
     assert_eq!(row.section, Section::Overlay);
     assert_eq!(row.default(), "modern");
     assert_eq!(

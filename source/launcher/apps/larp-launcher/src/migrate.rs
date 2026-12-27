@@ -1090,7 +1090,7 @@ fn migrate_from_legacy_locked(
                 }
                 "opacity" | "panel_opacity" => {
                     if let Ok(n) = v.parse::<u32>() {
-                        cfg.ui.panel_opacity = n.min(100);
+                        cfg.ui.panel_opacity = larp_settings::lmb_config::panel_opacity(n);
                         report.migrated_keys.push("ui.panel_opacity".into());
                     }
                 }
@@ -1099,10 +1099,6 @@ fn migrate_from_legacy_locked(
                         cfg.ui.panel_scale = n.clamp(50, 150);
                         report.migrated_keys.push("ui.panel_scale".into());
                     }
-                }
-                "color" | "panel_color" => {
-                    cfg.ui.panel_color = v.to_ascii_lowercase();
-                    report.migrated_keys.push("ui.panel_color".into());
                 }
                 "style" | "overlay_style" => {
                     cfg.ui.overlay_style = larp_settings::lmb_config::normalize_overlay_style(v);

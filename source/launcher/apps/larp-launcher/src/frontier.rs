@@ -1694,7 +1694,6 @@ mod tests {
         let (base_vars, _) = v07_env(root, &def, &host)?;
         for menu_owned in [
             "LARP_SYNC_INTERVAL",
-            "LARP_PERF_OVERLAY_STYLE",
             "LARP_PANEL_CORNER",
             "LARP_SHADER_TOAST",
         ] {
@@ -1706,7 +1705,6 @@ mod tests {
 
         let mut cfg = def;
         cfg.display.sync_interval = 2;
-        cfg.ui.perf_overlay_style = "classic".into();
         cfg.ui.panel_corner = "top-center".into();
         cfg.ui.shader_toast = false;
         cfg.controls.ds_speaker = false;
@@ -1715,7 +1713,6 @@ mod tests {
         // Menu-owned settings travel via lmb.toml so live F10 controls remain unlocked.
         for menu_owned in [
             "LARP_SYNC_INTERVAL",
-            "LARP_PERF_OVERLAY_STYLE",
             "LARP_PANEL_CORNER",
             "LARP_SHADER_TOAST",
         ] {

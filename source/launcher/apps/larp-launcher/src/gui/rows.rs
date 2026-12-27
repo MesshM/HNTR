@@ -373,6 +373,8 @@ impl Row {
             "smart" if self.key == "prewarm_tier" => "Smart (Recommended)".into(),
             "modern" if self.key == "overlay_style" => "Modern (v0.8)".into(),
             "classic" if self.key == "overlay_style" => "Classic (Legacy OG)".into(),
+            "mini" if self.key == "perf_overlay" => "Simple".into(),
+            "medium" if self.key == "perf_overlay" => "Full".into(),
             "real" if self.key == "fg_camera" => "Real (Default)".into(),
             "renodrt" => "RenoDRT".into(),
             "renodx" => "RenoDX".into(),

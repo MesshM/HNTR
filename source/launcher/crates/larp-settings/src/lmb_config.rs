@@ -376,10 +376,6 @@ impl ControlsConfig {
     }
 }
 
-fn default_perf_overlay_style() -> String {
-    "modern".into()
-}
-
 fn default_overlay_style() -> String {
     "modern".into()
 }
@@ -391,11 +387,9 @@ pub fn normalize_overlay_style(raw: &str) -> String {
     }
 }
 
-pub fn normalize_perf_overlay_style(raw: &str) -> String {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "classic" | "legacy" | "v0.6.3" | "0.6.3" => "classic".into(),
-        _ => "modern".into(),
-    }
+/// How solid the counter's background may be, in percent.
+pub fn panel_opacity(percent: u32) -> u32 {
+    percent.clamp(40, 100)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -403,16 +397,12 @@ pub struct UiConfig {
     #[serde(default = "default_overlay_style")]
     pub overlay_style: String,
     pub perf_overlay: String,
-    #[serde(default = "default_perf_overlay_style")]
-    pub perf_overlay_style: String,
-    pub hud_specs: bool,
     #[serde(default = "default_true")]
     pub shader_toast: bool,
     pub pad_chord: bool,
     pub panel_corner: String,
     pub panel_opacity: u32,
     pub panel_scale: u32,
-    pub panel_color: String,
     pub advisor: bool,
     pub reduce_motion: bool,
     pub check_updates: bool,
@@ -423,14 +413,11 @@ impl Default for UiConfig {
         Self {
             overlay_style: default_overlay_style(),
             perf_overlay: "mini".into(),
-            perf_overlay_style: default_perf_overlay_style(),
-            hud_specs: false,
             shader_toast: true,
             pad_chord: true,
             panel_corner: "top-right".into(),
-            panel_opacity: 75,
+            panel_opacity: 80,
             panel_scale: 100,
-            panel_color: "graphite".into(),
             advisor: true,
             reduce_motion: false,
             check_updates: true,
@@ -824,18 +811,11 @@ impl LmbConfig {
         out.section("ui");
         write_str(out, "overlay_style", &normalize_overlay_style(&copy.ui.overlay_style));
         write_str(out, "perf_overlay", &copy.ui.perf_overlay);
-        write_str(
-            out,
-            "perf_overlay_style",
-            &normalize_perf_overlay_style(&copy.ui.perf_overlay_style),
-        );
-        write_bool(out, "hud_specs", copy.ui.hud_specs);
         write_bool(out, "shader_toast", copy.ui.shader_toast);
         write_bool(out, "pad_chord", copy.ui.pad_chord);
         write_str(out, "panel_corner", &copy.ui.panel_corner);
         write_u32(out, "panel_opacity", copy.ui.panel_opacity);
         write_u32(out, "panel_scale", copy.ui.panel_scale);
-        write_str(out, "panel_color", &copy.ui.panel_color);
         write_bool(out, "advisor", copy.ui.advisor);
         write_bool(out, "reduce_motion", copy.ui.reduce_motion);
         write_bool(out, "check_updates", copy.ui.check_updates);
@@ -1730,14 +1710,8 @@ impl LmbConfig {
                         other => other.into(),
                     };
                 }
-                "perf_overlay_style" => {
-                    self.ui.perf_overlay_style = normalize_perf_overlay_style(&as_string(&val));
-                }
-                "hud_specs" => {
-                    if let Some(b) = as_bool(&val) {
-                        self.ui.hud_specs = b;
-                    }
-                }
+                // The former performance HUDs' own looks: the counter has a single one.
+                "perf_overlay_style" | "hud_specs" | "panel_color" | "panel_small_detail" => {}
                 "shader_toast" => {
                     if let Some(b) = as_bool(&val) {
                         self.ui.shader_toast = b;
@@ -1763,7 +1737,7 @@ impl LmbConfig {
                 }
                 "panel_opacity" => {
                     if let Some(n) = as_u32(&val) {
-                        self.ui.panel_opacity = n;
+                        self.ui.panel_opacity = panel_opacity(n);
                     }
                 }
                 "panel_scale" => {
@@ -1771,7 +1745,6 @@ impl LmbConfig {
                         self.ui.panel_scale = n;
                     }
                 }
-                "panel_color" => self.ui.panel_color = as_string(&val).to_ascii_lowercase(),
                 "advisor" => {
                     if let Some(b) = as_bool(&val) {
                         self.ui.advisor = b;
@@ -3375,13 +3348,13 @@ future_ach_flag = "keep"
     fn sync_interval_overlay_schema_hdr_and_dualsense_gain_round_trip() {
         let def = LmbConfig::default();
         assert_eq!(def.display.sync_interval, 0);
-        assert_eq!(def.ui.perf_overlay_style, "modern");
+        assert_eq!(def.ui.panel_opacity, 80);
         assert_eq!(def.ui.panel_corner, "top-right");
         assert!(def.ui.shader_toast);
 
         // User-edited [graphics.game] sync_interval = "2" is adopted into [display] and preserved across presets.
         let mut parsed = LmbConfig::parse(
-            "[graphics.game]\nsync_interval = \"2\"\n[display]\nhdr_tonemap = \"renodx\"\nhdr_paper_white = 203\n[controls]\nds_speaker = false\nds_speaker_gain = 12\n[ui]\nperf_overlay_style = \"v0.6.3\"\npanel_corner = \"top-center\"\nshader_toast = false\n",
+            "[graphics.game]\nsync_interval = \"2\"\n[display]\nhdr_tonemap = \"renodx\"\nhdr_paper_white = 203\n[controls]\nds_speaker = false\nds_speaker_gain = 12\n[ui]\nperf_overlay_style = \"classic\"\nhud_specs = true\npanel_color = \"plum\"\npanel_opacity = 25\npanel_corner = \"top-center\"\nshader_toast = false\n",
         )
         .unwrap();
         assert_eq!(parsed.display.sync_interval, 2);
@@ -3390,7 +3363,7 @@ future_ach_flag = "keep"
         assert_eq!(parsed.display.hdr_paper_white, 203);
         assert!(!parsed.controls.ds_speaker);
         assert_eq!(parsed.controls.ds_speaker_gain, 12);
-        assert_eq!(parsed.ui.perf_overlay_style, "classic");
+        assert_eq!(parsed.ui.panel_opacity, 40);
         assert_eq!(parsed.ui.panel_corner, "top-center");
         assert!(!parsed.ui.shader_toast);
 
@@ -3400,7 +3373,10 @@ future_ach_flag = "keep"
 
         let serialized = parsed.serialize();
         assert!(serialized.contains("sync_interval = 2"));
-        assert!(serialized.contains(r#"perf_overlay_style = "classic""#));
+        assert!(serialized.contains("panel_opacity = 40"));
+        for gone in ["perf_overlay_style", "hud_specs", "panel_color"] {
+            assert!(!serialized.contains(gone), "{gone}");
+        }
         assert!(serialized.contains(r#"panel_corner = "top-center""#));
         assert!(serialized.contains("shader_toast = false"));
         let again = LmbConfig::from_document(larp_settings_core::toml::LmbDoc::parse(

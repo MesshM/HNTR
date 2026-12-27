@@ -281,10 +281,8 @@ registry! {
     }
     OverlayHud / Standard / Both {
         PerfOverlay, "ui", "perf_overlay", "Performance HUD", Live, UserPersonal, choices!("off", "mini", "medium"), "mini", Engine("LARP_PERF_OVERLAY");
-        PerfOverlayStyle, "ui", "perf_overlay_style", "FPS monitor style", Live, UserPersonal, choices!("modern", "classic"), "modern", Engine("LARP_PERF_OVERLAY_STYLE");
         OverlayStyle, "ui", "overlay_style", "F10 menu style", Live, UserPersonal, choices!("modern", "classic"), "modern", Engine("LARP_OVERLAY_STYLE");
         PanelCorner, "ui", "panel_corner", "HUD corner", Live, UserPersonal, choices!("top-left", "top-center", "top-right", "bottom-left", "bottom-right"), "top-right", Engine("LARP_PANEL_CORNER");
-        HudSpecs, "ui", "hud_specs", "HUD hardware specs", Live, UserPersonal, Kind::Bool, "off", Engine("LARP_HUD_SPECS");
         ShaderToast, "ui", "shader_toast", "Shader notification", Live, UserPersonal, Kind::Bool, "on", Engine("LARP_SHADER_TOAST");
         ReduceMotion, "ui", "reduce_motion", "Reduce motion", Live, UserPersonal, Kind::Bool, "off", Engine("reduce_motion");
         BootHint, "ui", "boot_hint", "Startup shortcut hint", Live, UserPersonal, Kind::Bool, "on", Engine("boot_hint");
