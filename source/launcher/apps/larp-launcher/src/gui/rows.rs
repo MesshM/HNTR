@@ -112,9 +112,6 @@ fn common_help(source: SearchHit) -> Option<&'static str> {
         FgMultiplier => {
             "Choose how many frames you see per rendered frame, including the original (2× adds one)."
         }
-        RayReconstruction => {
-            "Use DLSS on an RTX card to reduce grain in ray-traced lighting and reflections."
-        }
         RtUltra => "Increase the quality of ray-traced effects at the cost of extra graphics work.",
         TextureDetail => {
             "Lower texture detail if higher resolution surfaces use too much video memory."
@@ -145,6 +142,12 @@ fn common_help(source: SearchHit) -> Option<&'static str> {
             "Choose the base graphics profile the game uses for settings you leave unchanged."
         }
         StreamBudget => "Set the memory budget for loading textures in MB (0 = Automatic).",
+        UltimateEdition => {
+            "Only for owners: turn it on if you bought the Ultimate Edition to unlock its content on the next launch."
+        }
+        ViceCityPack => {
+            "Only for owners: turn it on if you bought the Vice City Pack to unlock its content on the next launch."
+        }
         _ => return None,
     })
 }
@@ -154,13 +157,8 @@ fn about(key: &str) -> &'static str {
         "compile_speed" => {
             "Max uses all CPU cores. Max and High override low-RAM and Intel thread limits. Auto lets the engine choose."
         }
-        "sm86_fg" => {
-            "Runs DLSS or XeSS frame generation on RTX 20, 30, 40 and 50 cards through Streamline. Requires NVIDIA R580 or newer. Replaces the MFG Unlocker."
-        }
-        "sm86_fg_engine" => "XeSS supports 2× to 4×. DLSS supports 2× to 6×.",
-        "sm86_fg_hud" => "Shows the SM86 latency and frame cadence overlay in the game.",
         "fg_camera" => {
-            "Camera data sent to DLSS Frame Generation. Real is the default. Projection uses projection-only camera data."
+            "Camera data sent to frame generation. Real is the default. Projection uses projection-only camera data."
         }
         "ds_ps5_feel" => {
             "Uses PS5 engine and shake tuning on PlayStation DualSense controllers only. Auto leaves Xbox controllers on stock Xbox rumble."
@@ -176,9 +174,6 @@ fn about(key: &str) -> &'static str {
         }
         "legacy_audio_clamp" => {
             "Leave this off. If sound cuts out or crackles, turn it on to go back to the stock clamped 2-slot audio buffer on the next launch."
-        }
-        "path_tracing" => {
-            "Experimental path-traced lighting. Lite: Traced indirect lighting and stock sun shadows; Full adds bounced indirect light and path-traced sun shadows. Requires DLSS Ray Reconstruction and a game restart; works best with Raw Reflections."
         }
         _ => "",
     }
@@ -376,22 +371,19 @@ impl Row {
             "vanilla" | "game" if self.key == "hdr_tonemap" => "Vanilla (Game)".into(),
             "all" if self.key == "movies" => "On".into(),
             "smart" if self.key == "prewarm_tier" => "Smart (Recommended)".into(),
-            "real" if self.key == "fg_camera" => "Real (Default)".into(),
             "modern" if self.key == "overlay_style" => "Modern (v0.8)".into(),
             "classic" if self.key == "overlay_style" => "Classic (Legacy OG)".into(),
+            "real" if self.key == "fg_camera" => "Real (Default)".into(),
             "renodrt" => "RenoDRT".into(),
             "renodx" => "RenoDX".into(),
             "psychov" => "PsychoV".into(),
             "frame_warp" => "Frame Warp (Exp.)".into(),
-            "dlss" => "DLSS".into(),
             "fsr" => "FSR".into(),
             "xess" => "XeSS".into(),
             "dittosr" => "DittoSR".into(),
             "match_monitor" => "Match monitor".into(),
             "auto_vrr" => "Auto VRR".into(),
-            "nis" => "NIS".into(),
             "cas" => "CAS".into(),
-            "fp8" | "fp16" => raw.to_ascii_uppercase(),
             raw if self.key == "sun_shadow_sharpness" => format!("{raw}%"),
             raw if self.key == "fg_multiplier" && raw.ends_with('x') => raw.replace('x', "×"),
             raw if self.key == "resolution" => raw.replace('x', "×"),

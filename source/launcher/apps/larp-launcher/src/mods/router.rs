@@ -74,7 +74,7 @@ pub fn protected_engine_reason(file_name: &str) -> Option<&'static str> {
     }
     if lower == "winmm.dll" {
         return Some(
-            "Blocked loose winmm.dll proxy (conflicts with built-in frame generation and Skodar)",
+            "Blocked loose winmm.dll proxy (conflicts with built-in frame generation)",
         );
     }
     None

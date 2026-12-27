@@ -1,5 +1,6 @@
 use super::*;
 pub(super) const SPEC: OutputSpec = OutputSpec::new(1280, 800, 1);
+const FIXTURE_ENGINE: &str = "v0.9.0";
 pub(super) fn fixture(root: &Path, source: Option<&Path>, art: PathBuf) -> Result<AppState> {
     fs::create_dir_all(root.join("fake-steam/userdata/42/config"))?;
     fs::create_dir_all(root.join("bin"))?;
@@ -16,23 +17,18 @@ pub(super) fn fixture(root: &Path, source: Option<&Path>, art: PathBuf) -> Resul
         root.join("data/1234ABCD/settings.ini"),
         b"\xef\xbb\xbf[picture]\r\n; keep me\r\ncustom_flag = 99\r\n",
     )?;
-    let l = legacy::load_for(legacy::V06)?;
     if let Some(source) = source {
-        let rel = discover::verify(source)?;
-        ensure!(legacy::canonical(&rel.version) == legacy::V06);
-        for name in l
-            .index
-            .files
-            .keys()
-            .chain(std::iter::once(&"bin/version.json".into()))
-        {
-            if name.starts_with("bin/streamline/") {
-                continue;
-            }
+        discover::verify(source)?;
+        for name in [
+            "bin/version.json",
+            "bin/larp.exe",
+            "bin/larp-znver5.exe",
+            "bin/larp-alderlake.exe",
+        ] {
             let src = core::inside(source, Path::new(name))?;
-            let dst = core::inside(root, Path::new(name))?;
-            fs::create_dir_all(dst.parent().unwrap())?;
-            fs::copy(src, dst)?;
+            if src.is_file() {
+                fs::copy(src, core::inside(root, Path::new(name))?)?;
+            }
         }
         fs::copy(
             source.join("larp-launcher.exe"),
@@ -43,7 +39,7 @@ pub(super) fn fixture(root: &Path, source: Option<&Path>, art: PathBuf) -> Resul
     }
     let mut app = AppState::open(root, art, true)?;
     if source.is_none() {
-        app.version = legacy::V06.to_string();
+        app.version = FIXTURE_ENGINE.into();
         app.release = Some(discover::Release {
             exe: root.join("bin/larp.exe"),
             stamp: Default::default(),
@@ -51,22 +47,18 @@ pub(super) fn fixture(root: &Path, source: Option<&Path>, art: PathBuf) -> Resul
             profile_image: None,
             hash: String::new(),
             version: app.version.clone(),
-            catalog: l.catalog,
-            rules: l.rules,
-            paths: l.plan.paths,
-            console: "series-x".into(),
-            legacy: true,
-            is_v07: false,
             cpu_variant: "x86-64-v3".into(),
             version_info: None,
             custom_binary_bypass: false,
             target: discover::LaunchTarget::Hosted,
         });
         app.banner = None;
-        app.load_config();
+        // Tests ship an engine version themselves, so nothing is migrated yet.
+        app.reload_cfg();
+        app.goto(Page::Setup(1));
     }
     ensure!(
-        legacy::canonical(&app.version) == legacy::V06 && app.writable() && app.game.is_some(),
+        app.writable() && app.game.is_some(),
         "Fixture verification failed"
     );
     Ok(app)
@@ -179,8 +171,6 @@ fn smoke(source: &Path, out: &Path) -> Result<String> {
     click(&mut a, NAV + 1)?;
     draw(&mut a, "03_graphics")?;
     click(&mut a, ADVANCED_TOGGLE)?;
-    a.hw.vendor = Some(0x10de);
-    a.hw.gpu_arch = Some("ada".into());
     a.save_now("Experimental latency", |cfg| {
         cfg.edit_document(|doc| {
             doc.set("graphics", "fg_backend", "fsr");

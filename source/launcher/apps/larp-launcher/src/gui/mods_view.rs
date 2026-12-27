@@ -608,7 +608,7 @@ impl AppState {
                     "{} · {} · {}",
                     sel.kind.pill(),
                     if sel.enabled { "Enabled" } else { "Disabled" },
-                    legacy_cache::readable(sel.size_bytes)
+                    disk::readable(sel.size_bytes)
                 );
                 let meta_fit = fit(p, &meta, SIDE_W - 32., font::LABEL);
                 label(

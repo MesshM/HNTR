@@ -68,7 +68,6 @@ pub(super) struct ConfigError {
 pub(super) enum Destructive {
     ClearCache,
     DeleteOldCache,
-    DeleteLegacyCache,
     RestoreSaves(PathBuf),
     DeleteMod {
         id: String,
@@ -77,8 +76,6 @@ pub(super) enum Destructive {
     },
     DeleteDuplicateMod(PathBuf),
     ResetAchievements,
-    RemoveMfgUnlocker,
-    RemoveSm86Fg,
     RollBackUpdate,
 }
 
@@ -86,7 +83,7 @@ impl Destructive {
     fn effect(&self) -> String {
         match self {
             Self::ClearCache => "clear the shader cache".into(),
-            Self::DeleteOldCache | Self::DeleteLegacyCache => "delete the old shader cache".into(),
+            Self::DeleteOldCache => "delete the old shader cache".into(),
             Self::RestoreSaves(_) => "replace your saves with this backup".into(),
             Self::DeleteMod { name, .. } => format!("delete {name}"),
             Self::DeleteDuplicateMod(path) => format!(
@@ -94,8 +91,6 @@ impl Destructive {
                 path.file_name().unwrap_or_default().to_string_lossy()
             ),
             Self::ResetAchievements => "reset achievements (a backup is kept)".into(),
-            Self::RemoveMfgUnlocker => "remove the MFG Unlocker".into(),
-            Self::RemoveSm86Fg => "remove SM86 frame generation".into(),
             Self::RollBackUpdate => "roll back the last update and its settings".into(),
         }
     }
@@ -212,10 +207,7 @@ impl AppState {
         Some(match id {
             CACHE_CLEAR => Destructive::ClearCache,
             OLD_CACHE => Destructive::DeleteOldCache,
-            CLEAN => Destructive::DeleteLegacyCache,
             ACH_RESET => Destructive::ResetAchievements,
-            MFG_REMOVE => Destructive::RemoveMfgUnlocker,
-            SM86_REMOVE => Destructive::RemoveSm86Fg,
             UPDATE_ROLLBACK => Destructive::RollBackUpdate,
             BACKUP..900 => {
                 Destructive::RestoreSaves(self.backups.get((id - BACKUP) as usize)?.clone())
@@ -252,16 +244,6 @@ impl AppState {
 
     pub(super) fn ensure_allowed(&self, action: &Destructive) -> Result<()> {
         match action {
-            Destructive::DeleteLegacyCache => return self.ensure_legacy_cleanup_allowed(),
-            Destructive::RemoveSm86Fg => return self.ensure_sm86_allowed(),
-            Destructive::RemoveMfgUnlocker => {
-                ensure!(!self.busy(), "Wait for the current operation");
-                ensure!(
-                    self.mfg_controls_visible(),
-                    "MFG Unlocker setup is unavailable"
-                );
-                return self.require_settings_writer();
-            }
             Destructive::RollBackUpdate => {
                 self.ensure_update_allowed()?;
                 ensure!(

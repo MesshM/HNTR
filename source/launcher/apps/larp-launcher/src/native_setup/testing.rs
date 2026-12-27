@@ -178,7 +178,7 @@ impl Install {
         let mut journal: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let older = serde_json::json!({
-            "mode": "local-baker", "profile": "rtx5090-w2", "tune_table": null, "catalog": null,
+            "mode": "local-baker", "profile": "rdna4-w2", "tune_table": null, "catalog": null,
         });
         journal["requested_shader_mode"] = older.clone();
         let shaders = &mut journal["shaders"];

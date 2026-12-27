@@ -649,32 +649,11 @@ fn migrate_from_legacy_locked(
                         report.migrated_keys.push("display.stretch".into());
                     }
                 }
-                "streamline" => {
-                    let s = v.to_ascii_lowercase();
-                    if matches!(s.as_str(), "auto" | "on" | "off") {
-                        cfg.graphics.streamline = s;
-                        report.migrated_keys.push("graphics.streamline".into());
-                    }
-                }
-                "mfg_unlocker" => {
-                    let s = v.to_ascii_lowercase();
-                    if matches!(s.as_str(), "auto" | "on" | "off") {
-                        cfg.graphics.mfg_unlocker = s;
-                        report.migrated_keys.push("graphics.mfg_unlocker".into());
-                    }
-                }
                 "xess_fg" => {
                     let s = v.to_ascii_lowercase();
                     if matches!(s.as_str(), "auto" | "on" | "off") {
                         cfg.graphics.xess_fg = s;
                         report.migrated_keys.push("graphics.xess_fg".into());
-                    }
-                }
-                "dlss_preset" => {
-                    let s = v.to_ascii_lowercase();
-                    if matches!(s.as_str(), "default" | "j" | "k" | "l" | "m") {
-                        cfg.graphics.dlss_preset = s;
-                        report.migrated_keys.push("graphics.dlss_preset".into());
                     }
                 }
                 "frame_warp" | "reflex2" => {
@@ -683,49 +662,10 @@ fn migrate_from_legacy_locked(
                     cfg.graphics.frame_warp = if on { "on" } else { "off" }.into();
                     report.migrated_keys.push("graphics.frame_warp".into());
                 }
-                "dlss_nr" => {
-                    if let Some(b) = parse_bool_str(v) {
-                        cfg.graphics.dlss_nr = b;
-                        report.migrated_keys.push("graphics.dlss_nr".into());
-                    }
-                }
-                "dlss_nr_build" => {
-                    let s = v.to_ascii_lowercase();
-                    cfg.graphics.dlss_nr_build = match s.as_str() {
-                        "fp8" => "fp8".into(),
-                        "fp16" => "fp16".into(),
-                        _ => "auto".into(),
-                    };
-                    report.migrated_keys.push("graphics.dlss_nr_build".into());
-                }
-                "dlss_nr_intensity" => {
-                    if let Some(fraction) = frontier::legacy_nr_fraction(v) {
-                        cfg.graphics.dlss_nr_intensity = (100.0 * fraction).round() as u32;
-                        report
-                            .migrated_keys
-                            .push("graphics.dlss_nr_intensity".into());
-                    }
-                }
-                "dlss_nr_structure" => {
-                    if let Some(fraction) = frontier::legacy_nr_fraction(v) {
-                        cfg.graphics.dlss_nr_structure = (100.0 * fraction).round() as u32;
-                        report
-                            .migrated_keys
-                            .push("graphics.dlss_nr_structure".into());
-                    }
-                }
-                "dlss_nr_tone" => {
-                    if let Some(fraction) = frontier::legacy_nr_fraction(v) {
-                        cfg.graphics.dlss_nr_tone = (100.0 * fraction).round() as u32;
-                        report.migrated_keys.push("graphics.dlss_nr_tone".into());
-                    }
-                }
-                "dlss_nr_skin" => {
-                    if let Some(fraction) = frontier::legacy_nr_fraction(v) {
-                        cfg.graphics.dlss_nr_skin = (100.0 * fraction).round() as u32;
-                        report.migrated_keys.push("graphics.dlss_nr_skin".into());
-                    }
-                }
+                // NVIDIA-only options of older launchers have no counterpart.
+                "streamline" | "mfg_unlocker" | "dlss_preset" | "rr_rt_blend" | "dlss_nr"
+                | "dlss_nr_build" | "dlss_nr_intensity" | "dlss_nr_structure" | "dlss_nr_tone"
+                | "dlss_nr_skin" => report.dropped_dead_keys += 1,
                 "rt_ultra" => {
                     let s = v.to_ascii_lowercase();
                     if matches!(s.as_str(), "off" | "auto" | "crisp" | "max" | "raw" | "rr") {
@@ -789,14 +729,6 @@ fn migrate_from_legacy_locked(
                         report
                             .migrated_keys
                             .push("graphics.hair_tile_shadows".into());
-                    }
-                }
-                "rr_rt_blend" => {
-                    let s = v.to_ascii_lowercase();
-                    if matches!(s.as_str(), "default" | "auto" | "on" | "off") {
-                        cfg.graphics.rr_rt_blend =
-                            larp_settings::lmb_config::RR_RT_BLEND_RETIRED.into();
-                        report.migrated_keys.push("graphics.rr_rt_blend".into());
                     }
                 }
                 "aniso_16" => {
@@ -1036,7 +968,12 @@ fn migrate_from_legacy_locked(
                     report.migrated_keys.push("display.frame_rate".into());
                 }
                 "upscaler" => {
-                    cfg.graphics.upscaler = v.to_ascii_lowercase();
+                    let lower = v.to_ascii_lowercase();
+                    cfg.graphics.upscaler = if lower.starts_with("dlss") {
+                        "fsr".into()
+                    } else {
+                        lower
+                    };
                     report.migrated_keys.push("graphics.upscaler".into());
                 }
                 "upscaler_mode" => {
@@ -1047,17 +984,10 @@ fn migrate_from_legacy_locked(
                     };
                     report.migrated_keys.push("graphics.upscaler_mode".into());
                 }
-                "rr_mode" => {
-                    cfg.graphics.rr_mode = match v.to_ascii_lowercase().as_str() {
-                        "performance" => "perf".into(),
-                        other => other.to_string(),
-                    };
-                    report.migrated_keys.push("graphics.rr_mode".into());
-                }
                 "frame_generator" => {
                     let lower = v.to_ascii_lowercase();
-                    cfg.graphics.frame_generator = if lower == "skodar" {
-                        "dlss".into()
+                    cfg.graphics.frame_generator = if matches!(lower.as_str(), "skodar" | "dlss") {
+                        "auto".into()
                     } else {
                         lower
                     };
@@ -1068,10 +998,6 @@ fn migrate_from_legacy_locked(
                     report
                         .migrated_keys
                         .push("graphics.frame_generation".into());
-                }
-                "reflex" => {
-                    cfg.graphics.reflex = v.to_ascii_lowercase();
-                    report.migrated_keys.push("graphics.reflex".into());
                 }
                 "vram_limit" => {
                     cfg.graphics.vram_limit = v.to_ascii_lowercase();
@@ -1136,8 +1062,8 @@ fn migrate_from_legacy_locked(
                         report.migrated_keys.push("graphics.vignette".into());
                     }
                 }
-                "sync_interval" | "desired_fps" => {
-                    // Drop legacy sync_interval / desired_fps self-conflict traps.
+                "sync_interval" | "desired_fps" | "rr_mode" | "reflex" => {
+                    // Drop legacy self-conflict traps and NVIDIA-only options.
                     report.dropped_dead_keys += 1;
                 }
                 other => {
@@ -1158,14 +1084,6 @@ fn migrate_from_legacy_locked(
             let k = raw_k.to_ascii_lowercase();
             let v = raw_v.trim();
             match k.as_str() {
-                "mfg_unlocker" => {
-                    if let Some(b) = parse_bool_str(v)
-                        && cfg.graphics.mfg_unlocker == "auto"
-                    {
-                        cfg.graphics.mfg_unlocker = if b { "on" } else { "off" }.into();
-                        report.migrated_keys.push("graphics.mfg_unlocker".into());
-                    }
-                }
                 "corner" | "panel_corner" => {
                     cfg.ui.panel_corner = v.to_ascii_lowercase();
                     report.migrated_keys.push("ui.panel_corner".into());
@@ -1599,7 +1517,7 @@ dlc_old = 1
         fs::write(saves.join("slot0.sav"), b"precious save data")?;
         fs::write(
             title_data.join("settings.ini"),
-            "[picture]\nupscaler = dlss-rr\ntree_tessellation_enabled = on\ntexture_quality = ultra\nsync_interval = 2\nfirst_person = on\n",
+            "[picture]\nupscaler = dlss-rr\nrr_mode = quality\ntree_tessellation_enabled = on\ntexture_quality = ultra\nsync_interval = 2\nfirst_person = on\n",
         )?;
         fs::write(
             title_data.join("controls.ini"),
@@ -1630,6 +1548,8 @@ dlc_old = 1
             Some(&TomlValue::Bool(false)),
             "legacy aim_vignette = off must migrate to graphics.aim_vignette = false"
         );
+        assert_eq!(cfg.graphics.upscaler, "fsr");
+        assert!(!cfg.graphics.game.contains_key("rr_mode"));
         assert!(cfg.graphics.tree_tessellation_enabled);
         assert_eq!(cfg.graphics.game["texture_quality"], "ultra");
         assert!(!cfg.graphics.game.contains_key("sync_interval"));
@@ -1854,7 +1774,7 @@ dlc_old = 1
     {
         let d = tempfile::tempdir()?;
         let root = d.path();
-        let saved = "[graphics]\nupscaler_mode = \"balanced\"\n[overrides]\nLARP_TEXTURE_BIAS = \"nvidia\"\n";
+        let saved = "[graphics]\nupscaler_mode = \"balanced\"\n[overrides]\nLARP_TEXTURE_BIAS = \"nyquist\"\n";
         fs::write(root.join("lmb.toml"), saved)?;
         let (mut cfg, _) = migrate_if_needed(root)?;
         assert_eq!(cfg.graphics.upscaler_mode, "balanced");
@@ -1862,14 +1782,14 @@ dlc_old = 1
         store::save_lmb(root, &cfg, "")?;
         let reloaded = store::load_lmb(root)?;
         assert_eq!(reloaded.graphics.upscaler_mode, "balanced");
-        assert_eq!(reloaded.overrides["LARP_TEXTURE_BIAS"], "nvidia");
+        assert_eq!(reloaded.overrides["LARP_TEXTURE_BIAS"], "nyquist");
 
         let mut cfg = reloaded;
         cfg.apply_profile("ps5-pro")?;
         store::save_lmb(root, &cfg, "")?;
         assert_eq!(
             store::load_lmb(root)?.overrides["LARP_TEXTURE_BIAS"],
-            "nvidia"
+            "nyquist"
         );
         Ok(())
     }
@@ -2089,7 +2009,7 @@ dlc_old = 1
         };
 
         // 4K settings.ini on a 1440p monitor resets to match_monitor with a migration warning,
-        // and retired frame_generator=skodar migrates to dlss.
+        // and retired frame_generator=skodar migrates to automatic.
         let d1 = tempfile::tempdir()?;
         fs::create_dir_all(d1.path().join("data/1234ABCD"))?;
         fs::write(
@@ -2098,7 +2018,7 @@ dlc_old = 1
         )?;
         let (cfg1, rep1) = migrate_from_legacy_with_hardware(d1.path(), false, Some(&hw_1440p))?;
         assert_eq!(cfg1.display.resolution, "match_monitor");
-        assert_eq!(cfg1.graphics.frame_generator, "dlss");
+        assert_eq!(cfg1.graphics.frame_generator, "auto");
         assert!(
             rep1.warnings.iter().any(|w| w.contains("3840x2160")
                 && w.contains("2560x1440")

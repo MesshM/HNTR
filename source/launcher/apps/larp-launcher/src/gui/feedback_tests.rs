@@ -104,9 +104,9 @@ fn release(tag: &str) -> updater::ReleaseInfo {
 fn crowded(dir: &Path) -> Result<AppState> {
     let mut a = app(dir)?;
     a.refresh_display(discover::Hardware {
-        gpu: Some("NVIDIA GeForce RTX 3080".into()),
-        vendor: Some(0x10de),
-        gpu_arch: Some("ampere".into()),
+        gpu: Some("AMD Radeon RX 9060 XT".into()),
+        vendor: Some(0x1002),
+        gpu_arch: Some("rdna4".into()),
         ..Default::default()
     })?;
     a.steam.push((dir.join("second-steam"), 7));
@@ -124,7 +124,7 @@ fn crowded(dir: &Path) -> Result<AppState> {
     a.crash = Some(preflight::decode_crash(
         0x887A0005_u32 as i32,
         dir,
-        "nvidia",
+        "amd",
     ));
     fs::create_dir_all(dir.join("bin/scripts"))?;
     for n in 0..12 {
@@ -753,13 +753,11 @@ fn cancels(a: &mut AppState, id: u32, untouched: &dyn Fn(&AppState) -> bool) -> 
 fn action_text(action: &Destructive) -> String {
     let verb = match action {
         Destructive::ClearCache => "clear the shader cache",
-        Destructive::DeleteOldCache | Destructive::DeleteLegacyCache => "delete the old",
+        Destructive::DeleteOldCache => "delete the old",
         Destructive::RestoreSaves(_) => "replace your saves",
         Destructive::DeleteMod { name, .. } => return format!("delete {name}"),
         Destructive::DeleteDuplicateMod(_) => "delete the duplicate",
         Destructive::ResetAchievements => "reset achievements",
-        Destructive::RemoveMfgUnlocker => "remove the MFG Unlocker",
-        Destructive::RemoveSm86Fg => "remove SM86 frame generation",
         Destructive::RollBackUpdate => "roll back",
     };
     verb.into()

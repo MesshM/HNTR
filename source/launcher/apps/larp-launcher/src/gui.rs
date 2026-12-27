@@ -1,16 +1,16 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 use anyhow::{Context, Result, bail, ensure};
 use larp_launcher::{
-    self as core, achievements, discover, frontier, large_pages, launch, mfg_unlocker, migrate,
-    mods, nv_heap, pagefile, preflight, preset_library, report, saves, sm86_fg,
+    self as core, achievements, discover, frontier, large_pages, launch, migrate,
+    mods, pagefile, preflight, preset_library, report, saves,
     steam_shortcut as steam, store, updater,
 };
-use larp_settings::{legacy, lmb_config::LmbConfig};
+use larp_settings::lmb_config::LmbConfig;
 use larp_settings_core::{
     pipeline::EffectivePipeline,
     presets::{self, BUILTIN_PRESETS, Preset},
     registry::{SearchHit, SurfaceFilter, search_settings},
-    toml::{LmbDoc, LmbValue},
+    toml::LmbDoc,
 };
 use larp_ui::{
     hits::{HitMap, Part},
@@ -36,7 +36,7 @@ mod design;
 mod desktop;
 mod feedback;
 mod launching;
-mod legacy_cache;
+mod disk;
 mod mod_slots;
 mod mods_view;
 mod native_setup_backend;
@@ -96,7 +96,6 @@ const BACK: u32 = 4;
 const DONE: u32 = 5;
 const STEAM: u32 = 7;
 const REPORT: u32 = 8;
-const HEAP: u32 = 9;
 const PRESET: u32 = 10;
 const NAV: u32 = 20;
 const UNDO: u32 = 35;
@@ -105,7 +104,6 @@ const PREV: u32 = 41;
 const MORE: u32 = 42;
 const ACCOUNT: u32 = 43;
 const CONSENT: u32 = 46;
-const CLEAN: u32 = 47;
 const DEVELOPER: u32 = 49;
 const DESKTOP: u32 = 53;
 const INCLUDE_SAVE: u32 = 54;
@@ -154,6 +152,7 @@ const KEY_TAB: u32 = 9;
 const KEY_BACK_TAB: u32 = 0x109;
 const KEY_PAGE_UP: u32 = 33;
 const KEY_PAGE_DOWN: u32 = 34;
+#[cfg(test)]
 const KEY_END: u32 = 35;
 const KEY_HOME: u32 = 36;
 const GUARD: u32 = 600;
@@ -194,16 +193,7 @@ const LARGE_PAGES: u32 = 2052;
 const POWER_SETTINGS: u32 = 2054;
 const PAGEFILE: u32 = 2056;
 const PAGEFILE_SETTINGS: u32 = 2057;
-const MFG_INSTALL: u32 = 2058;
-const MFG_REMOVE: u32 = 2059;
 const HEALTH_ROW: u32 = 2060;
-const SM86_DOWNLOAD: u32 = 2061;
-const SM86_INSTALL: u32 = 2062;
-const SM86_REMOVE: u32 = 2063;
-const SM86_TOGGLE: u32 = 2064;
-const SM86_ENGINE: u32 = 2065;
-const SM86_HUD: u32 = 2066;
-const MFG_DOWNLOAD: u32 = 2080;
 const USE_SMART: u32 = 2081;
 const KEEP_FULL: u32 = 2082;
 const OPEN_NATIVE_SETUP: u32 = 2083;
@@ -267,19 +257,6 @@ impl Page {
         self.section().is_some()
     }
 }
-fn select_streamline(doc: &mut LmbDoc) {
-    doc.set("graphics", "fg_backend", "dlss_streamline");
-    if doc
-        .get("graphics", "fg_multiplier")
-        .is_none_or(|value| value.as_str() == Some("off"))
-    {
-        doc.set("graphics", "fg_multiplier", "2x");
-    }
-}
-fn enable_sm86(doc: &mut LmbDoc) {
-    select_streamline(doc);
-    doc.set("graphics", "sm86_fg", "on");
-}
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Item {
     Head(Section),
@@ -287,8 +264,6 @@ pub(crate) enum Item {
     Preset(usize),
     Choice(usize, usize),
     Guard(usize),
-    MfgUnlocker,
-    Sm86Fg,
 }
 #[derive(Debug, PartialEq)]
 pub enum Action {
@@ -302,8 +277,6 @@ pub enum Action {
     PickModFiles,
     PickViseZip,
     PickPresetImport,
-    PickMfgUnlocker,
-    PickSm86Fg,
     Reveal(PathBuf),
     Open(PathBuf),
     Draft(String),
@@ -352,10 +325,8 @@ enum InputMode {
 }
 #[derive(Debug)]
 enum Job {
-    Cleaned(u64),
     Steam,
     Report(PathBuf),
-    Heap(nv_heap::Record, Option<String>),
     LargePages(Result<large_pages::EnableOutcome, String>),
     Pagefile(Result<pagefile::FixOutcome, String>),
     Updated(updater::UpdateApplyReport),
@@ -369,8 +340,6 @@ enum Job {
     ViseChecked(mods::ViseReleaseInfo),
     ViseRolledBack(String),
     ModsImported(mods::ImportSummary),
-    MfgDownloaded(mfg_unlocker::DownloadedUnlocker),
-    Sm86Staged(sm86_fg::StagedSm86),
     AchievementsImported(achievements::ImportResult),
     InstallMoved(PathBuf),
 }
@@ -408,26 +377,6 @@ impl std::fmt::Display for SettingsChangedOutside {
     }
 }
 impl std::error::Error for SettingsChangedOutside {}
-struct HeapReading {
-    dir: PathBuf,
-    gpu: String,
-    driver: String,
-    leaf: String,
-    target: u32,
-    value: Option<u32>,
-}
-impl HeapReading {
-    fn record(self) -> Result<nv_heap::Record> {
-        nv_heap::Record::observe(
-            &self.dir,
-            &self.gpu,
-            &self.driver,
-            &self.leaf,
-            Some(self.target),
-            self.value,
-        )
-    }
-}
 pub(crate) type Http = Arc<dyn updater::HttpClient + Send + Sync>;
 const GAME_PROBE_INTERVAL: Duration = Duration::from_millis(1750);
 type Stamp = Option<(SystemTime, u64)>;
@@ -504,11 +453,8 @@ pub struct AppState {
     first_steam: bool,
     close_steam: bool,
     include_save: bool,
-    heap: Option<nv_heap::Record>,
-    heap_status: String,
     large_pages: large_pages::LargePageStatus,
     large_pages_note: Option<LargePageNotice>,
-    probe: Option<std::thread::JoinHandle<Result<HeapReading>>>,
     snapshots: Vec<store::SnapshotInfo>,
     save_sources: Vec<saves::SaveSource>,
     backups: Vec<PathBuf>,
@@ -529,7 +475,6 @@ pub struct AppState {
     message: String,
     until: f64,
     task: Option<Task>,
-    cleanup: legacy_cache::Cleanup,
     after: Option<u32>,
     launch: Option<Launch>,
     launch_error: Option<String>,
@@ -638,26 +583,13 @@ impl AppState {
     }
 
     pub(crate) fn open_with(root: &Path, art: PathBuf, smoke: bool, http: Http) -> Result<Self> {
-        let real_root = legacy_cache::real_directory(root);
         let root = core::resolved_root(root)?;
         let native_install = discover::launch_target(&root) == discover::LaunchTarget::NativeDirect;
-        let verify = || match discover::verify(&root) {
+        let verified = match discover::verify(&root) {
             Ok(release) => Ok(Some(release)),
             Err(_) if native_install => Ok(None),
             Err(e) => Err(e),
         };
-        #[cfg(windows)]
-        let (verified, probe) = if smoke {
-            (verify(), None)
-        } else {
-            match nv_heap::open(&root) {
-                Ok((release, probe)) => (Ok(Some(release)), probe),
-                Err(_) if native_install => (Ok(None), None),
-                Err(e) => (Err(e), None),
-            }
-        };
-        #[cfg(not(windows))]
-        let verified = verify();
         let (release, banner) = match verified {
             Ok(r) => (r, None),
             Err(e) => (None, Some(format!("Read only · {e:#}"))),
@@ -681,10 +613,10 @@ impl AppState {
             .collect();
         let hw = if smoke {
             discover::Hardware {
-                gpu: Some("NVIDIA GeForce RTX 5090".into()),
-                vendor: Some(0x10de),
-                dedicated_mib: Some(32 * 1024),
-                vram_budget_mib: Some(32 * 1024),
+                gpu: Some("AMD Radeon RX 9060 XT".into()),
+                vendor: Some(0x1002),
+                dedicated_mib: Some(16 * 1024),
+                vram_budget_mib: Some(16 * 1024),
                 ..Default::default()
             }
         } else {
@@ -713,14 +645,6 @@ impl AppState {
             titles,
             release,
             version,
-            heap_status: if nv_heap::is_running_under_wine() {
-                nv_heap::WINE_SKIP_STATUS
-            } else if hw.vendor == Some(0x10de) {
-                "NVIDIA driver profile unavailable for this build"
-            } else {
-                "Requires a supported NVIDIA graphics card"
-            }
-            .into(),
             hw,
             banner,
             cfg,
@@ -784,10 +708,8 @@ impl AppState {
             first_steam: false,
             close_steam: false,
             include_save: false,
-            heap: None,
             large_pages: large_pages::detect_status(),
             large_pages_note: None,
-            probe: None,
             snapshots: vec![],
             save_sources: vec![],
             backups: vec![],
@@ -808,7 +730,6 @@ impl AppState {
             message: String::new(),
             until: 0.,
             task: None,
-            cleanup: Default::default(),
             after: None,
             launch: None,
             launch_error: None,
@@ -854,49 +775,8 @@ impl AppState {
         }
         s.refresh_mods();
         s.refresh_achievements();
-        if real_root
-            && s.writable()
-            && !smoke
-            && let Some(r) = &s.release
-        {
-            s.cleanup.scan(s.root.clone(), r);
-        }
         s.check_steam();
         s.passive_update_check(std::env::var_os(updater::EXTERNAL_UPDATER_VAR).as_deref());
-        #[cfg(windows)]
-        if !smoke
-            && let Some(r) = &s.release
-            && s.banner.is_none()
-            && nv_heap::should_probe_drs(
-                s.hw.vendor,
-                s.hw.dedicated_mib,
-                nv_heap::is_running_under_wine(),
-            )
-            && let Some(target) = nv_heap::target(s.hw.vendor, s.hw.dedicated_mib)
-            && let Some(leaf) = r.exe.file_name().and_then(|n| n.to_str())
-        {
-            let leaf = leaf.to_owned();
-            let gpu = s.hw.gpu.clone().unwrap_or("NVIDIA".into());
-            let driver =
-                s.hw.driver_version
-                    .clone()
-                    .unwrap_or_else(|| "unknown".into());
-            match std::thread::Builder::new().spawn(move || {
-                let dir = nv_heap::profile_dir().context("Cannot access NVIDIA profile folder")?;
-                let heap = probe.context("NVIDIA profile unavailable")?.query()?;
-                Ok(HeapReading {
-                    dir,
-                    gpu,
-                    driver,
-                    leaf,
-                    target: heap.wanted(target),
-                    value: heap.configured,
-                })
-            }) {
-                Ok(p) => s.probe = Some(p),
-                Err(e) => s.heap_status = format!("Cannot start NVIDIA profile check · {e}"),
-            }
-        }
         if native_install {
             s.native_setup.texture_packs_total = 0;
             s.native_setup.shader_baker_available = core::native_setup::has_shader_baker(&root);
@@ -908,7 +788,7 @@ impl AppState {
                 s.goto(Page::NativeSetup);
             }
             s.start_native_scan()?;
-        } else if !smoke && s.probe.is_none() {
+        } else if !smoke {
             s.start_health();
         }
         Ok(s)
@@ -919,7 +799,7 @@ impl AppState {
         self.quarantine = None;
         self.update_notice = None;
         self.config_error = None;
-        let loaded = if self.writable() && self.release.as_ref().is_some_and(|r| r.is_v07) {
+        let loaded = if self.writable() {
             migrate::migrate_if_needed_with_hardware(&self.root, Some(&self.hw)).map(
                 |(cfg, report)| {
                     if report.migrated
@@ -945,7 +825,7 @@ impl AppState {
         }
         self.stamp = file_stamp(&self.root);
         if self.writable()
-            && let Some(r) = self.release.as_ref().filter(|r| r.is_v07)
+            && let Some(r) = self.release.as_ref()
         {
             match migrate::check_and_quarantine_shader_replace(&self.root, &r.version) {
                 Ok(notice) => self.quarantine = notice,
@@ -993,7 +873,7 @@ impl AppState {
         if !self.writable() || self.cfg != self.saved {
             return;
         }
-        let Some(release) = self.release.as_ref().filter(|r| r.is_v07) else {
+        let Some(release) = self.release.as_ref() else {
             return;
         };
         let outcome = frontier::reconcile_cache_epoch_with_inherited(
@@ -1109,21 +989,17 @@ impl AppState {
         let root = self.root.clone();
         let cfg = self.cfg.clone();
         let hw = self.hw.clone();
-        let under_wine = nv_heap::is_running_under_wine();
-        let heap = nv_heap::effective_health_heap_mib(self.heap.as_ref(), under_wine);
         let game_dir = self
             .game
             .as_ref()
             .and_then(|g| g.parent())
             .map(Path::to_path_buf);
         if let Ok(job) = std::thread::Builder::new().spawn(move || {
-            preflight::run_health_checks_with_wine(
+            preflight::run_health_checks(
                 &root,
                 &cfg,
                 &hw,
-                heap,
                 game_dir.as_deref(),
-                under_wine,
             )
         }) {
             self.health_job = Some(job);
@@ -1659,15 +1535,11 @@ impl AppState {
     fn guard_for_row(key: &str) -> &[&str] {
         match key {
             "fg_backend" => &["fg"],
-            "latency_mode" => &["latency_mode", "frame_warp"],
+            "latency_mode" => &["frame_warp"],
             "shader_replace" => &["shader_replace.missing"],
             "tree_tessellation" => &["graphics.tree_tessellation"],
             "rt_gi_ultra" => &["rt_gi_ultra"],
             "upscaler" => &["upscaler"],
-            "ray_reconstruction" => &["ray_reconstruction"],
-            "mfg_unlocker" => &["mfg_unlocker"],
-            "sm86_fg" => &["sm86_fg"],
-            "dlss_nr" => &["dlss_nr"],
             "hdr" => &["hdr"],
             _ => &[],
         }
@@ -1763,24 +1635,6 @@ impl AppState {
                 out.push(Item::Head(section));
             }
             for i in matched {
-                if self.page == Page::Graphics
-                    && ROWS[i].key == "fg_backend"
-                    && self.mfg_controls_visible()
-                {
-                    out.push(Item::MfgUnlocker);
-                }
-                if self.page == Page::Graphics
-                    && ROWS[i].key == "fg_backend"
-                    && self.sm86_controls_visible()
-                {
-                    out.push(Item::Sm86Fg);
-                    out.extend(
-                        self.guardrails
-                            .iter()
-                            .position(|guard| guard.id == "sm86_fg")
-                            .map(Item::Guard),
-                    );
-                }
                 out.push(Item::Row(i));
                 if self.preset_open && matches!(ROWS[i].kind, Kind::Preset) {
                     out.extend((0..self.presets.len()).map(Item::Preset));
@@ -1954,14 +1808,8 @@ impl AppState {
                 self.writable()
                     || !(self.cfg.mods.clean_launch || self.mod_inv.mods_active(false))
             }
-            MFG_INSTALL | MFG_DOWNLOAD | MFG_REMOVE | SM86_DOWNLOAD | SM86_INSTALL | SM86_REMOVE => {
-                self.writable() && !self.busy()
-            }
-            SM86_TOGGLE => self.enabled(rows::index("sm86_fg")) && !self.busy(),
-            SM86_ENGINE => self.enabled(rows::index("sm86_fg_engine")) && !self.busy(),
-            SM86_HUD => self.enabled(rows::index("sm86_fg_hud")) && !self.busy(),
             REPORT | PAGEFILE | LARGE_PAGES | NATIVE_SETUP_MOVE_INSTALL => idle,
-            HEAP | CACHE_CLEAR | OLD_CACHE | SAVE_BACKUP | SAVE_PICK | ACH_IMPORT
+            CACHE_CLEAR | OLD_CACHE | SAVE_BACKUP | SAVE_PICK | ACH_IMPORT
             | MOD_VISE_INSTALL | MOD_VISE_ROLLBACK => self.writable() && idle,
             SAVE_SOURCE..900 => self.writable() && idle,
             DESKTOP | UNDO | PRESET_IMPORT | CACHE_PICK | CACHE_PORTABLE | CACHE_RESET
@@ -2129,23 +1977,6 @@ impl AppState {
         Ok(())
     }
     fn background_jobs(&mut self) {
-        if self.probe.as_ref().is_some_and(|p| p.is_finished()) {
-            match self
-                .probe
-                .take()
-                .unwrap()
-                .join()
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("NVIDIA profile check stopped")))
-                .and_then(HeapReading::record)
-            {
-                Ok(r) => self.heap = Some(r),
-                Err(e) => {
-                    self.log(&format!("NVIDIA profile check failed: {e:#}"));
-                    self.heap_status = format!("Profile check failed · {e:#}")
-                }
-            }
-            self.start_health();
-        }
         self.poll_catalog_carry();
         if self.health_job.as_ref().is_some_and(|j| j.is_finished()) {
             match self.health_job.take().unwrap().join() {
@@ -2202,7 +2033,6 @@ impl AppState {
     }
     pub fn poll(&mut self) -> Result<Action> {
         self.check_game_owner();
-        self.cleanup.poll();
         self.expire_confirm();
         self.background_jobs();
         if self.poll_native_setup() {
@@ -2240,13 +2070,6 @@ impl AppState {
             other => other?,
         };
         match job {
-            Job::Cleaned(bytes) => self.toast(
-                format!(
-                    "Freed {} from old v0.5 shader cache",
-                    legacy_cache::readable(bytes)
-                ),
-                None,
-            ),
             Job::InstallMoved(exe) => return Ok(Action::Restart(exe)),
             Job::Steam => {
                 self.check_steam();
@@ -2257,25 +2080,6 @@ impl AppState {
                 self.toast(format!("Report saved · {}", p.display()), None);
                 self.last_report = Some(p.clone());
                 return Ok(Action::Reveal(p));
-            }
-            Job::Heap(r, err) => {
-                let msg = match r.state {
-                    nv_heap::State::Verified | nv_heap::State::Adequate => format!(
-                        "NVIDIA shader heap set to {} MB",
-                        r.last_read.unwrap_or(r.target)
-                    ),
-                    state => format!("NVIDIA shader heap · {state:?}"),
-                };
-                self.heap = Some(r);
-                if let Some(reason) = err {
-                    if after.is_some() {
-                        self.optional_failed(anyhow::anyhow!(reason));
-                        return Ok(Action::None);
-                    }
-                    return Err(anyhow::anyhow!(reason));
-                }
-                self.toast(msg, None);
-                self.start_health();
             }
             Job::LargePages(outcome) => match outcome {
                 Ok(large_pages::EnableOutcome::AlreadyAvailable) => {
@@ -2371,12 +2175,12 @@ impl AppState {
                 }
                 self.refresh_cache_size();
                 self.toast(
-                    format!("Shader cache cleared · {}", legacy_cache::readable(bytes)),
+                    format!("Shader cache cleared · {}", disk::readable(bytes)),
                     None,
                 );
             }
             Job::CacheMoved { dst, bytes } => {
-                let note = format!("Moved shader cache · {}", legacy_cache::readable(bytes));
+                let note = format!("Moved shader cache · {}", disk::readable(bytes));
                 self.save_cache_dir(&dst, &note)?;
             }
             Job::OldCache(bytes) => {
@@ -2385,7 +2189,7 @@ impl AppState {
                 self.toast(
                     format!(
                         "Old shader cache deleted · {}",
-                        legacy_cache::readable(bytes)
+                        disk::readable(bytes)
                     ),
                     None,
                 )
@@ -2454,8 +2258,6 @@ impl AppState {
                 self.recheck();
                 self.toast(format!("Rolled back VISE to v{ver}"), None);
             }
-            Job::MfgDownloaded(dll) => self.finish_mfg_install(|root| dll.install(root))?,
-            Job::Sm86Staged(staged) => self.finish_sm86_install(staged)?,
             Job::ModsImported(sum) => {
                 self.refresh_mods();
                 self.recheck();
@@ -2558,7 +2360,6 @@ impl AppState {
         self.cancel_update();
         self.cancel_native_worker();
         self.stop_catalog_carry();
-        self.cleanup.cancel();
         self.after = None;
     }
     fn game_hint(exe: &Path) -> &Path {
@@ -2642,227 +2443,6 @@ impl AppState {
             Ok(())
         })?;
         self.refresh_cache_size();
-        Ok(())
-    }
-    fn mfg_controls_visible(&self) -> bool {
-        self.live()
-            && self.hw.vendor == Some(0x10de)
-            && match self.hw.arch_name() {
-                "turing" | "ampere" => true,
-                "ada" => {
-                    self.page == Page::Tools
-                        || mfg_unlocker::installed_mfg_unlockers(&self.root)
-                            .next()
-                            .is_some()
-                }
-                _ => false,
-            }
-    }
-
-    fn sm86_controls_visible(&self) -> bool {
-        self.live()
-            && self.hw.vendor == Some(0x10de)
-            && matches!(self.hw.arch_name(), "turing" | "ampere" | "ada" | "blackwell")
-    }
-
-    fn ensure_sm86_allowed(&self) -> Result<()> {
-        ensure!(!self.busy(), "Wait for the current operation");
-        ensure!(
-            self.sm86_controls_visible(),
-            "SM86 frame generation requires an NVIDIA RTX GPU"
-        );
-        self.require_settings_writer()
-    }
-
-    fn stage_sm86(
-        &mut self,
-        stage: impl FnOnce(
-            &Path,
-            &updater::CancelToken,
-            &mut dyn FnMut(updater::UpdateProgress),
-        ) -> Result<sm86_fg::StagedSm86>
-        + Send
-        + 'static,
-    ) -> Result<()> {
-        self.ensure_sm86_allowed()?;
-        let root = self.root.clone();
-        let cancel = updater::CancelToken::default();
-        self.start_update("Installing SM86 frame generation", Some(cancel.clone()), move |progress| {
-            let staged = stage(&root, &cancel, &mut |update| {
-                if let Ok(mut current) = progress.lock() {
-                    *current = update;
-                }
-            })?;
-            cancel.commit()?;
-            Ok(Job::Sm86Staged(staged))
-        })
-    }
-
-    pub fn install_sm86_file(&mut self, path: PathBuf) -> Result<()> {
-        self.stage_sm86(move |root, cancel, progress| {
-            sm86_fg::RELEASE.stage_zip(root, &path, cancel, progress)
-        })
-    }
-
-    fn finish_sm86_install(&mut self, staged: sm86_fg::StagedSm86) -> Result<()> {
-        self.update_installed(
-            "Configured SM86 frame generation",
-            "Could not install SM86 frame generation",
-            enable_sm86,
-            |root| staged.install(root),
-        )?;
-        self.toast("Installed SM86 frame generation · bin\\sm86".into(), None);
-        Ok(())
-    }
-
-    fn remove_sm86(&mut self) -> Result<()> {
-        self.ensure_sm86_allowed()?;
-        let removed = self.update_installed(
-            "Turned off SM86 frame generation",
-            "Could not remove SM86 frame generation",
-            |doc| doc.set("graphics", "sm86_fg", "off"),
-            sm86_fg::remove,
-        )?;
-        self.toast(
-            if removed { "Removed bin\\sm86" } else { "SM86 frame generation is not installed" }.into(),
-            None,
-        );
-        Ok(())
-    }
-
-    fn change_sm86(&mut self, id: u32) -> Result<()> {
-        self.ensure_sm86_allowed()?;
-        let (key, choices) = match id {
-            SM86_ENGINE => ("sm86_fg_engine", ["xess", "dlss"]),
-            SM86_HUD => ("sm86_fg_hud", ["off", "on"]),
-            _ => ("sm86_fg", ["off", "on"]),
-        };
-        let row = rows::index(key);
-        ensure!(self.enabled(row), "Setting unavailable");
-        let next = choices[usize::from(ROWS[row].value(&self.settings) == choices[0])];
-        if id == SM86_TOGGLE && next == "on" {
-            return self.save_now("SM86 frame generation · On", |cfg| {
-                cfg.edit_document(enable_sm86);
-                Ok(())
-            });
-        }
-        self.set_row(row, next)
-    }
-
-    fn update_installed<T>(
-        &mut self,
-        note: &str,
-        failure: &'static str,
-        configure: impl FnOnce(&mut LmbDoc),
-        update: impl FnOnce(&Path) -> Result<T>,
-    ) -> Result<T> {
-        self.require_settings_writer()?;
-        self.sync_external_if_clean()?;
-        let prior_cfg = self.cfg.clone();
-        let prior_note = std::mem::replace(&mut self.note, note.into());
-        let prior_pending = self.pending.take();
-        self.cfg.edit_document(configure);
-        let root = self.root.clone();
-        let mut updated = None;
-        let previous_error = self.save_error.clone();
-        let mut update_error = None;
-        let saved = self.commit_with(|| match update(&root) {
-            Ok(result) => {
-                updated = Some(result);
-                Ok(())
-            }
-            Err(e) => {
-                update_error = Some(e);
-                bail!(failure)
-            }
-        });
-        if updated.is_none() {
-            self.cfg = prior_cfg;
-            self.note = prior_note;
-            self.pending = prior_pending;
-        }
-        self.recheck();
-        if let Some(e) = update_error {
-            self.save_error = previous_error;
-            return Err(e);
-        }
-        saved?;
-        updated.context(failure)
-    }
-
-    pub fn install_mfg_unlocker_file(&mut self, path: PathBuf) -> Result<()> {
-        ensure!(
-            self.mfg_controls_visible(),
-            "MFG Unlocker setup is unavailable"
-        );
-        ensure!(!self.busy(), "Wait for the current operation");
-        self.finish_mfg_install(|root| mfg_unlocker::install_mfg_unlocker(root, &path))
-    }
-
-    fn download_mfg_unlocker(
-        &mut self,
-        download: impl FnOnce() -> Result<mfg_unlocker::DownloadedUnlocker> + Send + 'static,
-    ) -> Result<()> {
-        ensure!(
-            self.mfg_controls_visible(),
-            "MFG Unlocker setup is unavailable"
-        );
-        self.require_settings_writer()?;
-        self.start("Downloading MFG-Unlocker 1.7.3", move |_| {
-            Ok(Job::MfgDownloaded(download()?))
-        })
-    }
-
-    fn finish_mfg_install(
-        &mut self,
-        install: impl FnOnce(&Path) -> Result<&'static str>,
-    ) -> Result<()> {
-        let replaces_sm86 = self.settings.get("graphics", "sm86_fg").and_then(LmbValue::as_str) == Some("on");
-        let name = self.update_installed(
-            "Configured Streamline frame generation",
-            "Could not update the MFG Unlocker",
-            |doc| {
-                select_streamline(doc);
-                if doc
-                    .get("graphics", "mfg_unlocker")
-                    .and_then(LmbValue::as_str)
-                    == Some("off")
-                {
-                    doc.set("graphics", "mfg_unlocker", "auto");
-                }
-                if replaces_sm86 {
-                    doc.set("graphics", "sm86_fg", "off");
-                }
-            },
-            install,
-        )?;
-        let suffix = if replaces_sm86 { " · SM86 frame generation turned off" } else { "" };
-        self.toast(format!("Installed MFG Unlocker · bin\\mfg\\{name}{suffix}"), None);
-        Ok(())
-    }
-
-    fn remove_mfg_unlocker_file(&mut self) -> Result<()> {
-        ensure!(
-            self.mfg_controls_visible(),
-            "MFG Unlocker setup is unavailable"
-        );
-        let forced = self.cfg.graphics.mfg_unlocker == "on";
-        let removed = self.update_installed(
-            "Reset MFG Unlocker to Auto",
-            "Could not update the MFG Unlocker",
-            |doc| {
-                if forced {
-                    doc.set("graphics", "mfg_unlocker", "auto");
-                }
-            },
-            mfg_unlocker::remove_mfg_unlocker,
-        )?;
-        let message = if removed.is_empty() {
-            "No MFG Unlocker DLL found in bin\\mfg".into()
-        } else {
-            format!("Removed {}", removed.join(" and "))
-        };
-        self.toast(message, None);
         Ok(())
     }
 
@@ -3010,7 +2590,7 @@ impl AppState {
     fn should_offer_smart(&self) -> bool {
         if self.smoke
             || !self.writable()
-            || !self.release.as_ref().is_some_and(|r| r.is_v07)
+            || self.release.is_none()
             || self.external
             || self.cfg != self.saved
             || self.smart_prewarm_answered
@@ -3093,24 +2673,6 @@ impl AppState {
         }
         Ok(())
     }
-    pub(crate) fn bug_reports_dir(&self) -> PathBuf {
-        self.root.join("bug-reports")
-    }
-
-    pub(crate) fn nv_heap_supported(&self) -> bool {
-        self.hw.vendor_name() == "nvidia"
-            && !nv_heap::is_running_under_wine()
-            && self.release.as_ref().is_some_and(|rel| {
-                (rel.legacy
-                    || rel.is_v07
-                    || rel.launch_target() == discover::LaunchTarget::NativeDirect)
-                    && rel
-                        .exe
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(nv_heap::is_valid_leaf)
-            })
-    }
 
     fn start_report(&mut self, launch_id: Option<String>) -> Result<()> {
         let root = self.root.clone();
@@ -3136,7 +2698,7 @@ impl AppState {
     pub(crate) fn crash_fixes(&self) -> Vec<Fix> {
         self.crash
             .as_ref()
-            .map(|d| launching::fixes(d, self.nv_heap_supported()))
+            .map(|d| launching::fixes(d))
             .unwrap_or_default()
     }
     fn clear_shader_cache(&mut self) -> Result<()> {
@@ -3164,7 +2726,6 @@ impl AppState {
                 self.goto(Page::Home);
                 return self.request_play();
             }
-            Fix::Heap => return self.activate(HEAP, 1, None),
             Fix::Skip(hashes) => {
                 let merged = preflight::apply_skip_pipelines(&root, &hashes)?;
                 self.reload_cfg();
@@ -3725,7 +3286,6 @@ impl AppState {
             DEVELOPER => return Ok(Action::DeveloperMode),
             PAGEFILE_SETTINGS => return Ok(Action::PagefileSettings),
             POWER_SETTINGS => return Ok(Action::PowerSettings),
-            CLEAN => self.clean_old()?,
             BROWSE => return Ok(Action::Pick),
             TITLE..RESTORE => {
                 let dir = self
@@ -4015,28 +3575,6 @@ impl AppState {
                 self.snapshots = store::list_snapshots(&root)?;
                 self.goto(Snapshots)
             }
-            MFG_DOWNLOAD => self.download_mfg_unlocker(|| {
-                mfg_unlocker::RELEASE.download(&updater::WinHttpClient)
-            })?,
-            MFG_INSTALL => {
-                ensure!(!self.busy(), "Wait for the current operation");
-                ensure!(
-                    self.mfg_controls_visible(),
-                    "MFG Unlocker setup is unavailable"
-                );
-                self.require_settings_writer()?;
-                return Ok(Action::PickMfgUnlocker);
-            }
-            MFG_REMOVE => self.remove_mfg_unlocker_file()?,
-            SM86_DOWNLOAD => self.stage_sm86(|root, cancel, progress| {
-                sm86_fg::RELEASE.download_and_stage(&updater::WinHttpClient, cancel, root, progress)
-            })?,
-            SM86_INSTALL => {
-                self.ensure_sm86_allowed()?;
-                return Ok(Action::PickSm86Fg);
-            }
-            SM86_REMOVE => self.remove_sm86()?,
-            SM86_TOGGLE | SM86_ENGINE | SM86_HUD => self.change_sm86(id)?,
             PRESET_IMPORT if self.writable() => return Ok(Action::PickPresetImport),
             PRESET_EXPORT => {
                 let file = format!("lmb-preset-{}.toml", core::nonce());
@@ -4178,53 +3716,6 @@ impl AppState {
                 self.toast("Desktop shortcut created".into(), None);
             }
             REPORT => self.start_report(None)?,
-            HEAP if nv_heap::is_running_under_wine() => {
-                self.heap_status = nv_heap::WINE_SKIP_STATUS.into();
-                self.toast(nv_heap::WINE_SKIP_STATUS.into(), None);
-                return Ok(Action::None);
-            }
-            #[cfg(windows)]
-            HEAP => {
-                ensure!(self.writable(), "Read only");
-                let target = nv_heap::target(self.hw.vendor, self.hw.dedicated_mib)
-                    .or_else(|| (self.hw.vendor == Some(0x10de)).then_some(2048));
-                let gpu = self.hw.gpu.clone().unwrap_or_else(|| "NVIDIA".into());
-                let driver = self
-                    .hw
-                    .driver_version
-                    .clone()
-                    .unwrap_or_else(|| "unknown".into());
-                let leaf = self
-                    .release
-                    .as_ref()
-                    .and_then(|rel| rel.exe.file_name().and_then(|n| n.to_str()))
-                    .unwrap_or("larp.exe")
-                    .to_owned();
-                let existing = self.heap.clone();
-                self.start("Updating NVIDIA profile", move |_| {
-                    let dir = nv_heap::profile_dir()?;
-                    let mut r = match existing {
-                        Some(mut rec) => {
-                            rec.reload_from_disk(&dir)?;
-                            if let Some(t) = target {
-                                rec.repair_target(&dir, t)?;
-                            }
-                            rec
-                        }
-                        None => {
-                            let t = target.context("NVIDIA GPU required for shader heap fix")?;
-                            nv_heap::Record::observe(&dir, &gpu, &driver, &leaf, Some(t), None)?
-                        }
-                    };
-                    let err = r
-                        .fix_once(&root, &dir, true)
-                        .err()
-                        .map(|e| format!("{e:#}"));
-                    Ok(Job::Heap(r, err))
-                })?
-            }
-            #[cfg(not(windows))]
-            HEAP => bail!("NVIDIA profile tools need Windows"),
             #[cfg(windows)]
             LARGE_PAGES => {
                 if self.large_pages == large_pages::LargePageStatus::Available
@@ -4315,12 +3806,10 @@ impl AppState {
             || self.native_polling()
             || self.game_probe.is_some()
             || self.carry_job.is_some()
-            || self.probe.is_some()
             || self.pending.is_some()
             || self.health_job.is_some()
             || self.update_job.is_some()
             || self.launch.is_some()
-            || self.cleanup.pending()
             || self.confirm.is_some()
     }
     pub fn clear_pointer(&mut self, leave: bool) {
@@ -4384,13 +3873,6 @@ impl AppState {
             }
             return;
         }
-        match error.downcast_ref::<launch::LaunchBlocked>() {
-            Some(launch::LaunchBlocked::Conflicts(_)) => self.goto(Page::Graphics),
-            Some(launch::LaunchBlocked::RefreshUnknown | launch::LaunchBlocked::DisplayRate) => {
-                self.goto(Page::Display)
-            }
-            None => {}
-        }
     }
     pub(crate) fn wheel(&mut self, notches: f32) {
         if self.page.list() || matches!(self.page, Page::Mods | Page::Achievements) {
@@ -4439,16 +3921,7 @@ impl AppState {
             Item::Guard(i) if self.writable() && !self.guardrails[i].fixes.is_empty() => {
                 Some(GUARD + i as u32 * 4)
             }
-            Item::MfgUnlocker if self.writable() && !self.busy() => {
-                let installed = mfg_unlocker::installed_mfg_unlockers(&self.root)
-                    .next()
-                    .is_some();
-                Some(if installed { MFG_INSTALL } else { MFG_DOWNLOAD })
-            }
-            Item::Sm86Fg if self.writable() && !self.busy() => {
-                Some(if sm86_fg::is_installed(&self.root) { SM86_TOGGLE } else { SM86_DOWNLOAD })
-            }
-            Item::Guard(_) | Item::Head(_) | Item::MfgUnlocker | Item::Sm86Fg => None,
+            Item::Guard(_) | Item::Head(_) => None,
         }
     }
     fn focus_list_item(&mut self, id: u32) {

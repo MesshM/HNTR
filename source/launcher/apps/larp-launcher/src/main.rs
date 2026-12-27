@@ -4,9 +4,9 @@ mod gui;
 mod window;
 use anyhow::{Context, Result, bail, ensure};
 use larp_launcher::{
-    atomic, clean, discover, large_pages, launch, nv_heap, pagefile, report, steam_shortcut, store,
+    atomic, clean, discover, large_pages, launch, pagefile, report, steam_shortcut, store,
 };
-use larp_settings::{Map, conflicts::*, legacy, pacing::*, store::Ini};
+use larp_settings::{legacy, pacing::*, store::Ini};
 use std::{env, fs, path::Path, process::ExitCode};
 #[derive(Debug)]
 struct GameStart;
@@ -160,30 +160,17 @@ fn parse_cli_args(args: &[&str]) -> Result<CliAction> {
 }
 
 fn self_test() -> Result<()> {
-    larp_launcher::frontier::matrix()?;
-    let l = legacy::load()?;
-    ensure!(
-        l.index.files["bin/larp.exe"] == legacy::V06_V3
-            && l.index.files["bin/larp-znver5.exe"] == legacy::V06_ZEN
-    );
-    ensure!(legacy::identify(legacy::V06, "larp.exe", "fork").is_none());
     ensure!(
         legacy::check_engine_version("v0.9.0").native_series() == Some((0, 9))
-            && legacy::load_for("v0.9.0").is_ok()
-            && legacy::load_for("v0.8.0").is_ok()
-            && legacy::load_for("v0.7.0").is_ok()
-            && legacy::load_for("v0.10.0").is_err()
+            && legacy::check_engine_version("v0.8.0").is_native()
+            && legacy::check_engine_version("v0.7.0").is_native()
+            && !legacy::check_engine_version("v0.6.3").is_native()
+            && !legacy::check_engine_version("v0.10.0").is_native()
     );
-    let mut v = Values::from([
-        ("frame_generator".into(), "skodar".into()),
-        ("streamline".into(), "on".into()),
-    ]);
-    let orig = v.clone();
-    let p = solve(&l.catalog, &l.rules, &v, &Map::new(), &Default::default())?;
-    p.apply(&mut v, false)?;
-    ensure!(v["streamline"] == "off");
-    p.apply(&mut v, true)?;
-    ensure!(v == orig);
+    ensure!(
+        legacy::identify("v0.9.0", "larp.exe") == Some("x86-64-v3")
+            && legacy::identify("v0.9.0", "fork.exe").is_none()
+    );
     let cap = resolve_cap(
         CapRequest::Auto,
         Some(Display {
@@ -207,17 +194,11 @@ fn self_test() -> Result<()> {
         store::archive_legacy(dir)?.is_empty()
             && Ini::decode(&fs::read(&path)?)?.values("").len() == 1
     );
-    let open = || nv_heap::Record::observe(dir, "fixture", "0", "larp.exe", Some(1024), Some(512));
-    open()?.decline(dir)?;
-    for _ in 0..20 {
-        ensure!(open()?.state == nv_heap::State::Declined)
-    }
-    let args = launch::args(&dir.join(&l.plan.title), "series-x", &Map::new())?;
-    ensure!(args[0] == "run" && args[2] == "--execute");
+    let args = launch::args_v07(dir, &dir.join("Title.exe"), &Default::default())?;
+    ensure!(args[0] == "run" && args[2] == "--execute" && args[5] == "--config");
     println!(
-        "PASS v{} runtimes=0.9,0.8,0.7,0.6 semver=unlocked rules={} undo=ok cap144=14468us migration=ok decline=20 matrix=24 spawn=0",
-        env!("CARGO_PKG_VERSION"),
-        l.rules.rules.len()
+        "PASS v{} runtimes=0.9,0.8,0.7 semver=unlocked cap144=14468us migration=ok spawn=0",
+        env!("CARGO_PKG_VERSION")
     );
     Ok(())
 }

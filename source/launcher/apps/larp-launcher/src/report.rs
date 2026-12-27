@@ -10,11 +10,8 @@ const LOG: u64 = 2 << 20;
 const ZIP: usize = 16 << 20;
 const MAX_CACHE_WALK: usize = 20_000;
 
-pub fn decode(code: u32, gpu_vendor: &str) -> &'static str {
+pub fn decode(code: u32) -> &'static str {
     match code {
-        0x887a0005 if gpu_vendor == "nvidia" => {
-            "Graphics device removed. Check GPU driver and NVIDIA shader heap size."
-        }
         0x887a0005 => {
             "Graphics device removed. Update the GPU driver, then check video memory use and GPU overclocks."
         }
@@ -48,7 +45,7 @@ pub fn issue_url(build: &str, crash: u32) -> Result<String> {
     let title = format!("Launch problem {build}");
     let body = format!(
         "Build {build}\nExit 0x{crash:08X}\n{}",
-        decode(crash, "unknown")
+        decode(crash)
     );
     let s = format!(
         "https://github.com/larp-more-better/larp-more-better/issues/new?title={}&body={}",
@@ -1354,9 +1351,6 @@ fn build_system_json(hw: Option<&discover::Hardware>, redactor: &Redactor) -> Va
         if let Some(vram) = hw.dedicated_mib {
             obj.insert("dedicated_mib".into(), Value::Number((vram as u64).into()));
         }
-        if let Some(drv) = hw.driver_version.as_deref() {
-            obj.insert("driver_version".into(), Value::String(redactor.text(drv)));
-        }
         obj.insert("ram_mib".into(), Value::Number(hw.ram_mib.into()));
         if let Some(pf) = hw.pagefile_mib {
             obj.insert("pagefile_mib".into(), Value::Number(pf.into()));
@@ -1762,11 +1756,7 @@ fn build_with_redactor(
             "# Launch report\n{}\n{}",
             crash.map_or("No recorded exit code.".into(), |n| format!(
                 "0x{n:08X} {}",
-                decode(
-                    n,
-                    plan.hardware
-                        .map_or("unknown", discover::Hardware::vendor_name)
-                )
+                decode(n)
             )),
             mods_summary
         )
@@ -1953,15 +1943,11 @@ mod tests {
 
     #[test]
     fn codes() {
-        for vendor in ["nvidia", "amd", "intel", "unknown"] {
-            let removed = decode(0x887a0005, vendor);
-            assert!(removed.contains("driver"), "{vendor}: {removed}");
-            assert_eq!(removed.contains("NVIDIA"), vendor == "nvidia", "{removed}");
-            assert!(decode(0x887a0006, vendor).contains("hung"));
-        }
-        assert!(decode(code("-1073741819").unwrap(), "amd").contains("Access violation"));
-        assert!(decode(1, "amd").starts_with("Generic"));
-        assert!(issue_url("v0.6.0", 1).unwrap().len() <= 1800);
+        assert!(decode(0x887a0005).contains("driver"));
+        assert!(decode(0x887a0006).contains("hung"));
+        assert!(decode(code("-1073741819").unwrap()).contains("Access violation"));
+        assert!(decode(1).starts_with("Generic"));
+        assert!(issue_url("v0.9.0", 1).unwrap().len() <= 1800);
         assert!(issue_url("v0.7.0-experimental", 1).is_ok());
         assert!(issue_url("v0.7.1_rc1", 1).is_ok());
         assert!(issue_url("", 1).is_err());
@@ -2046,11 +2032,10 @@ mod tests {
 
         let hw = discover::Hardware {
             ram_mib: 32768,
-            gpu: Some("NVIDIA GeForce RTX 4080".into()),
-            vendor: Some(0x10de),
+            gpu: Some("AMD Radeon RX 9060 XT".into()),
+            vendor: Some(0x1002),
             dedicated_mib: Some(16048),
-            driver_version: Some("621.47".into()),
-            gpu_arch: Some("ada".into()),
+            gpu_arch: Some("rdna4".into()),
             pagefile_mib: Some(49152),
             hags_enabled: Some(true),
             developer_mode: Some(true),
@@ -2075,13 +2060,13 @@ mod tests {
         cfg.meta.game_dir = r"C:\Users\AliceSecret\Games\Title".into();
         cfg.meta.cache_dir = r"D:\Users\AliceSecret\Cache".into();
         cfg.overrides
-            .insert("LARP_DLSS_PATH".into(), r"C:\Users\AliceSecret\dlss".into());
+            .insert("LARP_XESS_PATH".into(), r"C:\Users\AliceSecret\xess".into());
         cfg.overrides
-            .insert("LARP_TEXTURE_BIAS".into(), "nvidia".into());
+            .insert("LARP_TEXTURE_BIAS".into(), "nyquist".into());
         fs::write(root.join("lmb.toml"), cfg.serialize())?;
 
         // Produce real preflight logs/system.log.
-        preflight::run_health_checks(root, &cfg, &hw, Some(2048), None)?;
+        preflight::run_health_checks(root, &cfg, &hw, None)?;
 
         // Write real engine stdout, ANSI-escaped tracing stderr, launcher.log, prewarm-progress, session.json, crashes.log.
         fs::write(
@@ -2091,7 +2076,7 @@ mod tests {
         )?;
         fs::write(
             root.join("logs/play.log.err"),
-            "\x1b[2m2026-12-18T06:38:56.898366Z\x1b[0m \x1b[32m INFO\x1b[0m larp_gpu::pacing: fg_boot R=unknown generator=dlss_sl backend=streamline base_cap=120 shown_cap=240\n\
+            "\x1b[2m2026-12-18T06:38:56.898366Z\x1b[0m \x1b[32m INFO\x1b[0m larp_gpu::pacing: fg_boot R=unknown generator=fsr backend=fsr base_cap=120 shown_cap=240\n\
              \x1b[2m2026-12-18T06:38:57.100000Z\x1b[0m \x1b[32m INFO\x1b[0m larp_gpu::pacing: fg_cap base_cap=116 shown_cap=232 interval_us=4310\n\
              \x1b[2m2026-12-18T06:38:58.200000Z\x1b[0m \x1b[33m WARN\x1b[0m larp_gpu::pacing: fg_transition frame=42 on=true reason=toggle\n\
              \x1b[2m2026-12-18T06:39:10.000000Z\x1b[0m \x1b[31mERROR\x1b[0m larp_gpu: DXGI_ERROR_DEVICE_HUNG 0x887A0006 user=alice@example.com Authorization: Bearer SuperSecretTok99 steam=76561198083722517\n",
@@ -2141,12 +2126,11 @@ mod tests {
 
         let play_err = read_entry(&mut archive, "logs/play.log.err")?;
         assert!(!play_err.contains('\x1b'));
-        assert!(play_err.contains("fg_boot R=unknown generator=dlss_sl backend=streamline"));
+        assert!(play_err.contains("fg_boot R=unknown generator=fsr backend=fsr"));
         assert!(play_err.contains("0x887A0006"));
 
         let sys_log = read_entry(&mut archive, "logs/system.log")?;
-        assert!(sys_log.contains("gpu=NVIDIA GeForce RTX 4080"));
-        assert!(sys_log.contains("driver=621.47"));
+        assert!(sys_log.contains("gpu=AMD Radeon RX 9060 XT"));
         assert!(sys_log.contains("monitor[1]=DISPLAY1 2560x1440 240Hz"));
 
         let launcher_log = read_entry(&mut archive, "logs/launcher.log")?;
@@ -2165,13 +2149,12 @@ mod tests {
         assert_eq!(build_json["launcher"], env!("CARGO_PKG_VERSION"));
         assert_eq!(build_json["release"], "v0.7.0-experimental");
 
-        // 4. system.json has GPU, VRAM, driver, HAGS, Dev Mode, and sanitized monitor.
+        // 4. system.json has GPU, VRAM, HAGS, Dev Mode, and sanitized monitor.
         let sys_json: Value = serde_json::from_str(&read_entry(&mut archive, "system.json")?)?;
-        assert_eq!(sys_json["gpu"], "NVIDIA GeForce RTX 4080");
-        assert_eq!(sys_json["vendor"], "nvidia");
-        assert_eq!(sys_json["gpu_arch"], "ada");
+        assert_eq!(sys_json["gpu"], "AMD Radeon RX 9060 XT");
+        assert_eq!(sys_json["vendor"], "amd");
+        assert_eq!(sys_json["gpu_arch"], "rdna4");
         assert_eq!(sys_json["dedicated_mib"], 16048);
-        assert_eq!(sys_json["driver_version"], "621.47");
         assert_eq!(sys_json["ram_mib"], 32768);
         assert_eq!(sys_json["pagefile_mib"], 49152);
         assert_eq!(sys_json["hags_enabled"], true);
@@ -2186,8 +2169,8 @@ mod tests {
         let lmb_toml = read_entry(&mut archive, "lmb.toml")?;
         assert!(lmb_toml.contains("game_dir = \"<redacted>\""));
         assert!(lmb_toml.contains("cache_dir = \"<redacted>\""));
-        assert!(lmb_toml.contains("LARP_DLSS_PATH = \"<redacted>\""));
-        assert!(lmb_toml.contains("LARP_TEXTURE_BIAS = \"nvidia\""));
+        assert!(lmb_toml.contains("LARP_XESS_PATH = \"<redacted>\""));
+        assert!(lmb_toml.contains("LARP_TEXTURE_BIAS = \"nyquist\""));
 
         let session_json: Value =
             serde_json::from_str(&read_entry(&mut archive, "logs/session.json")?)?;
@@ -2199,7 +2182,7 @@ mod tests {
             serde_json::from_str(&read_entry(&mut archive, "settings.diff.json")?)?;
         assert!(diff_json.is_object());
         assert_eq!(diff_json["meta.profile"], "high_end_pc");
-        assert_eq!(diff_json["overrides.LARP_TEXTURE_BIAS"], "nvidia");
+        assert_eq!(diff_json["overrides.LARP_TEXTURE_BIAS"], "nyquist");
 
         let cache_json: Value =
             serde_json::from_str(&read_entry(&mut archive, "cache-summary.json")?)?;
@@ -2211,7 +2194,7 @@ mod tests {
 
         let pacing_json: Value = serde_json::from_str(&read_entry(&mut archive, "pacing.json")?)?;
         assert!(pacing_json.is_object());
-        assert_eq!(pacing_json["fg_boot"]["backend"], "streamline");
+        assert_eq!(pacing_json["fg_boot"]["backend"], "fsr");
         assert_eq!(pacing_json["fg_boot"]["base_cap"], 120);
         assert_eq!(pacing_json["fg_boot"]["shown_cap"], 240);
         assert_eq!(pacing_json["fg_cap"]["base_cap"], 116);

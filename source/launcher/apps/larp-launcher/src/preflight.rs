@@ -5,8 +5,6 @@ use super::*;
 use larp_settings::lmb_config::LmbConfig;
 use serde::{Deserialize, Serialize};
 
-pub const MIN_NVIDIA_DRIVER: (u32, u32) = (576, 0);
-pub const MIN_NV_HEAP_MIB: u32 = 2048;
 pub const MIN_PAGEFILE_MIB: u64 = 24_576; // 24 GB
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,11 +88,6 @@ pub fn recommended_profile_for_vram(vram_mib: Option<usize>) -> &'static str {
         Some(v) if v > 18432 => "high-end",
         _ => "series-x",
     }
-}
-
-/// Returns `true` if the NVIDIA driver string parses to a version strictly below `576.00`.
-pub fn is_nvidia_driver_outdated(driver: &str) -> bool {
-    discover::parse_driver_version(driver).is_some_and(|v| v < MIN_NVIDIA_DRIVER)
 }
 
 /// Write `HKCU\Software\Microsoft\DirectX\UserGpuPreferences` (`GpuPreference=2;`)
@@ -408,26 +401,7 @@ pub fn run_health_checks(
     root: &Path,
     cfg: &LmbConfig,
     hw: &discover::Hardware,
-    nv_heap_mib: Option<u32>,
     game_dir: Option<&Path>,
-) -> Result<HealthReport> {
-    run_health_checks_with_wine(
-        root,
-        cfg,
-        hw,
-        nv_heap_mib,
-        game_dir,
-        crate::nv_heap::is_running_under_wine(),
-    )
-}
-
-pub fn run_health_checks_with_wine(
-    root: &Path,
-    cfg: &LmbConfig,
-    hw: &discover::Hardware,
-    nv_heap_mib: Option<u32>,
-    game_dir: Option<&Path>,
-    under_wine: bool,
 ) -> Result<HealthReport> {
     let native = discover::launch_target(root) == discover::LaunchTarget::NativeDirect;
     let mut checks = if native {
@@ -440,68 +414,6 @@ pub fn run_health_checks_with_wine(
         cfg.graphics.frame_generation.as_str(),
         "2x" | "3x" | "4x" | "5x" | "6x"
     );
-
-    // 1. NVIDIA driver check (< 576.00)
-    if vendor == "nvidia" {
-        match hw.driver_version.as_deref() {
-            Some(ver) if is_nvidia_driver_outdated(ver) => {
-                checks.push(HealthCheck {
-                    id: "driver.nvidia".into(),
-                    title: format!("Older NVIDIA driver ({ver})"),
-                    severity: HealthSeverity::Warning,
-                    detail: format!(
-                        "NVIDIA driver {ver} is older than recommended (576.00+). Updating is recommended if you hit DXGI or DLSS issues."
-                    ),
-                    action: Some("Update NVIDIA driver to 576.00+".into()),
-                });
-            }
-            Some(ver) => {
-                checks.push(HealthCheck {
-                    id: "driver.nvidia".into(),
-                    title: format!("NVIDIA driver {ver}"),
-                    severity: HealthSeverity::Ok,
-                    detail: format!("Driver {ver} is supported."),
-                    action: None,
-                });
-            }
-            None => {}
-        }
-
-        if under_wine {
-            checks.push(HealthCheck {
-                id: "nvidia.shader_heap".into(),
-                title: crate::nv_heap::WINE_SKIP_STATUS.into(),
-                severity: HealthSeverity::Ok,
-                detail: "Windows NVIDIA driver profile (DRS) checks are skipped under Wine/Proton."
-                    .into(),
-                action: None,
-            });
-        } else {
-            match nv_heap_mib {
-                Some(mb) if mb < MIN_NV_HEAP_MIB => {
-                    checks.push(HealthCheck {
-                        id: "nvidia.shader_heap".into(),
-                        title: format!("NVIDIA shader heap too small ({mb} MiB)"),
-                        severity: HealthSeverity::Warning,
-                        detail: format!(
-                            "Current NVIDIA shader heap is {mb} MiB (< {MIN_NV_HEAP_MIB} MiB). Increase it to prevent 0x887A0005 Device Removed crashes."
-                        ),
-                        action: Some("Fix NVIDIA shader heap".into()),
-                    });
-                }
-                Some(mb) => {
-                    checks.push(HealthCheck {
-                        id: "nvidia.shader_heap".into(),
-                        title: format!("NVIDIA shader heap {mb} MiB"),
-                        severity: HealthSeverity::Ok,
-                        detail: format!("Shader heap ({mb} MiB) is adequate."),
-                        action: None,
-                    });
-                }
-                None => {}
-            }
-        }
-    }
 
     // 3. Windows pagefile / commit limit check (< 24 GB)
     if let Some(commit_mib) = hw.pagefile_mib {
@@ -583,12 +495,11 @@ pub fn run_health_checks_with_wine(
     let on_off = |value: Option<bool>| value.map_or("unknown", |b| if b { "on" } else { "off" });
     let mut log = String::new();
     log.push_str(&format!(
-        "gpu={}\nvendor={}\narch={}\nvram_mib={}\ndriver={}\nram_mib={}\npagefile_mib={}\nhags={}\ndev_mode={}\nrecommended_profile={}\nvbs={}\nhvci={}\npower_saver={}\n",
+        "gpu={}\nvendor={}\narch={}\nvram_mib={}\nram_mib={}\npagefile_mib={}\nhags={}\ndev_mode={}\nrecommended_profile={}\nvbs={}\nhvci={}\npower_saver={}\n",
         hw.gpu.as_deref().unwrap_or("unknown"),
         vendor,
         hw.arch_name(),
         hw.dedicated_mib.unwrap_or(0),
-        hw.driver_version.as_deref().unwrap_or("unknown"),
         hw.ram_mib,
         hw.pagefile_mib.unwrap_or(0),
         on_off(hw.hags_enabled),
@@ -709,7 +620,6 @@ pub enum CrashAction {
     CleanLaunchMods,
     SkipFaultingShaders(Vec<String>),
     SwitchToV3Cpu,
-    FixNvidiaHeap,
     ClearShaderCache,
     CreateBugReport,
     RestoreLastSettings,
@@ -744,19 +654,6 @@ pub fn parse_pipelines_in_flight(text: &str) -> Vec<String> {
 }
 
 fn device_removed(vendor: &str) -> (String, Vec<CrashAction>) {
-    if vendor == "nvidia" {
-        return (
-            format!(
-                "The GPU driver reset or timed out. Check your NVIDIA shader heap (>= {MIN_NV_HEAP_MIB} MiB) and GPU driver (>= {}.{:02}), or clear the shader cache.",
-                MIN_NVIDIA_DRIVER.0, MIN_NVIDIA_DRIVER.1
-            ),
-            vec![
-                CrashAction::FixNvidiaHeap,
-                CrashAction::ClearShaderCache,
-                CrashAction::CreateBugReport,
-            ],
-        );
-    }
     let driver = match vendor {
         "amd" => "AMD Software: Adrenalin Edition",
         "intel" => "the Intel graphics driver",
@@ -960,7 +857,7 @@ mod tests {
     fn game_checks(dir: &Path) -> Result<Vec<HealthCheck>> {
         let d = tempfile::tempdir()?;
         let hw = discover::Hardware::default();
-        let report = run_health_checks(d.path(), &LmbConfig::default(), &hw, None, Some(dir))?;
+        let report = run_health_checks(d.path(), &LmbConfig::default(), &hw, Some(dir))?;
         Ok(report
             .checks
             .into_iter()
@@ -1066,7 +963,6 @@ mod tests {
             &LmbConfig::default(),
             &discover::Hardware::default(),
             None,
-            None,
         )?;
         for (hvci, vbs, logged) in [
             (Some(true), Some(true), ["vbs=on", "hvci=on"]),
@@ -1079,7 +975,7 @@ mod tests {
                 vbs_enabled: vbs,
                 ..Default::default()
             };
-            let report = run_health_checks(d.path(), &LmbConfig::default(), &hw, None, None)?;
+            let report = run_health_checks(d.path(), &LmbConfig::default(), &hw, None)?;
             assert_eq!(report.checks, quiet.checks, "hvci={hvci:?} vbs={vbs:?}");
             assert_eq!(report.issue_count(), quiet.issue_count());
             for check in &report.checks {
@@ -1113,13 +1009,13 @@ mod tests {
         let d = tempfile::tempdir()?;
         let quiet = discover::Hardware::default();
         let baseline =
-            run_health_checks(d.path(), &LmbConfig::default(), &quiet, None, None)?.issue_count();
+            run_health_checks(d.path(), &LmbConfig::default(), &quiet, None)?.issue_count();
         let saver = discover::Hardware {
             power_saver_active: Some(true),
             ..Default::default()
         };
         assert_eq!(
-            run_health_checks(d.path(), &LmbConfig::default(), &saver, None, None)?.issue_count(),
+            run_health_checks(d.path(), &LmbConfig::default(), &saver, None)?.issue_count(),
             baseline + 1
         );
         let count = |check: HealthCheck| {
@@ -1191,29 +1087,16 @@ mod tests {
         let mut cfg = LmbConfig::default();
         cfg.graphics.frame_generation = "2x".into();
         let hw = discover::Hardware {
-            vendor: Some(0x10de),
-            gpu: Some("NVIDIA GeForce RTX 4080".into()),
+            vendor: Some(0x1002),
+            gpu: Some("AMD Radeon RX 9060 XT".into()),
             dedicated_mib: Some(16384),
-            driver_version: Some("572.42".into()),
             ram_mib: 32768,
             pagefile_mib: Some(16384),
             hags_enabled: Some(false),
             developer_mode: Some(false),
             ..Default::default()
         };
-        let report = run_health_checks_with_wine(root, &cfg, &hw, Some(512), None, false)?;
-        assert!(
-            report
-                .checks
-                .iter()
-                .any(|c| c.id == "driver.nvidia" && c.severity == HealthSeverity::Warning)
-        );
-        assert!(
-            report
-                .checks
-                .iter()
-                .any(|c| c.id == "nvidia.shader_heap" && c.severity == HealthSeverity::Warning)
-        );
+        let report = run_health_checks(root, &cfg, &hw, None)?;
         assert!(
             report
                 .checks
@@ -1239,7 +1122,7 @@ mod tests {
         // Without FG, Developer Mode off surfaces a non-blocking Tip explaining D3D caching overhead
         let mut cfg_no_fg = LmbConfig::default();
         cfg_no_fg.graphics.frame_generation = "off".into();
-        let tip_report = run_health_checks(root, &cfg_no_fg, &hw, Some(2048), None)?;
+        let tip_report = run_health_checks(root, &cfg_no_fg, &hw, None)?;
         assert!(
             tip_report
                 .checks
@@ -1250,52 +1133,12 @@ mod tests {
         );
         let mut hw_dev_on = hw.clone();
         hw_dev_on.developer_mode = Some(true);
-        let clean_report = run_health_checks(root, &cfg_no_fg, &hw_dev_on, Some(2048), None)?;
+        let clean_report = run_health_checks(root, &cfg_no_fg, &hw_dev_on, None)?;
         assert!(
             !clean_report
                 .checks
                 .iter()
                 .any(|c| c.id == "windows.developer_mode")
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn shader_heap_below_2048_mib_warns_and_2048_is_adequate() -> Result<()> {
-        let d = tempfile::tempdir()?;
-        let root = d.path();
-        let hw = discover::Hardware {
-            vendor: Some(0x10de),
-            dedicated_mib: Some(8192),
-            ..Default::default()
-        };
-        assert_eq!(
-            nv_heap::target(hw.vendor, hw.dedicated_mib),
-            Some(MIN_NV_HEAP_MIB)
-        );
-        let heap_check = |mib: u32| -> Result<HealthCheck> {
-            run_health_checks_with_wine(root, &LmbConfig::default(), &hw, Some(mib), None, false)?
-                .checks
-                .into_iter()
-                .find(|c| c.id == "nvidia.shader_heap")
-                .context("shader heap check")
-        };
-        for too_small in [512, 1024, 2047] {
-            let check = heap_check(too_small)?;
-            assert_eq!(check.severity, HealthSeverity::Warning, "{too_small}");
-            assert!(check.detail.contains("(< 2048 MiB)"), "{}", check.detail);
-            assert_eq!(check.action.as_deref(), Some("Fix NVIDIA shader heap"));
-        }
-        for adequate in [2048, 4096] {
-            let check = heap_check(adequate)?;
-            assert_eq!(check.severity, HealthSeverity::Ok, "{adequate}");
-            assert_eq!(check.action, None, "{adequate}");
-        }
-        let dxgi = decode_crash(0x887A0005u32 as i32, root, hw.vendor_name());
-        assert!(
-            dxgi.summary.contains("shader heap (>= 2048 MiB)"),
-            "{}",
-            dxgi.summary
         );
         Ok(())
     }
@@ -1310,7 +1153,7 @@ mod tests {
             "slot 0: 0x0ae87df57872cddb (PS)\nslot 1: A9F81CB27F8ACF70\n",
         )?;
 
-        let dxgi = decode_crash(0x887A0005u32 as i32, root, "nvidia");
+        let dxgi = decode_crash(0x887A0005u32 as i32, root, "amd");
         assert_eq!(dxgi.code_hex, "0x887A0005");
         assert_eq!(
             dxgi.faulting_pipelines,
@@ -1320,12 +1163,12 @@ mod tests {
             dxgi.actions[0],
             CrashAction::SkipFaultingShaders(_)
         ));
-        assert!(dxgi.actions.contains(&CrashAction::FixNvidiaHeap));
+        assert!(dxgi.actions.contains(&CrashAction::ClearShaderCache));
 
-        let stack = decode_crash(0xC0000409u32 as i32, root, "nvidia");
+        let stack = decode_crash(0xC0000409u32 as i32, root, "amd");
         assert!(stack.title.contains("Stack Buffer Overrun"));
 
-        let isa = decode_crash(0xC000001Du32 as i32, root, "nvidia");
+        let isa = decode_crash(0xC000001Du32 as i32, root, "amd");
         assert!(isa.actions.contains(&CrashAction::SwitchToV3Cpu));
 
         // 1-click remediations persist cleanly into lmb.toml
@@ -1365,28 +1208,27 @@ mod tests {
             root.join("logs/session.json"),
             r#"{"mods_active":true,"clean_launch":false,"exit_code":-1073741819}"#,
         )?;
-        let diag = decode_crash(0xC0000005u32 as i32, root, "nvidia");
+        let diag = decode_crash(0xC0000005u32 as i32, root, "amd");
         assert!(diag.mods_active);
         assert_eq!(diag.actions[0], CrashAction::CleanLaunchMods);
         assert!(diag.summary.contains("Relaunch Without Mods"));
         Ok(())
     }
     #[test]
-    fn device_removed_advice_names_the_shader_heap_only_on_nvidia() {
+    fn device_removed_advice_names_the_vendor_driver() {
         let dir = tempfile::tempdir().unwrap();
         for (vendor, gpu, driver) in [
-            (Some(0x10de), "NVIDIA GeForce RTX 5090", None),
             (
                 Some(0x1002),
                 "AMD Radeon RX 9070 XT",
-                Some("AMD Software: Adrenalin Edition"),
+                "AMD Software: Adrenalin Edition",
             ),
             (
                 Some(0x8086),
                 "Intel Arc B580",
-                Some("the Intel graphics driver"),
+                "the Intel graphics driver",
             ),
-            (None, "Unnamed adapter", Some("your graphics driver")),
+            (None, "Unnamed adapter", "your graphics driver"),
         ] {
             let hw = discover::Hardware {
                 vendor,
@@ -1395,79 +1237,36 @@ mod tests {
             };
             for code in [0x887A0005_u32, 0x887A0006] {
                 let diag = decode_crash(code as i32, dir.path(), hw.vendor_name());
-                let nvidia = driver.is_none();
                 let summary = &diag.summary;
-                assert_eq!(summary.contains("NVIDIA"), nvidia, "{gpu}: {summary}");
-                assert_eq!(summary.contains("shader heap"), nvidia, "{gpu}: {summary}");
-                assert_eq!(
-                    diag.actions.contains(&CrashAction::FixNvidiaHeap),
-                    nvidia,
-                    "{gpu}"
-                );
                 assert!(diag.actions.contains(&CrashAction::ClearShaderCache));
-                if let Some(driver) = driver {
-                    assert!(summary.contains(driver), "{gpu}: {summary}");
-                    assert!(summary.contains("video memory"), "{gpu}: {summary}");
-                }
+                assert!(summary.contains(driver), "{gpu}: {summary}");
+                assert!(summary.contains("video memory"), "{gpu}: {summary}");
             }
         }
     }
-    #[test]
-    fn device_removed_crash_hint_uses_min_nvidia_driver_floor() {
-        let dir = tempfile::tempdir().unwrap();
-        let diag = decode_crash(0x887A0005_u32 as i32, dir.path(), "nvidia");
-        assert!(
-            diag.summary.contains("576.00"),
-            "expected MIN_NVIDIA_DRIVER (576.00) in summary: {}",
-            diag.summary
-        );
-        assert!(
-            !diag.summary.contains("621.01"),
-            "stale 621.01 floor must not appear in summary: {}",
-            diag.summary
-        );
-    }
 
     #[test]
-    fn health_checks_skip_drs_under_wine_and_warn_on_ignored_env_ini() -> Result<()> {
+    fn health_checks_warn_on_ignored_env_ini() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
         fs::write(root.join("lmb.toml"), "[graphics]\n")?;
         fs::write(root.join("env.ini"), "LARP_MOUSE_CAMERA=off\n")?;
         let hw = discover::Hardware {
-            vendor: Some(0x10de),
-            gpu: Some("NVIDIA GeForce RTX 4090".into()),
-            dedicated_mib: Some(24 * 1024),
-            driver_version: Some("621.47".into()),
+            vendor: Some(0x1002),
+            gpu: Some("AMD Radeon RX 9060 XT".into()),
+            dedicated_mib: Some(16 * 1024),
             ..Default::default()
         };
         let cfg = LmbConfig::default();
 
-        let wine_report = run_health_checks_with_wine(root, &cfg, &hw, Some(512), None, true)?;
-        let heap_wine = wine_report
-            .checks
-            .iter()
-            .find(|c| c.id == "nvidia.shader_heap")
-            .unwrap();
-        assert_eq!(heap_wine.severity, HealthSeverity::Ok);
-        assert_eq!(heap_wine.title, crate::nv_heap::WINE_SKIP_STATUS);
-        assert!(heap_wine.action.is_none());
-        let env_check = wine_report
+        let report = run_health_checks(root, &cfg, &hw, None)?;
+        let env_check = report
             .checks
             .iter()
             .find(|c| c.id == "config.ignored_env_ini")
             .unwrap();
         assert_eq!(env_check.severity, HealthSeverity::Warning);
         assert_eq!(env_check.detail, crate::migrate::IGNORED_ENV_INI_WARNING);
-
-        let native_report = run_health_checks_with_wine(root, &cfg, &hw, Some(512), None, false)?;
-        let heap_native = native_report
-            .checks
-            .iter()
-            .find(|c| c.id == "nvidia.shader_heap")
-            .unwrap();
-        assert_eq!(heap_native.severity, HealthSeverity::Warning);
-        assert!(heap_native.action.is_some());
         Ok(())
     }
 }

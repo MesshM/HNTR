@@ -699,15 +699,11 @@ pub struct Hardware {
     #[serde(default)]
     pub monitors: Vec<MonitorInfo>,
     #[serde(default)]
-    pub driver_version: Option<String>,
-    #[serde(default)]
     pub gpu_arch: Option<String>,
     #[serde(default)]
     pub pagefile_mib: Option<u64>,
     #[serde(default)]
     pub hags_enabled: Option<bool>,
-    #[serde(default)]
-    pub is_windows_11_or_newer: bool,
     #[serde(default)]
     pub vrr_supported: Option<bool>,
     #[serde(default)]
@@ -767,13 +763,8 @@ impl Hardware {
     }
 
     pub fn arch_name(&self) -> &'static str {
-        let gtx = self.gpu.as_deref().is_some_and(is_gtx);
-        if let Some(a) = self.gpu_arch.as_deref().filter(|_| !gtx) {
+        if let Some(a) = self.gpu_arch.as_deref() {
             match a {
-                "blackwell" => return "blackwell",
-                "ada" => return "ada",
-                "ampere" => return "ampere",
-                "turing" => return "turing",
                 "rdna4" => return "rdna4",
                 "rdna3" => return "rdna3",
                 "rdna2" => return "rdna2",
@@ -787,15 +778,12 @@ impl Hardware {
 
 pub fn gpu_vendor_name(vendor: Option<u32>, gpu_name: Option<&str>) -> &'static str {
     match vendor {
-        Some(0x10de) => return "nvidia",
         Some(0x1002) => return "amd",
         Some(0x8086) => return "intel",
         _ => {}
     }
     let name = gpu_name.unwrap_or_default().to_ascii_lowercase();
-    if name.contains("nvidia") || name.contains("geforce") || name.contains("rtx") {
-        "nvidia"
-    } else if name.contains("amd") || name.contains("radeon") {
+    if name.contains("amd") || name.contains("radeon") {
         "amd"
     } else if name.contains("intel") || name.contains("arc") {
         "intel"
@@ -804,37 +792,10 @@ pub fn gpu_vendor_name(vendor: Option<u32>, gpu_name: Option<&str>) -> &'static 
     }
 }
 
-fn is_gtx(gpu_name: &str) -> bool {
-    gpu_name.to_ascii_lowercase().contains("gtx")
-}
-
 pub fn detect_gpu_arch(vendor: Option<u32>, gpu_name: Option<&str>) -> Option<&'static str> {
     let name = gpu_name?.to_ascii_lowercase();
     let v = gpu_vendor_name(vendor, Some(&name));
-    if v == "nvidia" {
-        if is_gtx(&name) {
-            return None;
-        }
-        if name.contains("rtx 50")
-            || name.contains("rtx50")
-            || name.contains("blackwell")
-            || name.contains("rtx pro 6000")
-            || name.contains("rtx pro 5000")
-            || name.contains("rtx pro 4500")
-            || name.contains("rtx pro 4000")
-        {
-            return Some("blackwell");
-        }
-        if name.contains("rtx 40") || name.contains("rtx40") || name.contains("ada") {
-            return Some("ada");
-        }
-        if name.contains("rtx 30") || name.contains("rtx30") || name.contains("ampere") {
-            return Some("ampere");
-        }
-        if name.contains("rtx 20") || name.contains("rtx20") || name.contains("turing") {
-            return Some("turing");
-        }
-    } else if v == "amd" {
+    if v == "amd" {
         if name.contains("rx 90") || name.contains("rdna 4") {
             return Some("rdna4");
         }
@@ -848,53 +809,6 @@ pub fn detect_gpu_arch(vendor: Option<u32>, gpu_name: Option<&str>) -> Option<&'
         return Some("arc");
     }
     None
-}
-
-/// Convert a Windows WDDM driver version string (e.g., `"32.0.15.7242"` or `"32.0.16.2101"`)
-/// into the user-facing NVIDIA driver version (`"572.42"` or `"621.01"`).
-pub fn parse_wddm_nvidia_driver(raw: &str) -> Option<String> {
-    let parts: Vec<u32> = raw
-        .trim()
-        .split('.')
-        .map(|p| p.parse::<u32>().ok())
-        .collect::<Option<Vec<_>>>()?;
-    if parts.len() == 4 {
-        let major = (parts[2] % 10) * 100 + (parts[3] / 100);
-        let minor = parts[3] % 100;
-        if major >= 300 {
-            return Some(format!("{major}.{minor:02}"));
-        }
-    } else if parts.len() == 2 && parts[0] >= 300 {
-        return Some(format!("{}.{:02}", parts[0], parts[1]));
-    }
-    None
-}
-
-/// The user-facing NVIDIA version of a DXGI user-mode driver version (`a.b.c.d`, 16 bits each).
-/// `None` for what no NVIDIA driver reports, such as the all-ones placeholder of a DXGI that
-/// has no version to give.
-#[cfg(any(windows, test))]
-fn nvidia_driver_from_umd(umd: u64) -> Option<String> {
-    let [a, b, c, d] = [48, 32, 16, 0].map(|shift| (umd >> shift) & 0xffff);
-    if d > 9999 {
-        return None;
-    }
-    parse_wddm_nvidia_driver(&format!("{a}.{b}.{c}.{d}"))
-}
-
-/// Parse a dotted driver version like `"621.01"` or `"572.42"` (or raw WDDM `"32.0.15.7242"`)
-/// into `(major, minor)` for threshold comparisons.
-pub fn parse_driver_version(s: &str) -> Option<(u32, u32)> {
-    let normalized = parse_wddm_nvidia_driver(s).unwrap_or_else(|| s.trim().to_string());
-    let (maj, min) = normalized.split_once('.')?;
-    let major = maj.parse::<u32>().ok()?;
-    let minor = min
-        .chars()
-        .take_while(|c| c.is_ascii_digit())
-        .collect::<String>()
-        .parse::<u32>()
-        .ok()?;
-    Some((major, minor))
 }
 
 fn memory_mib() -> u64 {
@@ -924,45 +838,6 @@ fn pagefile_mib() -> Option<u64> {
     }
 }
 
-/// The driver version of the first NVIDIA entry in the display class key. Entries outlive the
-/// card or driver they were made for, so this may not be the one in use: ask the adapter first.
-#[cfg(windows)]
-fn registry_nvidia_driver_version() -> Option<String> {
-    use windows::{Win32::System::Registry::*, core::HSTRING};
-    const CLASS_KEY: &str =
-        "SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}";
-    let read_sz = |subkey: &str, name: &str| -> Option<String> {
-        let mut buf = [0u16; 512];
-        let mut size = std::mem::size_of_val(&buf) as u32;
-        let ok = unsafe {
-            RegGetValueW(
-                HKEY_LOCAL_MACHINE,
-                &HSTRING::from(subkey),
-                &HSTRING::from(name),
-                RRF_RT_REG_SZ,
-                None,
-                Some(buf.as_mut_ptr().cast()),
-                Some(&mut size),
-            )
-            .is_ok()
-        };
-        ok.then(|| String::from_utf16_lossy(&buf[..(size as usize / 2).saturating_sub(1)]))
-    };
-    for idx in 0..16 {
-        let sub = format!("{CLASS_KEY}\\{idx:04}");
-        let provider = read_sz(&sub, "ProviderName").unwrap_or_default();
-        let match_id = read_sz(&sub, "MatchingDeviceId").unwrap_or_default();
-        if provider.to_ascii_lowercase().contains("nvidia")
-            || match_id.to_ascii_lowercase().contains("ven_10de")
-        {
-            if let Some(raw) = read_sz(&sub, "DriverVersion") {
-                return parse_wddm_nvidia_driver(&raw).or(Some(raw));
-            }
-        }
-    }
-    None
-}
-
 #[cfg(windows)]
 fn query_hags_enabled() -> Option<bool> {
     use windows::{Win32::System::Registry::*, core::w};
@@ -985,19 +860,6 @@ fn query_hags_enabled() -> Option<bool> {
         0 | 1 if ok => Some(false),
         _ => None,
     }
-}
-
-#[cfg(windows)]
-fn is_windows_11_or_newer() -> bool {
-    use windows::{
-        Wdk::System::SystemServices::RtlGetVersion,
-        Win32::System::SystemInformation::OSVERSIONINFOW,
-    };
-    let mut info = OSVERSIONINFOW {
-        dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
-        ..Default::default()
-    };
-    unsafe { RtlGetVersion(&mut info).is_ok() && info.dwBuildNumber >= 22000 }
 }
 
 #[cfg(windows)]
@@ -1185,7 +1047,6 @@ pub fn hardware() -> Hardware {
         ram_mib: memory_mib(),
         pagefile_mib: pagefile_mib(),
         hags_enabled: query_hags_enabled(),
-        is_windows_11_or_newer: is_windows_11_or_newer(),
         developer_mode: query_developer_mode(),
         hvci_enabled,
         vbs_enabled: query_vbs_enabled(hvci_enabled),
@@ -1227,13 +1088,6 @@ pub fn hardware() -> Hardware {
                 });
                 hw.gpu_arch = detect_gpu_arch(Some(d.VendorId), Some(&gpu_name)).map(Into::into);
                 hw.gpu = Some(gpu_name);
-                if hw.vendor == Some(0x10de) {
-                    // The version the adapter itself runs, as the engine reads it.
-                    hw.driver_version = a
-                        .CheckInterfaceSupport(&IDXGIDevice::IID)
-                        .ok()
-                        .and_then(|umd| nvidia_driver_from_umd(umd as u64));
-                }
             }
             for i in 0..16 {
                 let Ok(a) = f.EnumAdapters1(i) else { break };
@@ -1255,9 +1109,6 @@ pub fn hardware() -> Hardware {
                 }
             }
         }
-    }
-    if hw.vendor == Some(0x10de) && hw.driver_version.is_none() {
-        hw.driver_version = registry_nvidia_driver_version();
     }
 
     // Enumerate ALL monitors via EnumDisplayMonitors + EnumDisplaySettingsW
@@ -1469,12 +1320,6 @@ pub struct Release {
     pub exe: PathBuf,
     pub hash: String,
     pub version: String,
-    pub catalog: Catalog,
-    pub rules: Conflicts,
-    pub paths: Map<String>,
-    pub console: String,
-    pub legacy: bool,
-    pub is_v07: bool,
     pub cpu_variant: String,
     pub version_info: Option<VersionManifest>,
     pub custom_binary_bypass: bool,
@@ -1540,7 +1385,7 @@ pub fn probe_cpu_variant_from_binary(root: &Path) -> Option<String> {
         let Ok(mut child) = cmd.spawn() else {
             return None;
         };
-        let Ok(status) = crate::nv_heap::bounded(&mut child, std::time::Duration::from_secs(5))
+        let Ok(status) = crate::host::bounded(&mut child, std::time::Duration::from_secs(5))
         else {
             return None;
         };
@@ -1672,11 +1517,6 @@ pub fn verify_with_options(root: &Path, force_v3: bool) -> Result<Release> {
     Ok(r)
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
-pub(crate) fn verify_for_launch(root: &Path) -> Result<Release> {
-    verify_for_launch_with_options(root, false)
-}
-
 fn parse_env_truthy(raw: &str) -> bool {
     matches!(
         raw.trim().to_ascii_lowercase().as_str(),
@@ -1750,16 +1590,10 @@ pub(crate) fn verify_for_launch_with_options(root: &Path, force_v3: bool) -> Res
         Err(e) => return Err(e),
     };
     let compat = legacy::check_engine_version(&version_info.version);
-    let is_v07 = match compat {
-        EngineCompat::V09(_) | EngineCompat::V08(_) | EngineCompat::V07(_) => true,
-        EngineCompat::V06Legacy(_) => false,
-        EngineCompat::Unsupported(_) if allow_custom => {
-            custom_binary_bypass = true;
-            true
-        }
-        EngineCompat::Unsupported(_) => bail!("{}", legacy::REQUIREMENT),
-    };
-    let l = legacy::load_for(&version_info.version)?;
+    if let EngineCompat::Unsupported(_) = compat {
+        ensure!(allow_custom, "{}", legacy::REQUIREMENT);
+        custom_binary_bypass = true;
+    }
     let (exe, leaf, variant) = select_cpu_binary(root, force_v3);
     let stamp = InstallStamp::capture(
         root,
@@ -1789,12 +1623,6 @@ pub(crate) fn verify_for_launch_with_options(root: &Path, force_v3: bool) -> Res
         exe,
         hash,
         version: version_info.version.clone(),
-        catalog: l.catalog,
-        rules: l.rules,
-        paths: l.plan.paths,
-        console: "series-x".into(),
-        legacy: true,
-        is_v07,
         cpu_variant: variant.into(),
         version_info: Some(version_info),
         custom_binary_bypass,
@@ -1847,7 +1675,6 @@ fn verify_native(root: &Path) -> Result<Release> {
     native_setup::check_ready(root)?;
     let (image, hash) =
         open_read_guard(&exe).with_context(|| format!("Cannot verify {}", names.exe))?;
-    let l = legacy::load_for(&version_info.version)?;
     ensure!(stamp.unchanged()?, "Build changed during verification");
     Ok(Release {
         stamp,
@@ -1856,12 +1683,6 @@ fn verify_native(root: &Path) -> Result<Release> {
         exe,
         hash,
         version: version_info.version.clone(),
-        catalog: l.catalog,
-        rules: l.rules,
-        paths: l.plan.paths,
-        console: "series-x".into(),
-        legacy: true,
-        is_v07: true,
         cpu_variant: "native".into(),
         version_info: Some(version_info),
         custom_binary_bypass: false,
@@ -1876,11 +1697,11 @@ pub fn verify_signed(root: &Path, pin: &[u8; 32]) -> Result<Release> {
         pin,
         &["run-v1"],
     )?;
-    let is_v07 = match legacy::check_engine_version(&m.release) {
-        EngineCompat::V09(_) | EngineCompat::V08(_) | EngineCompat::V07(_) => true,
-        EngineCompat::V06Legacy(_) => false,
-        EngineCompat::Unsupported(_) => bail!("{}", legacy::REQUIREMENT),
-    };
+    ensure!(
+        legacy::check_engine_version(&m.release).is_native(),
+        "{}",
+        legacy::REQUIREMENT
+    );
     let stamp = InstallStamp::capture(
         root,
         &m.files,
@@ -1918,10 +1739,6 @@ pub fn verify_signed(root: &Path, pin: &[u8; 32]) -> Result<Release> {
         catalog.preset(&parse::<Preset>(&sidecar(&p)?)?)?
     }
     ensure!(stamp.unchanged()?, "Build changed during verification");
-    let mut paths = legacy::load()?.plan.paths;
-    paths.remove("LARP_SCREENSHOTS");
-    paths.insert("LARP_DATA_DIR".into(), m.paths.data);
-    paths.insert("LARP_CACHE_DIR".into(), m.paths.cache_default);
     Ok(Release {
         stamp,
         image,
@@ -1929,12 +1746,6 @@ pub fn verify_signed(root: &Path, pin: &[u8; 32]) -> Result<Release> {
         exe: root.join(&b.path),
         hash: b.sha256.clone(),
         version: m.release,
-        catalog,
-        rules,
-        paths,
-        console: m.launch.console,
-        legacy: false,
-        is_v07,
         cpu_variant: variant.into(),
         version_info: None,
         custom_binary_bypass: false,
@@ -1947,55 +1758,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gtx_16_series_is_never_classified_as_an_rtx_architecture() {
-        for gpu in [
-            "NVIDIA GeForce GTX 1650",
-            "NVIDIA GeForce GTX 1650 Ti with Max-Q Design",
-            "NVIDIA GeForce GTX 1650 SUPER",
-            "NVIDIA GeForce GTX 1660",
-            "NVIDIA GeForce GTX 1660 Ti",
-            "NVIDIA GeForce GTX 1660 SUPER",
-            "NVIDIA GeForce GTX 1080 Ti",
+    fn radeon_cards_are_recognised_by_vendor_and_family() {
+        for (gpu, arch) in [
+            ("AMD Radeon RX 9060 XT", "rdna4"),
+            ("AMD Radeon RX 7900 XTX", "rdna3"),
+            ("AMD Radeon RX 6800", "rdna2"),
         ] {
-            assert_eq!(detect_gpu_arch(Some(0x10de), Some(gpu)), None, "{gpu}");
-            let hw = Hardware {
-                vendor: Some(0x10de),
-                gpu: Some(gpu.into()),
-                ..Default::default()
-            };
-            assert_eq!(hw.vendor_name(), "nvidia", "{gpu}");
-            assert_eq!(hw.arch_name(), "unknown", "{gpu}");
-            for stale in ["turing", "ampere", "ada", "blackwell"] {
-                let recorded = Hardware {
-                    gpu_arch: Some(stale.into()),
-                    ..hw.clone()
+            for vendor in [Some(0x1002), None] {
+                let hw = Hardware {
+                    vendor,
+                    gpu: Some(gpu.into()),
+                    ..Default::default()
                 };
-                assert_eq!(recorded.arch_name(), "unknown", "{gpu} {stale}");
+                assert_eq!((hw.vendor_name(), hw.arch_name()), ("amd", arch), "{gpu}");
             }
         }
-        assert_eq!(
-            detect_gpu_arch(Some(0x10de), Some("NVIDIA GeForce GTX 1650 (Turing)")),
-            None
-        );
-        let nameless = Hardware {
+        // Reports saved by an older launcher can name a card this one does not know.
+        let recorded = Hardware {
             vendor: Some(0x10de),
-            gpu_arch: Some("turing".into()),
+            gpu_arch: Some("other".into()),
             ..Default::default()
         };
-        assert_eq!(nameless.arch_name(), "turing");
-        for (gpu, arch) in [
-            ("NVIDIA GeForce RTX 2060", "turing"),
-            ("NVIDIA GeForce RTX 2080 Ti", "turing"),
-            ("NVIDIA GeForce RTX 3080", "ampere"),
-            ("NVIDIA GeForce RTX 4070", "ada"),
-            ("NVIDIA GeForce RTX 5090", "blackwell"),
-        ] {
-            assert_eq!(
-                detect_gpu_arch(Some(0x10de), Some(gpu)),
-                Some(arch),
-                "{gpu}"
-            );
-        }
+        assert_eq!(recorded.vendor_name(), "unknown");
+        assert_eq!(recorded.arch_name(), "unknown");
     }
 
     #[test]
@@ -2257,7 +2042,6 @@ mod tests {
         let Inventory::Verified(rel) = discover(d.path()) else {
             panic!("v0.7.0 runtime should verify cleanly");
         };
-        assert!(rel.is_v07);
         assert_eq!(rel.version, "v0.7.0");
         assert_eq!(rel.cpu_variant, "x86-64-v3");
         Ok(())
@@ -2285,7 +2069,6 @@ mod tests {
                 Inventory::Verified(rel) => rel,
                 Inventory::ReadOnly(reason) => panic!("{version} refused: {reason}"),
             };
-            assert!(rel.is_v07, "{version}");
             assert!(!rel.custom_binary_bypass, "{version}");
             assert_eq!(rel.version, version);
             assert_eq!(rel.cpu_variant, "x86-64-v3");
@@ -2295,7 +2078,7 @@ mod tests {
                     .and_then(|v| v.min_launcher.as_deref()),
                 Some("0.8.0")
             );
-            assert!(verify_for_launch_with_options(d.path(), false)?.is_v07);
+            verify_for_launch_with_options(d.path(), false)?;
         }
         for version in ["v0.10.0", "v1.0.0", "v0.5.0"] {
             let d = tempfile::tempdir()?;
@@ -2378,7 +2161,6 @@ mod tests {
         assert!(allow_custom_binary(root));
         let rel = verify(root)?;
         assert!(rel.custom_binary_bypass);
-        assert!(rel.is_v07);
         assert_eq!(
             rel.exe.file_name().and_then(|n| n.to_str()),
             Some("larp.exe")
@@ -2386,32 +2168,8 @@ mod tests {
         Ok(())
     }
 
-    /// #478: the version comes from the adapter in use, packed 16 bits a part.
     #[test]
-    fn adapter_driver_versions_read_as_nvidia_versions() {
-        let umd = |a: u64, b: u64, c: u64, d: u64| a << 48 | b << 32 | c << 16 | d;
-        let read = |v| nvidia_driver_from_umd(v);
-        assert_eq!(read(umd(32, 0, 16, 2147)).as_deref(), Some("621.47"));
-        assert_eq!(read(umd(32, 0, 16, 2101)).as_deref(), Some("621.01"));
-        assert_eq!(read(umd(32, 0, 15, 6636)).as_deref(), Some("566.36"));
-        // No version: the caller falls back to the registry.
-        assert_eq!(read(0), None);
-        assert_eq!(read(u64::MAX), None);
-    }
-
-    #[test]
-    fn driver_version_and_dualsense_psvr2_filter() {
-        assert_eq!(
-            parse_wddm_nvidia_driver("32.0.15.7242").as_deref(),
-            Some("572.42")
-        );
-        assert_eq!(
-            parse_wddm_nvidia_driver("32.0.16.2101").as_deref(),
-            Some("621.01")
-        );
-        assert_eq!(parse_driver_version("621.01"), Some((621, 1)));
-        assert_eq!(parse_driver_version("32.0.15.7242"), Some((572, 42)));
-
+    fn dualsense_psvr2_filter() {
         assert!(is_dualsense_hid(SONY_VID, DUALSENSE_PID));
         assert!(is_dualsense_hid(SONY_VID, DUALSENSE_EDGE_PID));
         assert!(!is_dualsense_hid(SONY_VID, 0x0E45)); // PSVR2 Sense Left
@@ -2599,10 +2357,10 @@ mod native_tests {
             let mut cfg = larp_settings::lmb_config::LmbConfig::default();
             cfg.launcher.allow_custom_binary = true;
             settled(|| store::save_lmb(root, &cfg, "test")).unwrap();
-            assert!(!verify_for_launch(root).unwrap().custom_binary_bypass);
+            assert!(!verify_for_launch_with_options(root, false).unwrap().custom_binary_bypass);
 
             put(&root.join(changed), "tampered");
-            let message = format!("{:#}", verify_for_launch(root).err().unwrap());
+            let message = format!("{:#}", verify_for_launch_with_options(root, false).err().unwrap());
             assert!(message.contains(changed), "{message}");
         }
     }

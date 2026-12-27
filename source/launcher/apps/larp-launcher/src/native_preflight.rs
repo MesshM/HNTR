@@ -73,7 +73,7 @@ pub struct GpuCapabilities {
     pub vendor_id: u32,
     pub device_id: u32,
     pub adapter_luid: u64,
-    /// NVIDIA release version (e.g. 576.00) or four-part AMD/Intel Windows driver version.
+    /// Four-part Windows driver version.
     pub driver_version: Option<String>,
     pub shader_model: u32,
     pub resource_binding_tier: u32,
@@ -424,35 +424,18 @@ fn version_parts<const N: usize>(value: &str) -> Option<[u32; N]> {
 
 fn driver_check(gpu: Option<&GpuCapabilities>) -> CapabilityCheck {
     use CheckSeverity::*;
-    let (vendor, floor, meets, note) = match gpu {
-        Some(GpuCapabilities {
-            vendor_id: 0x10de,
-            driver_version,
-            ..
-        }) => {
-            let minimum = crate::preflight::MIN_NVIDIA_DRIVER;
-            (
-                "NVIDIA",
-                format!("{}.{:02}", minimum.0, minimum.1),
-                driver_version
-                    .as_deref()
-                    .and_then(crate::discover::parse_driver_version)
-                    .map(|v| v >= minimum),
-                " Update to this floor for Streamline and Reflex.",
-            )
-        }
+    let (vendor, floor, meets) = match gpu {
         Some(GpuCapabilities {
             vendor_id: 0x1002,
             driver_version,
             ..
         }) => (
             "AMD",
-            "Adrenalin 25.6.1 (Windows driver 32.0.21013.1000)".into(),
+            "Adrenalin 25.6.1 (Windows driver 32.0.21013.1000)",
             driver_version
                 .as_deref()
                 .and_then(version_parts::<4>)
                 .map(|v| v >= [32, 0, 21013, 1000]),
-            "",
         ),
         Some(GpuCapabilities {
             vendor_id: 0x8086,
@@ -460,12 +443,11 @@ fn driver_check(gpu: Option<&GpuCapabilities>) -> CapabilityCheck {
             ..
         }) => (
             "Intel",
-            "Arc 32.0.101.6877".into(),
+            "Arc 32.0.101.6877",
             driver_version
                 .as_deref()
                 .and_then(version_parts::<4>)
                 .map(|v| v >= [32, 0, 101, 6877]),
-            "",
         ),
         _ => {
             return check(
@@ -483,17 +465,17 @@ fn driver_check(gpu: Option<&GpuCapabilities>) -> CapabilityCheck {
     let (severity, detail, action) = match meets {
         Some(true) => (
             Pass,
-            format!("{vendor} driver {version} meets {floor}.{note}"),
+            format!("{vendor} driver {version} meets {floor}."),
             None,
         ),
         Some(false) => (
             Warn,
-            format!("{vendor} driver {version} is below {floor}.{note}"),
+            format!("{vendor} driver {version} is below {floor}."),
             Some("Install a current driver from the GPU or PC vendor."),
         ),
         None => (
             Advisory,
-            format!("{vendor} driver version could not be verified against {floor}.{note}"),
+            format!("{vendor} driver version could not be verified against {floor}."),
             Some("Check the installed version in the GPU driver's control panel."),
         ),
     };
@@ -706,13 +688,9 @@ mod windows_probe {
         let driver_version = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }
             .ok()
             .filter(|version| *version != 0 && *version != -1)
-            .and_then(|version| {
+            .map(|version| {
                 let v = split_version((version as u64 >> 32) as u32, version as u32);
-                let wddm = format!("{}.{}.{}.{}", v[0], v[1], v[2], v[3]);
-                match desc.VendorId {
-                    0x10de => crate::discover::parse_wddm_nvidia_driver(&wddm),
-                    _ => Some(wddm),
-                }
+                format!("{}.{}.{}.{}", v[0], v[1], v[2], v[3])
             });
         Ok((
             adapter,
@@ -1091,9 +1069,9 @@ mod tests {
             }),
             gpu: Some(GpuCapabilities {
                 name: "Fixture GPU".into(),
-                vendor_id: 0x10de,
+                vendor_id: 0x1002,
                 device_id: 42,
-                driver_version: Some("576.00".into()),
+                driver_version: Some("32.0.21013.1000".into()),
                 shader_model: 0x66,
                 resource_binding_tier: 3,
                 gpu_upload_heap: true,
@@ -1126,7 +1104,6 @@ mod tests {
     #[test]
     fn gpu_vendor_bindless_and_rebar_matrix() {
         for (vendor_id, driver) in [
-            (0x10de, "576.00"),
             (0x1002, "32.0.21013.1000"),
             (0x8086, "32.0.101.6877"),
         ] {
@@ -1193,7 +1170,6 @@ mod tests {
     #[test]
     fn driver_floor_uses_only_selected_vendors_version_scheme() {
         for (vendor, old, meets) in [
-            (0x10de, "575.99", "32.0.15.7600"),
             (0x1002, "32.0.21013.999", "32.0.21013.1000"),
             (0x8086, "32.0.101.6876", "32.0.101.6877"),
         ] {
@@ -1210,7 +1186,6 @@ mod tests {
                 let report = NativePreflightPolicy::default().evaluate(caps);
                 let check = find(&report, "native.driver");
                 assert_eq!(check.severity, severity);
-                assert_eq!(check.detail.contains("Streamline"), vendor == 0x10de);
             }
         }
     }
@@ -1392,9 +1367,9 @@ mod tests {
         let caps = capable();
         let gpu = caps.gpu.as_ref();
         for (bytes, expected) in [
-            (br#"{"gpu_profile":{"vendor_id":4318,"device_id":42}}"#.as_slice(), PackGpuMatch::Match),
-            (br#"{"gpu_profiles":[{"vendor_id":4098,"device_id":42}]}"#.as_slice(), PackGpuMatch::Mismatch),
-            (br#"{"gpu_profiles":[{"vendor_id":4318,"device_id":99},{"vendor_id":4318,"device_id":42}]}"#.as_slice(), PackGpuMatch::Match),
+            (br#"{"gpu_profile":{"vendor_id":4098,"device_id":42}}"#.as_slice(), PackGpuMatch::Match),
+            (br#"{"gpu_profiles":[{"vendor_id":9999,"device_id":42}]}"#.as_slice(), PackGpuMatch::Mismatch),
+            (br#"{"gpu_profiles":[{"vendor_id":4098,"device_id":99},{"vendor_id":4098,"device_id":42}]}"#.as_slice(), PackGpuMatch::Match),
             (br#"{}"#.as_slice(), PackGpuMatch::Unknown),
             (b"malformed".as_slice(), PackGpuMatch::Unknown),
         ] {

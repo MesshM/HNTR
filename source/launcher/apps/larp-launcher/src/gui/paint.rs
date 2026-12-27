@@ -21,15 +21,12 @@ pub(super) fn preset_summary(preset: &larp_settings_core::presets::Preset) -> St
             .unwrap_or(larp_settings_core::registry::setting(id).default)
     };
     let quality = ROWS[rows::index("upscaler_mode")].label(token(UpscalerMode));
-    let rr = token(Upscaler) == "dlss"
-        && value(RayReconstruction).and_then(|value| value.as_bool()) == Some(true);
-    let rr = if rr { " RR" } else { "" };
     let multiplier = token(FgMultiplier);
     if token(FgBackend) == "off" || multiplier == "off" {
-        format!("{quality}{rr} · FG off")
+        format!("{quality} · FG off")
     } else {
         let multiplier = ROWS[rows::index("fg_multiplier")].label(multiplier);
-        format!("{quality}{rr} · {multiplier} FG")
+        format!("{quality} · {multiplier} FG")
     }
 }
 
@@ -41,9 +38,6 @@ const ROW_H: f32 = 60.;
 const ROW_STRIDE: f32 = 66.;
 const HEAD_H: f32 = 44.;
 const GUARD_H: f32 = 107.;
-const SM86_H: f32 = 106.;
-const SM86_HELP: &str =
-    "Requires NVIDIA R580+ & Streamline DLLs. Mutually exclusive with MFG Unlocker.";
 const OPTION_H: f32 = 34.;
 const HEALTH_ROW_H: f32 = 42.;
 pub(super) const SIDE_X: f32 = 844.;
@@ -828,9 +822,6 @@ impl AppState {
         if self.native_backend.is_some() {
             chips.push((OPEN_NATIVE_SETUP, "Native Setup".into()));
         }
-        if let Some(clean) = self.cleanup.label(true) {
-            chips.push((CLEAN, clean));
-        }
         for (id, text) in chips {
             let bw = (p.measure(&text, font::LABEL, false) + 36.).min(520.);
             let r = Rect::new(left, y + 684., bw, BTN_MD);
@@ -867,7 +858,6 @@ impl AppState {
         for (i, c) in checks.iter().take(5).enumerate() {
             let buttons: &[(u32, &str, f32)] = match (c.id.as_str(), c.severity) {
                 (_, HealthSeverity::Ok) => &[],
-                ("nvidia.shader_heap", _) => &[(HEAP, "Fix", 132.)],
                 ("windows.developer_mode", _) => &[(DEVELOPER, "Open Settings", 132.)],
                 ("windows.power_plan", _) => &[(POWER_SETTINGS, "Open Settings", 132.)],
                 ("system.pagefile", HealthSeverity::Warning) => &[
@@ -1160,8 +1150,7 @@ impl AppState {
     fn item_height(item: Item) -> f32 {
         match item {
             Item::Head(_) => HEAD_H,
-            Item::Row(_) | Item::MfgUnlocker => ROW_STRIDE,
-            Item::Sm86Fg => SM86_H,
+            Item::Row(_) => ROW_STRIDE,
             Item::Guard(_) => GUARD_H,
             Item::Preset(_) | Item::Choice(..) => OPTION_H,
         }
@@ -1259,12 +1248,6 @@ impl AppState {
                     Item::Preset(i) => TEMPLATE + *i as u32,
                     Item::Choice(_, j) => CHOICE + *j as u32,
                     Item::Guard(i) => GUARD + *i as u32 * 4,
-                    Item::MfgUnlocker if matches!(self.focus, MFG_REMOVE | MFG_DOWNLOAD) => {
-                        self.focus
-                    }
-                    Item::MfgUnlocker => MFG_INSTALL,
-                    Item::Sm86Fg if (SM86_DOWNLOAD..=SM86_HUD).contains(&self.focus) => self.focus,
-                    Item::Sm86Fg => SM86_DOWNLOAD,
                     Item::Head(_) => 0,
                 };
                 if id == self.focus {
@@ -1340,8 +1323,6 @@ impl AppState {
                         );
                     }
                     Item::Guard(i) => self.setting_guard(p, x, top, i),
-                    Item::MfgUnlocker => self.mfg_controls(p, x + LIST_X, top),
-                    Item::Sm86Fg => self.sm86_controls(p, x + LIST_X, top),
                 }
             }
             top += hh;
@@ -1871,33 +1852,6 @@ impl AppState {
         p.hit(id, Part::Button, r);
         self.mark(p, id, r);
     }
-    fn heap_line(&self) -> String {
-        match &self.heap {
-            Some(r) => match r.state {
-                nv_heap::State::Offer => format!(
-                    "Raise to {} MB · {}",
-                    r.target,
-                    r.last_read.map_or_else(
-                        || "now 512 MB (default)".to_string(),
-                        |v| format!("now {v} MB")
-                    )
-                ),
-                nv_heap::State::Adequate | nv_heap::State::Verified => {
-                    format!("OK · {} MB", r.last_read.unwrap_or(r.target))
-                }
-                nv_heap::State::Unknown => {
-                    if r.target > 0 {
-                        format!("Raise to {} MB", r.target)
-                    } else {
-                        "Click to configure".into()
-                    }
-                }
-                nv_heap::State::Failed => format!("Failed · Click to retry ({} MB)", r.target),
-                state => format!("{state:?} · Retry"),
-            },
-            None => self.heap_status.clone(),
-        }
-    }
     fn paint_updates_card(&mut self, p: &mut Painter, r: Rect) {
         boxy(p, r, PANEL.with_alpha(235));
         label(p, "Launcher Updates", r.x + 20., r.y + 34., font::HEADING, WHITE);
@@ -1961,97 +1915,11 @@ impl AppState {
             );
         }
     }
-    fn mfg_controls(&mut self, p: &mut Painter, x: f32, y: f32) {
-        let installed: Vec<_> = mfg_unlocker::installed_mfg_unlockers(&self.root).collect();
-        let has_dll = !installed.is_empty();
-        if has_dll {
-            let paths: Vec<_> = installed
-                .iter()
-                .map(|name| format!("bin\\mfg\\{name}"))
-                .collect();
-            let status = fit(p, &format!("Installed: {}", paths.join(", ")), 405., font::LABEL);
-            label(p, &status, x + 4., y + 32., font::LABEL, SUB);
-            self.confirm_button(
-                p,
-                MFG_REMOVE,
-                &Destructive::RemoveMfgUnlocker,
-                Rect::new(x + 634., y + 6., 130., BTN_MD),
-                "Remove",
-            );
-        } else {
-            self.button(
-                p,
-                MFG_DOWNLOAD,
-                Rect::new(x, y + 6., 282., BTN_MD),
-                mfg_unlocker::DOWNLOAD_LABEL,
-                true,
-            );
-        }
-        self.button(
-            p,
-            MFG_INSTALL,
-            Rect::new(x + if has_dll { 420. } else { 294. }, y + 6., 202., BTN_MD),
-            "Locate DLL / ZIP…",
-            false,
-        );
-    }
-
-    fn sm86_controls(&mut self, p: &mut Painter, x: f32, y: f32) {
-        let installed = sm86_fg::is_installed(&self.root);
-        let title = if installed {
-            "SM86 frame generation · Installed in bin\\sm86"
-        } else {
-            "SM86 frame generation"
-        };
-        label(p, title, x + 4., y + 20., font::LABEL, WHITE);
-        let top = y + 32.;
-        if installed {
-            let value = |key| {
-                let row = ROWS[rows::index(key)];
-                row.label(&row.value(&self.settings))
-            };
-            let (state, engine, hud) = (value("sm86_fg"), value("sm86_fg_engine"), value("sm86_fg_hud"));
-            let on = state == "On";
-            for (index, (id, text)) in [
-                (SM86_TOGGLE, format!("SM86: {state}")),
-                (SM86_ENGINE, format!("Engine: {engine}")),
-                (SM86_HUD, format!("Debug HUD: {hud}")),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let r = Rect::new(x + index as f32 * 168., top, 156., BTN_MD);
-                self.button(p, id, r, &text, id == SM86_TOGGLE && on);
-            }
-            self.confirm_button(
-                p,
-                SM86_REMOVE,
-                &Destructive::RemoveSm86Fg,
-                Rect::new(x + 654., top, 110., BTN_MD),
-                "Remove",
-            );
-        } else {
-            self.button(
-                p,
-                SM86_DOWNLOAD,
-                Rect::new(x, top, 282., BTN_MD),
-                sm86_fg::DOWNLOAD_LABEL,
-                true,
-            );
-        }
-        let zip = if installed {
-            Rect::new(x + 504., top, 138., BTN_MD)
-        } else {
-            Rect::new(x + 294., top, 202., BTN_MD)
-        };
-        self.button(p, SM86_INSTALL, zip, "Install ZIP…", false);
-        label(p, SM86_HELP, x + 4., top + BTN_MD + 22., font::LABEL_REG, SUB);
-    }
 
     fn tools(&mut self, p: &mut Painter, x: f32, y: f32) {
         label(p, "Tools", x + 48., y + 140., font::TITLE, WHITE);
         let cache_size = if self.cache_bytes > 0 {
-            legacy_cache::readable(self.cache_bytes)
+            disk::readable(self.cache_bytes)
         } else {
             "Empty".into()
         };
@@ -2110,7 +1978,6 @@ impl AppState {
             ),
         ];
         let diagnostics = [
-            (HEAP, "NVIDIA shader heap", self.heap_line()),
             (LMB_FILE, "Open lmb.toml", config),
             (LOGS, "Open logs folder", "Launcher and game logs".into()),
             (REPORT, "Bug report", report.into()),
@@ -2127,7 +1994,7 @@ impl AppState {
         ] {
             label(p, heading, x + 48., top, font::LABEL, SUB);
             top += 12.;
-            for row in tiles.chunks(3) {
+            for row in tiles.chunks(if tiles.len() == 4 { 2 } else { 3 }) {
                 let stride = 1200. / row.len() as f32;
                 for (col, (id, title, sub)) in row.iter().enumerate() {
                     let left = x + 48. + col as f32 * stride;
@@ -2181,10 +2048,6 @@ impl AppState {
         let large = Rect::new(x + if account { 448. } else { 48. }, top, 384., BTN_MD);
         self.large_pages_tool(p, large);
         top += BTN_MD + 8.;
-        if self.mfg_controls_visible() {
-            self.mfg_controls(p, x + 48., top - 6.);
-            top += BTN_MD + 8.;
-        }
         if let Some(path) = self.last_report.clone() {
             let t = fit(
                 p,
@@ -2234,7 +2097,7 @@ impl AppState {
         let portable = self.is_portable_cache();
         let source = self.cache_dir_source();
         let size_str = if self.cache_bytes > 0 {
-            legacy_cache::readable(self.cache_bytes)
+            disk::readable(self.cache_bytes)
         } else {
             "Empty (0 B)".into()
         };
@@ -2297,15 +2160,7 @@ impl AppState {
             font::LABEL_REG,
             MUTED,
         );
-        if let Some(clean) = self.cleanup.label(false) {
-            self.confirm_button(
-                p,
-                CLEAN,
-                &Destructive::DeleteLegacyCache,
-                Rect::new(x + 48., y + 620., 560., BTN_MD),
-                &clean,
-            );
-        } else if let Some(old) = self.old_cache() {
+        if let Some(old) = self.old_cache() {
             let name = old
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
@@ -2360,7 +2215,7 @@ impl AppState {
                 "{} · {} saves · {}",
                 src.label,
                 src.slot_count,
-                legacy_cache::readable(src.total_bytes)
+                disk::readable(src.total_bytes)
             );
             let t = fit(p, &line, 980., font::LABEL);
             label(p, &t, r.x + 18., r.y + 32., font::LABEL, WHITE);

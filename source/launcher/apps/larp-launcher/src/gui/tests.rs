@@ -231,7 +231,6 @@ const HASH_B: &str = "b1946ac92492d2347c6235b4d2611184b1946ac92492d2347c6235b4d2
 
 fn ship(a: &mut AppState, version: &str, epoch: Option<&str>, hash: Option<&str>) {
     let r = a.release.as_mut().unwrap();
-    r.is_v07 = true;
     r.version = version.into();
     r.version_info = Some(discover::VersionManifest {
         version: version.into(),
@@ -1107,12 +1106,11 @@ fn cancel_stops_the_supervisor() -> Result<()> {
 }
 
 #[test]
-fn crash_page_offers_the_shader_heap_fix_only_on_nvidia() -> Result<()> {
-    for (vendor, nvidia) in [
-        (Some(0x10de), true),
-        (Some(0x1002), false),
-        (Some(0x8086), false),
-        (None, false),
+fn crash_page_names_the_vendor_driver() -> Result<()> {
+    for (vendor, driver) in [
+        (Some(0x1002), "AMD Software"),
+        (Some(0x8086), "Intel graphics driver"),
+        (None, "your graphics driver"),
     ] {
         let d = tempfile::tempdir()?;
         let mut a = app(d.path())?;
@@ -1132,9 +1130,8 @@ fn crash_page_offers_the_shader_heap_fix_only_on_nvidia() -> Result<()> {
         )?;
         *code.lock().unwrap() = Some(exit);
         assert_eq!(poll_now(&mut a)?, Action::Restore);
-        assert_eq!(a.crash_fixes().contains(&Fix::Heap), nvidia, "{vendor:?}");
         let summary = a.crash.clone().unwrap().summary;
-        assert_eq!(summary.contains("NVIDIA"), nvidia, "{vendor:?}: {summary}");
+        assert!(summary.contains(driver), "{vendor:?}: {summary}");
         frame(&mut a)?;
     }
     Ok(())
@@ -1144,7 +1141,6 @@ fn crash_page_offers_the_shader_heap_fix_only_on_nvidia() -> Result<()> {
 fn crash_page_decodes_device_removed_with_hashes() -> Result<()> {
     let d = tempfile::tempdir()?;
     let mut a = app(d.path())?;
-    a.hw.vendor = Some(0x10de);
     let (code, _) = launch(&mut a);
     let exit = 0x887A0005_u32 as i32;
     write_logs(
@@ -1170,7 +1166,6 @@ fn crash_page_decodes_device_removed_with_hashes() -> Result<()> {
     assert_eq!(
         fixes.iter().map(Fix::label).collect::<Vec<_>>(),
         [
-            "Fix NVIDIA Shader Heap",
             "Skip Faulting Shader(s)",
             "Clear Shader Cache",
             "Restore Last Working Settings",
@@ -1184,7 +1179,7 @@ fn crash_page_decodes_device_removed_with_hashes() -> Result<()> {
     for i in 0..fixes.len() as u32 {
         assert!(!parts(&a, CRASH + i).is_empty());
     }
-    click(&mut a, CRASH + 1)?;
+    click(&mut a, CRASH)?;
     assert!(a.message.contains("2 shader pipeline"), "{}", a.message);
     frame(&mut a)?;
     click(&mut a, CRASH + (fixes.len() - 1) as u32)?;
@@ -1196,7 +1191,6 @@ fn crash_page_decodes_device_removed_with_hashes() -> Result<()> {
 fn hosted_crash_page_offers_v3_for_illegal_instruction() -> Result<()> {
     let d = tempfile::tempdir()?;
     let mut a = app(d.path())?;
-    a.hw.vendor = Some(0x10de);
     let (code, _) = launch(&mut a);
     let exit = 0xC000001D_u32 as i32;
     write_logs(
@@ -1213,7 +1207,6 @@ fn hosted_crash_page_offers_v3_for_illegal_instruction() -> Result<()> {
     let diag = a.crash.clone().unwrap();
     let fixes = a.crash_fixes();
     assert!(!fixes.iter().any(|f| matches!(f, Fix::Skip(_))));
-    assert!(!fixes.contains(&Fix::Heap));
     let v3 = fixes.iter().position(|f| *f == Fix::V3).unwrap();
     assert!(fixes[v3].recommended(&diag));
     assert!(!Fix::ClearCache.recommended(&diag));
@@ -1309,7 +1302,6 @@ fn migration_tree_and_quarantine_banners() -> Result<()> {
     fs::create_dir_all(&sr)?;
     fs::write(sr.join("b1.dxil"), b"old")?;
     let release = a.release.as_mut().unwrap();
-    release.is_v07 = true;
     release.version = "v0.7.0-ux-preview".into();
     fs::write(
         sr.join("MANIFEST.json"),
@@ -1565,8 +1557,8 @@ fn coalesced_edits_write_one_snapshot_and_undo_restores_it() -> Result<()> {
     let mut a = on_graphics(d.path())?;
     let before = fs::read(d.path().join("lmb.toml"))?;
     let count = store::snapshots(d.path())?.len();
-    show(&mut a, "ray_reconstruction")?;
-    let id = row_id("ray_reconstruction");
+    show(&mut a, "motion_blur")?;
+    let id = row_id("motion_blur");
     for _ in 0..3 {
         click(&mut a, id)?;
         frame(&mut a)?;
@@ -1582,19 +1574,14 @@ fn coalesced_edits_write_one_snapshot_and_undo_restores_it() -> Result<()> {
 }
 
 #[test]
-fn probe_failure_and_steam_consent_never_block_play() -> Result<()> {
+fn steam_consent_never_blocks_play() -> Result<()> {
     let d = tempfile::tempdir()?;
     let mut a = fixture(d.path(), None, d.path().join("art"))?;
-    a.probe = Some(std::thread::spawn(|| bail!("Driver unavailable")));
     assert!(!a.busy());
     a.first_steam = false;
     a.goto(Page::Setup(3));
     assert_eq!(a.activate(PLAY, 1, None)?, Action::Play);
-    while !a.probe.as_ref().unwrap().is_finished() {
-        std::thread::yield_now()
-    }
     a.poll()?;
-    assert!(a.heap_status.contains("Driver unavailable"));
     assert!(!a.close_steam);
     a.activate(CONSENT, 1, None)?;
     assert!(a.close_steam);
@@ -1645,6 +1632,9 @@ fn a_dropped_lmb_toml_without_a_usable_game_folder_opens_setup_and_keeps_its_set
         let mut kept = saved(&a)?;
         assert_eq!(PathBuf::from(&kept.meta.game_dir), dir);
         kept.meta.game_dir = shared.meta.game_dir.clone();
+        // The engine's cache version is recorded on the first open.
+        kept.meta.cache_epoch = shared.meta.cache_epoch.clone();
+        kept.meta.last_version = shared.meta.last_version.clone();
         assert_eq!(kept.meta, shared.meta);
         assert_eq!(kept.graphics, shared.graphics);
         assert_eq!(kept.display, shared.display);
@@ -1717,11 +1707,11 @@ fn developer_mode_probe_is_read_only() {
 }
 
 #[test]
-#[ignore = "requires verified runtime in LARP_V06_ROOT"]
+#[ignore = "requires verified runtime in LARP_RUNTIME_ROOT"]
 fn verified_runtime_edits_and_preflight() -> Result<()> {
     let d = tempfile::tempdir()?;
     let root = d.path();
-    let source = PathBuf::from(std::env::var_os("LARP_V06_ROOT").context("v0.6.0 root")?);
+    let source = PathBuf::from(std::env::var_os("LARP_RUNTIME_ROOT").context("runtime root")?);
     drop(fixture(root, Some(&source), root.join("art"))?);
     let mut a = AppState::open(root, root.join("art"), false)?;
     assert!(a.writable() && !a.smoke);
@@ -2212,7 +2202,7 @@ fn preset_and_external_overrides_persist_across_reopen_setup_and_saves() -> Resu
     // Hand-edit [overrides] externally in lmb.toml, then edit a setting in launcher -> [overrides] MUST survive!
     let mut disk = store::load_lmb(d.path())?;
     disk.overrides
-        .insert("LARP_TEXTURE_BIAS".into(), "nvidia".into());
+        .insert("LARP_TEXTURE_BIAS".into(), "nyquist".into());
     disk.overrides
         .insert("LARP_LIGHTING_SPLIT".into(), "1".into());
     fs::write(d.path().join("lmb.toml"), disk.document().to_toml())?;
@@ -2226,7 +2216,7 @@ fn preset_and_external_overrides_persist_across_reopen_setup_and_saves() -> Resu
     assert!(after.display.hdr);
     assert_eq!(
         after.overrides.get("LARP_TEXTURE_BIAS").map(String::as_str),
-        Some("nvidia")
+        Some("nyquist")
     );
     assert_eq!(
         after
@@ -2257,7 +2247,7 @@ fn gui_vsync_survives_reopen_edits_presets_and_a_slider_back_to_zero() -> Result
     let mut disk = store::load_lmb(d.path())?;
     disk.edit_document(|doc| {
         doc.set("graphics", "upscaler_mode", "balanced");
-        doc.set("overrides", "LARP_TEXTURE_BIAS", "nvidia");
+        doc.set("overrides", "LARP_TEXTURE_BIAS", "nyquist");
     });
     let damaged = format!(
         "{}\n[graphics.game]\nsync_interval = \"0\"\n",
@@ -2283,14 +2273,14 @@ fn gui_vsync_survives_reopen_edits_presets_and_a_slider_back_to_zero() -> Result
     let after = saved(&reopened)?;
     assert!(after.display.vsync && after.display.hdr);
     assert_eq!(after.graphics.upscaler_mode, "balanced");
-    assert_eq!(after.overrides["LARP_TEXTURE_BIAS"], "nvidia");
+    assert_eq!(after.overrides["LARP_TEXTURE_BIAS"], "nyquist");
 
     reopened.save_now("PS5 Pro preset", |c| c.apply_profile("ps5-pro"))?;
     let text = fs::read_to_string(d.path().join("lmb.toml"))?;
     assert!(!text.contains("sync_interval"), "{text}");
     let after = saved(&reopened)?;
     assert!(after.display.vsync);
-    assert_eq!(after.overrides["LARP_TEXTURE_BIAS"], "nvidia");
+    assert_eq!(after.overrides["LARP_TEXTURE_BIAS"], "nyquist");
     Ok(())
 }
 
@@ -2487,7 +2477,7 @@ bvh_quality = 'ultra'
 ",
     )?;
     a.import_preset_file(preset_path)?;
-    assert_eq!(a.cfg.graphics.upscaler, "dlss-rr");
+    assert_eq!(a.cfg.graphics.upscaler, "fsr");
     assert_eq!(a.cfg.graphics.upscaler_mode, "ultra-quality");
     assert!(!a.cfg.graphics.vignette);
     assert_eq!(a.cfg.graphics.game["bvh_quality"], "ultra");
@@ -2519,8 +2509,7 @@ bvh_quality = 'ultra'
 fn settings_search_bar_filters_across_sections_by_label_key_help_and_clears() -> Result<()> {
     let d = tempfile::tempdir()?;
     let mut a = app(d.path())?;
-    a.hw.vendor = Some(0x10de);
-    a.hw.gpu = Some("NVIDIA GeForce RTX 5090".into());
+    a.hw.gpu = Some("AMD Radeon RX 9060 XT".into());
     click(&mut a, NAV + 1)?; // Graphics
     assert!(!a.raw_tweaks);
     frame(&mut a)?;
@@ -2822,22 +2811,6 @@ fn fps_cap_slider_releases_on_capture_loss_before_hover_or_next_click() -> Resul
 }
 
 #[test]
-fn wine_skips_heap_action_and_allows_play_without_blocking() -> Result<()> {
-    let _wine = nv_heap::override_wine_for_test(true);
-    let d = tempfile::tempdir()?;
-    let mut a = fixture(d.path(), None, d.path().join("art"))?;
-    a.hw.vendor = Some(0x10de);
-    a.hw.dedicated_mib = Some(24 * 1024);
-    assert_eq!(a.activate(HEAP, 1, None)?, Action::None);
-    assert_eq!(a.heap_status, nv_heap::WINE_SKIP_STATUS);
-    assert!(a.task.is_none());
-    a.first_steam = false;
-    a.goto(Page::Setup(3));
-    assert_eq!(a.activate(PLAY, 1, None)?, Action::Play);
-    Ok(())
-}
-
-#[test]
 fn shipped_preset_stamps_survive_upgrade_and_personal_edits() -> Result<()> {
     for version in ["v0.8.0", "v0.8.1"] {
         for (name, label) in [
@@ -2928,7 +2901,7 @@ fn low_spec_v080_via_v081_to_v082_preserves_preset_label() -> Result<()> {
         Some(V080_LOW_SPEC_STAMP)
     );
     // Simulate v0.8.1 migrating ui_half = "half" -> "default" without updating the v0.8.0 stamp.
-    larp_settings_core::toml::migrate_in_place(&mut doc);
+    doc.set("graphics", "ui_half", "default");
     assert_eq!(
         doc.get("graphics", "ui_half").and_then(|v| v.as_str()),
         Some("default")
@@ -2955,7 +2928,8 @@ fn low_spec_v080_via_v081_to_v082_preserves_preset_label() -> Result<()> {
     let mut a = fixture(d.path(), None, d.path().join("art"))?;
     a.hw.dedicated_mib = Some(8 * 1024);
     let config = d.path().join("lmb.toml");
-    let v081_text = doc.to_toml();
+    let v081_text = include_str!("../../tests/fixtures/v0.8.0/low_spec_8gb.toml")
+        .replace("ui_half = \"half\"", "ui_half = \"default\"");
     fs::write(&config, &v081_text)?;
 
     a.reload_cfg();
@@ -4821,7 +4795,6 @@ fn fresh_install_defaults_to_smart_prewarm_and_reveals_bug_reports_folder() -> R
         vars.get("LARP_PREWARM_TIER").map(String::as_str),
         Some("smart")
     );
-    assert_eq!(a.bug_reports_dir(), d.path().join("bug-reports"));
     a.goto(Page::Tools);
     frame(&mut a)?;
     assert!(!parts(&a, BUG_REPORTS).is_empty());
@@ -4830,42 +4803,6 @@ fn fresh_install_defaults_to_smart_prewarm_and_reveals_bug_reports_folder() -> R
     };
     assert_eq!(opened, d.path().join("bug-reports"));
     assert!(opened.is_dir());
-    Ok(())
-}
-
-#[test]
-fn converted_game_crash_screen_gates_nvidia_heap_action_by_relevance_and_support() -> Result<()> {
-    let d = tempfile::tempdir()?;
-    let mut a = app(d.path())?;
-    a.hw.vendor = Some(0x10de);
-    let release = a.release.as_mut().unwrap();
-    release.exe = d.path().join(core::native_setup::NATIVE_EXE);
-    release.target = core::discover::LaunchTarget::NativeDirect;
-    assert!(a.nv_heap_supported());
-
-    a.crash = Some(preflight::decode_crash(
-        0x887A0005_u32 as i32,
-        d.path(),
-        "nvidia",
-    ));
-    assert!(a.crash_fixes().contains(&Fix::Heap));
-
-    a.crash = Some(preflight::decode_crash(
-        0xC0000005_u32 as i32,
-        d.path(),
-        "nvidia",
-    ));
-    assert!(!a.crash_fixes().contains(&Fix::Heap));
-
-    // Arbitrary unsupported executable leaf -> never offers Fix NVIDIA Shader Heap.
-    a.release.as_mut().unwrap().exe = d.path().join("evil.exe");
-    assert!(!a.nv_heap_supported());
-    a.crash = Some(preflight::decode_crash(
-        0x887A0005_u32 as i32,
-        d.path(),
-        "nvidia",
-    ));
-    assert!(!a.crash_fixes().contains(&Fix::Heap));
     Ok(())
 }
 
@@ -4945,7 +4882,7 @@ fn common_defaults_and_search_reach_every_advanced_setting() -> Result<()> {
             }
         }
     }
-    assert_eq!(common, 24);
+    assert_eq!(common, 25);
     assert!(
         ROWS[key("stream_budget")]
             .about

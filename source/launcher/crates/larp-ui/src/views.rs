@@ -59,8 +59,8 @@ pub const RECOMMENDED_PRESET: usize = 3;
 pub const RECOMMENDED_LABEL: &str = "PS5 Pro · Recommended";
 
 pub const FG_ROW_TEXT: &str = "144 Hz VRR → 69 base / ~138 shown";
-pub const CONFLICT_TEXT: &str = "Conflicts with Streamline · ";
-pub const HUD_LINE_FPS: &str = "69 base · ~138 shown · Skodar 2×";
+pub const CONFLICT_TEXT: &str = "Conflicts with frame generation · ";
+pub const HUD_LINE_FPS: &str = "69 base · ~138 shown · FSR 2×";
 pub const HUD_LINE_LOW: &str = "1% low 61.4";
 pub const HUD_LINE_TIMES: &str = "CPU 11.8 ms · GPU 12.1 ms";
 pub const COMPACT_RATE: &str = "~138 shown · 69 base";
@@ -868,8 +868,8 @@ fn launcher_home(p: &mut Painter, state: &SceneState) {
     );
     let stats = [
         ("Display", "3840 × 2160 · 144 Hz VRR"),
-        ("Frame generation", "Skodar FG 2×"),
-        ("Upscaler", "DLSS K · Quality"),
+        ("Frame generation", "FSR FG 2×"),
+        ("Upscaler", "FSR 4 · Quality"),
     ];
     let col_w = (panel.w - 56.0) / 3.0;
     for (i, (k, v)) in stats.iter().enumerate() {
@@ -1207,10 +1207,10 @@ fn launcher_graphics(p: &mut Painter, state: &SceneState) {
         }
         match i {
             0 => {
-                let left = rx - 39. - p.measure("DLSS K · Quality", ty::LABEL, false);
+                let left = rx - 39. - p.measure("FSR 4 · Quality", ty::LABEL, false);
                 p.hit_stepper(id, r, (left + rx - 5. - r.right()).max(split));
                 p.text("Upscaler", lx, cy + 6.0, ty::LABEL, vd::TEXT_PRIMARY, false);
-                stepper(p, rx, cy, "DLSS K · Quality", sub);
+                stepper(p, rx, cy, "FSR 4 · Quality", sub);
             }
             1 => {
                 p.hit_row(id, r, split);
@@ -1224,7 +1224,7 @@ fn launcher_graphics(p: &mut Painter, state: &SceneState) {
                 );
                 let w = p.text(FG_ROW_TEXT, lx, cy + 20.0, ty::CAPTION, sub, true);
                 p.check(lx + w + 8.0, cy + 7.0, 14.0, vd::STATUS_SUCCESS);
-                let pill_label = "Skodar FG 2×";
+                let pill_label = "FSR FG 2×";
                 let pw = p.measure(pill_label, ty::LABEL, false) + 28.0;
                 let pill = Rect::new(rx - 52.0 - 16.0 - pw, cy - 17.0, pw, 34.0);
                 p.border(pill, vd::ACCENT_CORAL, 1.5, vd::RADIUS_PILL, None);
@@ -1322,7 +1322,7 @@ fn graphics_detail(p: &mut Painter, detail: Rect) {
         false,
     );
     p.text(
-        "Skodar FG 2×",
+        "FSR FG 2×",
         dx,
         detail.y + 82.0,
         ty::TITLE_M,
@@ -1546,7 +1546,7 @@ fn full_hud(p: &mut Painter) {
 
     let ty_ = vy + 34.0;
     let mut px = x;
-    px += pill_tag(p, px, ty_, "DLSS K", vd::ON_ACCENT, vd::ACCENT_CYAN) + 8.0;
+    px += pill_tag(p, px, ty_, "FSR 4", vd::ON_ACCENT, vd::ACCENT_CYAN) + 8.0;
     px += pill_tag(p, px, ty_, "RT ON", vd::ON_ACCENT, vd::STATUS_EXPERIMENTAL) + 8.0;
     let w = pill_tag_with_icon(p, px, ty_, "VRR", vd::ON_ACCENT, vd::STATUS_SUCCESS, 20.0);
     p.check(px + w - 26.0, ty_ + 7.0, 12.0, vd::ON_ACCENT);
@@ -1571,7 +1571,7 @@ fn compact_hud(p: &mut Painter) {
         true,
     );
     p.text(
-        "Skodar 2× · 1% low 61.4",
+        "FSR 2× · 1% low 61.4",
         r.x + 44.0,
         r.y + 50.0,
         ty::CAPTION,
@@ -1706,7 +1706,7 @@ fn quicksheet(p: &mut Painter, state: &SceneState) {
         vd::TEXT_PRIMARY,
         false,
     );
-    let label = "Skodar FG 2×";
+    let label = "FSR FG 2×";
     let pw = p.measure(label, ty::LABEL, false) + 30.0;
     p.hit_row(
         node::QUICK_FG,
@@ -1857,9 +1857,9 @@ mod tests {
         ];
         all.extend(PRESETS.iter().flat_map(|(a, b)| [*a, *b]));
         all.extend([
-            "DLSS K · Quality",
+            "FSR 4 · Quality",
             "3840 × 2160 · 144 Hz VRR",
-            "Skodar FG 2×",
+            "FSR FG 2×",
             "+310 MB VRAM",
             "9.8 / 32 GB",
         ]);

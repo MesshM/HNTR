@@ -55,7 +55,7 @@ fn describe_known_mod(name: &str, kind: ModKind, identity: pe::ProxyIdentity) ->
         };
     }
     if lower == "winmm.dll" {
-        return "External winmm.dll proxy (check Skodar / Frame Warp compatibility)".into();
+        return "External winmm.dll proxy (check Frame Warp compatibility)".into();
     }
     match kind {
         ModKind::Trainer => "In-game trainer plugin".into(),
@@ -661,7 +661,7 @@ pub fn scan(root: &Path, cfg: &LmbConfig, local_app_data: Option<&Path>) -> ModI
         }
     }
 
-    // 4. ProxySlotConflict: ReShade dxgi.dll + PandaMart/OptiScaler, or winmm.dll alongside Skodar/VISE/FG
+    // 4. ProxySlotConflict: ReShade dxgi.dll + PandaMart/OptiScaler, or winmm.dll alongside built-in frame generation
     {
         let has_pandamart = mods
             .iter()
@@ -679,16 +679,13 @@ pub fn scan(root: &Path, cfg: &LmbConfig, local_app_data: Option<&Path>) -> ModI
                 related_mod_id: Some("bin\\dxgi.dll".into()),
             });
         }
-        let skodar_or_mfg = cfg.graphics.frame_generator == "skodar"
-            || cfg.graphics.mfg_unlocker != "off"
-            || vise_active;
-        if has_active_winmm && skodar_or_mfg {
+        if has_active_winmm {
             conflicts.push(ModConflict {
                 id: "mods.proxy_slot_winmm".into(),
                 kind: ConflictKind::ProxySlotConflict,
                 severity: ConflictSeverity::Warning,
                 title: "External bin\\winmm.dll proxy conflict".into(),
-                detail: "External winmm.dll hooks conflict with LMB built-in frame generation, Skodar, or VISE.".into(),
+                detail: "External winmm.dll hooks conflict with LMB built-in frame generation or VISE.".into(),
                 fix_label: Some("Disable winmm.dll".into()),
                 fix: Some(ConflictFix::DisableWinmmProxy),
                 related_mod_id: Some("bin\\winmm.dll".into()),

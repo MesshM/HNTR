@@ -108,7 +108,6 @@ pub(crate) fn outcome(
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Fix {
     CleanLaunch,
-    Heap,
     Skip(Vec<String>),
     V3,
     ClearCache,
@@ -121,7 +120,6 @@ impl Fix {
     pub fn label(&self) -> &'static str {
         match self {
             Fix::CleanLaunch => "Relaunch Without Mods",
-            Fix::Heap => "Fix NVIDIA Shader Heap",
             Fix::Skip(_) => "Skip Faulting Shader(s)",
             Fix::V3 => "Switch to x86-64-v3",
             Fix::ClearCache => "Clear Shader Cache",
@@ -135,7 +133,6 @@ impl Fix {
             matches!(
                 (a, self),
                 (CrashAction::CleanLaunchMods, Fix::CleanLaunch)
-                    | (CrashAction::FixNvidiaHeap, Fix::Heap)
                     | (CrashAction::SkipFaultingShaders(_), Fix::Skip(_))
                     | (CrashAction::SwitchToV3Cpu, Fix::V3)
                     | (CrashAction::ClearShaderCache, Fix::ClearCache)
@@ -166,13 +163,10 @@ pub(crate) fn format_gib(bytes: u64) -> String {
     }
 }
 
-pub(crate) fn fixes(diag: &CrashDiagnosis, nv_heap_supported: bool) -> Vec<Fix> {
+pub(crate) fn fixes(diag: &CrashDiagnosis) -> Vec<Fix> {
     let mut out = vec![];
     if diag.mods_active {
         out.push(Fix::CleanLaunch);
-    }
-    if nv_heap_supported && diag.actions.contains(&CrashAction::FixNvidiaHeap) {
-        out.push(Fix::Heap);
     }
     if !diag.faulting_pipelines.is_empty() {
         out.push(Fix::Skip(diag.faulting_pipelines.clone()));

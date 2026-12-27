@@ -239,15 +239,13 @@ fn controls_follow_shared_search_and_unified_dropdowns() -> Result<()> {
     assert!(a.items().contains(&Item::Row(key("aim_vignette"))));
     for legacy in [
         "frame_generator",
-        "streamline",
         "xess_fg",
-        "reflex",
         "frame_warp",
     ] {
         assert!(!ROWS.iter().any(|row| row.key == legacy));
     }
     for (name, value) in [
-        ("fg_backend", "dlss_streamline"),
+        ("fg_backend", "fsr"),
         ("fg_multiplier", "3x"),
         ("latency_mode", "frame_warp"),
     ] {
@@ -385,94 +383,56 @@ fn templates_apply_detect_custom_and_round_trip_portably() -> Result<()> {
     Ok(())
 }
 
-fn ada() -> discover::Hardware {
-    discover::Hardware {
-        vendor: Some(0x10de),
-        gpu: Some("GeForce RTX 4090".into()),
-        gpu_arch: Some("ada".into()),
-        hags_enabled: Some(true),
-        dedicated_mib: Some(24 * 1024),
-        ..Default::default()
-    }
-}
-
 #[test]
 fn shared_pipeline_blocks_requested_features_and_launcher_fixes_converge() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let mut a = app(dir.path())?;
-    a.hw = ada();
-    for (file, bytes) in [
-        ("bin/dlssnr/fp8/nvngx_dlssnr.dll", b"fp8".as_slice()),
-        ("bin/dlss/nvngx_dlssg.dll", b"fg"),
-        ("bin/mfg/MFGUnlocker.dll", b"mfg"),
-    ] {
-        let path = dir.path().join(file);
-        fs::create_dir_all(path.parent().unwrap())?;
-        fs::write(path, bytes)?;
-    }
-    a.save_now("Requested pipeline", |cfg| {
-        cfg.edit_document(|doc| {
-            doc.set("graphics", "dlss_nr", LmbValue::Bool(true));
-            doc.set("graphics", "fg_backend", "dlss_streamline");
-            doc.set("graphics", "fg_multiplier", "3x");
-        });
-        Ok(())
-    })?;
+    let root = dir.path();
+    let mut a = app(root)?;
+    let request = |a: &mut AppState| {
+        a.save_now("Requested pipeline", |cfg| {
+            cfg.edit_document(|doc| {
+                doc.set("graphics", "fg_backend", "xess");
+                doc.set("graphics", "fg_multiplier", "3x");
+                doc.set("display", "hdr", LmbValue::Bool(true));
+            });
+            Ok(())
+        })
+    };
+    request(&mut a)?;
     assert!(
-        matches!(&a.pipeline.dlss5_nr.status, FeatureStatus::Blocked { reason, .. } if reason.contains("FP16"))
-    );
-    assert!(
-        matches!(&a.pipeline.frame_gen.status, FeatureStatus::Blocked { reason, .. } if reason.contains("Streamline"))
+        matches!(&a.pipeline.frame_gen.status, FeatureStatus::Blocked { reason, .. } if reason.contains("libxess_fg.dll"))
     );
     assert_eq!(a.pipeline.fg_backend, FgBackend::Off);
-    for id in ["dlss_nr", "fg"] {
+    let fix = |a: &mut AppState, id: &str| -> Result<()> {
         let i = a
             .guardrails
             .iter()
             .position(|guard| guard.id == id)
-            .unwrap();
+            .with_context(|| format!("missing guard {id}"))?;
         a.activate(GUARD + i as u32 * 4, 1, None)?;
         assert!(a.guardrails.iter().all(|guard| guard.id != id));
-    }
-    assert!(!store::load_lmb(dir.path())?.graphics.dlss_nr);
+        Ok(())
+    };
+    fix(&mut a, "fg")?;
+    assert_eq!(store::load_lmb(root)?.graphics.frame_generation, "off");
 
-    fs::create_dir_all(dir.path().join("bin/streamline"))?;
-    for leaf in [
-        "sl.interposer.dll",
-        "sl.common.dll",
-        "sl.dlss_g.dll",
-        "sl.pcl.dll",
-        "sl.reflex.dll",
-    ] {
-        fs::write(dir.path().join("bin/streamline").join(leaf), b"fixture")?;
+    fs::create_dir_all(root.join("bin/xess"))?;
+    for leaf in ["libxess_fg.dll", "libxell.dll"] {
+        fs::write(root.join("bin/xess").join(leaf), b"fixture")?;
     }
     a.hw.monitors.push(discover::MonitorInfo {
         hdr_capable: Some(false),
         ..Default::default()
     });
-    a.save_now("Streamline with blocked HDR", |cfg| {
-        cfg.edit_document(|doc| {
-            doc.set("graphics", "fg_backend", "dlss_streamline");
-            doc.set("graphics", "fg_multiplier", "3x");
-            doc.set("graphics", "mfg_unlocker", "on");
-            doc.set("display", "hdr", LmbValue::Bool(true));
-        });
-        Ok(())
-    })?;
-    assert_eq!(a.pipeline.fg_backend, FgBackend::DlssStreamline);
-    assert_eq!(a.pipeline.mfg_unlocker.effective, "on");
+    request(&mut a)?;
+    assert_eq!(a.pipeline.fg_backend, FgBackend::Xess);
     assert!(matches!(
         &a.pipeline.hdr.status,
         FeatureStatus::Blocked { .. }
     ));
-    let i = a
-        .guardrails
-        .iter()
-        .position(|guard| guard.id == "hdr")
-        .unwrap();
-    a.activate(GUARD + i as u32 * 4, 1, None)?;
+    fix(&mut a, "hdr")?;
     assert!(matches!(a.pipeline.hdr.status, FeatureStatus::Off));
-    assert_eq!(a.pipeline.fg_backend, FgBackend::DlssStreamline);
+    assert_eq!(a.pipeline.fg_backend, FgBackend::Xess);
     Ok(())
 }
 
@@ -480,16 +440,14 @@ fn shared_pipeline_blocks_requested_features_and_launcher_fixes_converge() -> Re
 fn overrides_are_resolved_and_the_row_is_read_only() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut a = app(dir.path())?;
-    a.hw = ada();
     a.save_now("Override", |cfg| {
-        cfg.overrides
-            .insert("LARP_LATENCY_MODE".into(), "ignored".into());
-        cfg.overrides.insert("LARP_REFLEX".into(), "2".into());
+        cfg.graphics.frame_generation = "off".into();
+        cfg.overrides.insert("LARP_FRAME_WARP".into(), "1".into());
         Ok(())
     })?;
-    assert_eq!(a.pipeline.latency.effective, "reflex_boost");
+    assert_eq!(a.pipeline.frame_warp.effective, "on");
     assert!(matches!(
-        a.pipeline.latency.status,
+        a.pipeline.frame_warp.status,
         FeatureStatus::OverriddenByEnv { .. }
     ));
     assert!(a.overridden(key("latency_mode")));
@@ -617,7 +575,7 @@ fn canonical_migration_backs_up_the_original_exactly_once() -> Result<()> {
         a.settings
             .get("graphics", "fg_backend")
             .and_then(LmbValue::as_str),
-        Some("dlss_streamline")
+        Some("auto")
     );
     assert_eq!(
         a.settings.get("graphics", "aim_vignette"),
@@ -637,52 +595,63 @@ fn canonical_migration_backs_up_the_original_exactly_once() -> Result<()> {
 }
 
 #[test]
-fn legacy_skodar_fg_backend_silently_migrates_to_dlss_streamline_and_is_not_in_dropdown()
--> Result<()> {
+fn retired_fg_backends_silently_become_automatic_and_leave_the_dropdown() -> Result<()> {
+    for old in ["skodar", "dlss_streamline", "dlss_ngx"] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        installation(root)?;
+        fs::write(
+            root.join("lmb.toml"),
+            format!("[graphics]\nfg_backend = \"{old}\"\nfg_multiplier = \"2x\"\n"),
+        )?;
+        let mut a = open(root)?;
+        let fg_row = key("fg_backend");
+        let choices = a.choices(fg_row);
+        assert!(
+            choices.iter().all(|(token, _)| token != old),
+            "{old} must not appear in the dropdown: {choices:?}"
+        );
+        assert_eq!(ROWS[fg_row].value(&a.settings), "auto", "{old}");
+        a.save_now("Confirm migrated fg_backend", |_| Ok(()))?;
+        let on_disk = fs::read_to_string(root.join("lmb.toml"))?;
+        assert!(!on_disk.contains(old), "{on_disk}");
+    }
+    Ok(())
+}
+
+#[test]
+fn owned_add_ons_live_on_the_launch_page_and_survive_save_and_reload() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     installation(root)?;
-    fs::write(
-        root.join("lmb.toml"),
-        "[graphics]\nfg_backend = \"skodar\"\nfg_multiplier = \"2x\"\n",
-    )?;
     let mut a = open(root)?;
-    let fg_row = key("fg_backend");
-    let choices = a.choices(fg_row);
-    assert!(
-        choices.iter().all(|(token, _)| token != "skodar"),
-        "retired skodar token must not appear in fg_backend dropdown: {choices:?}"
-    );
-    assert_eq!(
-        choices
-            .iter()
-            .filter(|(token, _)| token == "dlss_streamline")
-            .map(|(_, label)| label.as_str())
-            .collect::<Vec<_>>(),
-        ["Streamline (Skodar)"]
-    );
-    assert_eq!(
-        choices
-            .iter()
-            .filter(|(_, label)| label.to_ascii_lowercase().contains("skodar"))
-            .count(),
-        1,
-        "{choices:?}"
-    );
-    assert_eq!(ROWS[fg_row].value(&a.settings), "dlss_streamline");
-    assert_eq!(
-        store::load_lmb(root)?
-            .document()
-            .get("graphics", "fg_backend"),
-        Some(&LmbValue::from("dlss_streamline"))
-    );
-    a.save_now("Confirm migrated fg_backend", |_| Ok(()))?;
+    a.goto(Page::PreLaunch);
+    let shown = a.items();
+    for name in ["ultimate_edition", "vice_city_pack"] {
+        let row = key(name);
+        assert!(shown.contains(&Item::Row(row)), "{name}");
+        assert_eq!(ROWS[row].value(&a.settings), "off", "{name}");
+        assert!(ROWS[row].about.contains("if you bought"), "{name}");
+    }
+
+    a.set_row(key("ultimate_edition"), "on")?;
+    a.flush()?;
     let on_disk = fs::read_to_string(root.join("lmb.toml"))?;
-    assert!(
-        on_disk.contains("fg_backend = \"dlss_streamline\""),
+    let doc = LmbDoc::parse(&on_disk);
+    assert_eq!(
+        doc.get("addons", "ultimate_edition"),
+        Some(&LmbValue::Bool(true)),
         "{on_disk}"
     );
-    assert!(!on_disk.contains("skodar"), "{on_disk}");
+    assert_ne!(doc.get("addons", "vice_city_pack"), Some(&LmbValue::Bool(true)));
+
+    let mut again = open(root)?;
+    assert_eq!(ROWS[key("ultimate_edition")].value(&again.settings), "on");
+    assert_eq!(ROWS[key("vice_city_pack")].value(&again.settings), "off");
+    again.preset(0)?;
+    assert_eq!(ROWS[key("ultimate_edition")].value(&again.settings), "on");
+    let shared = larp_settings::preset_io::export_preset_toml(&again.cfg);
+    assert!(!shared.contains("ultimate_edition") && !shared.contains("[addons]"), "{shared}");
     Ok(())
 }
 
@@ -783,16 +752,16 @@ fn built_in_card_summaries_use_the_preset_quality_and_frame_generation() {
     assert_eq!(
         summaries,
         [
-            "Balanced RR · 2× FG",
+            "Balanced · 2× FG",
             "Quality · 2× FG",
             "Balanced · 2× FG",
             "Quality · 2× FG",
-            "Balanced RR · 2× FG"
+            "Balanced · 2× FG"
         ]
     );
     let mut preset = BUILTIN_PRESETS[0].clone();
     preset.settings.set("graphics", "fg_backend", "off");
-    assert_eq!(paint::preset_summary(&preset), "Balanced RR · FG off");
+    assert_eq!(paint::preset_summary(&preset), "Balanced · FG off");
 }
 
 #[test]
@@ -806,7 +775,6 @@ fn fg_camera_sits_beside_frame_generation_with_named_choices_and_saves() -> Resu
     assert_eq!(key("fg_multiplier"), key("fg_backend") + 1);
     assert_eq!(ROWS[camera].section, Section::Core);
     assert_eq!(ROWS[camera].title, "FG camera mode");
-    assert!(ROWS[key("path_tracing")].about.contains("Requires DLSS Ray Reconstruction"));
     assert_eq!(
         a.choices(camera),
         [
@@ -1113,8 +1081,6 @@ fn fg_backend_dropdown_uses_the_shared_labels_and_offers_mvfg() -> Result<()> {
         [
             ("auto", "Auto"),
             ("off", "Off"),
-            ("dlss_streamline", "Streamline (Skodar)"),
-            ("dlss_ngx", "DLSS NGX"),
             ("fsr", "FSR"),
             ("xess", "XeSS"),
             ("mvfg", "MVFG"),
@@ -1164,374 +1130,3 @@ fn mvfg_round_trips_from_the_dropdown_and_from_a_legacy_generator() -> Result<()
     Ok(())
 }
 
-fn mfg_hardware(model: &str, vendor: u32) -> discover::Hardware {
-    discover::Hardware {
-        vendor: Some(vendor),
-        gpu: Some(format!("GeForce RTX {model}")),
-        hags_enabled: Some(true),
-        is_windows_11_or_newer: true,
-        ..Default::default()
-    }
-}
-
-fn mfg_graphics_fixture(root: &Path) -> Result<AppState> {
-    installation(root)?;
-    let sl = root.join("bin/streamline");
-    fs::create_dir_all(&sl)?;
-    for dll in [
-        "sl.interposer.dll",
-        "sl.common.dll",
-        "sl.dlss_g.dll",
-        "sl.reflex.dll",
-        "sl.pcl.dll",
-        "nvngx_dlssg.dll",
-    ] {
-        fs::write(sl.join(dll), b"fixture")?;
-    }
-    open(root)
-}
-
-fn mfg_dll() -> Vec<u8> {
-    // Minimal DOS and COFF headers for the DLL validator.
-    let mut data = vec![0u8; 88];
-    data[..2].copy_from_slice(b"MZ");
-    data[0x3c..0x40].copy_from_slice(&64u32.to_le_bytes());
-    data[64..68].copy_from_slice(b"PE\0\0");
-    data[68..70].copy_from_slice(&0x8664u16.to_le_bytes());
-    data[86..88].copy_from_slice(&0x2000u16.to_le_bytes());
-    data
-}
-
-#[test]
-fn mfg_buttons_follow_supported_hardware_and_live_install_state() -> Result<()> {
-    let d = tempfile::tempdir()?;
-    let mut a = mfg_graphics_fixture(d.path())?;
-    let picked = d.path().join("winmm.dll");
-    fs::write(&picked, mfg_dll())?;
-    for (gpu, vendor, graphics, tools) in [
-        ("2080", 0x10de, true, true),
-        ("3080", 0x10de, true, true),
-        ("4090", 0x10de, false, true),
-        ("5090", 0x10de, false, false),
-        ("3080", 0x1002, false, false),
-    ] {
-        a.refresh_display(mfg_hardware(gpu, vendor))?;
-        a.goto(Page::Graphics);
-        assert_eq!(
-            a.items().contains(&Item::MfgUnlocker),
-            graphics,
-            "{gpu} Graphics"
-        );
-        frame(&mut a)?;
-        if graphics {
-            assert_eq!(click(&mut a, MFG_INSTALL)?, Action::PickMfgUnlocker);
-        }
-        a.goto(Page::Tools);
-        frame(&mut a)?;
-        assert_eq!(!parts(&a, MFG_DOWNLOAD).is_empty(), tools, "{gpu} Tools");
-    }
-    a.refresh_display(mfg_hardware("4090", 0x10de))?;
-    a.install_mfg_unlocker_file(picked)?;
-    a.goto(Page::Graphics);
-    assert!(a.items().contains(&Item::MfgUnlocker));
-    frame(&mut a)?;
-    assert!(!parts(&a, MFG_REMOVE).is_empty());
-    assert!(parts(&a, MFG_DOWNLOAD).is_empty());
-    click(&mut a, MFG_REMOVE)?;
-    a.input(Input::Key(27))?;
-    assert!(a.confirm.is_none() && a.page == Page::Graphics);
-    assert!(a.items().contains(&Item::MfgUnlocker));
-    confirm_click(&mut a, MFG_REMOVE)?;
-    assert!(!a.items().contains(&Item::MfgUnlocker));
-    Ok(())
-}
-
-#[test]
-fn mfg_manual_install_preserves_requested_values_and_refreshes_the_pipeline() -> Result<()> {
-    let d = tempfile::tempdir()?;
-    let root = d.path();
-    let mut a = mfg_graphics_fixture(root)?;
-    a.refresh_display(mfg_hardware("3080", 0x10de))?;
-    a.goto(Page::Graphics);
-    let picked = root.join("winmm.dll");
-    let rejected = root.join("wrong.dll");
-    fs::write(&picked, mfg_dll())?;
-    for (mult, mode) in [
-        ("off", "off"),
-        ("2x", "auto"),
-        ("3x", "on"),
-        ("4x", "auto"),
-        ("6x", "on"),
-    ] {
-        a.save_now("Frame generation preferences", |cfg| {
-            cfg.edit_document(|doc| {
-                doc.set("graphics", "fg_backend", "fsr");
-                doc.set("graphics", "fg_multiplier", mult);
-                doc.set("graphics", "mfg_unlocker", mode);
-            });
-            Ok(())
-        })?;
-        assert!(a.install_mfg_unlocker_file(rejected.clone()).is_err());
-        assert_eq!(saved(&a)?.graphics.frame_generation, mult);
-        assert_eq!(
-            a.settings.get("graphics", "fg_backend"),
-            Some(&LmbValue::from("fsr"))
-        );
-        assert!(!frontier::system_caps(root, &a.hw, &a.cfg).has_mfg_unlocker_dll);
-        a.install_mfg_unlocker_file(picked.clone())?;
-        let cfg = saved(&a)?;
-        assert_eq!(
-            cfg.document().get("graphics", "fg_backend"),
-            Some(&LmbValue::from("dlss_streamline"))
-        );
-        assert_eq!(
-            cfg.graphics.frame_generation,
-            if mult == "off" { "2x" } else { mult }
-        );
-        assert_eq!(cfg.graphics.mfg_unlocker, "auto");
-        assert!(frontier::system_caps(root, &a.hw, &cfg).has_mfg_unlocker_dll);
-        assert_eq!(a.pipeline.fg_backend, FgBackend::DlssStreamline);
-        assert_eq!(a.pipeline.mfg_unlocker.effective, "on");
-        assert!(a.guardrails.is_empty(), "{:?}", a.guardrails);
-        a.remove_mfg_unlocker_file()?;
-        assert_eq!(saved(&a)?.graphics.mfg_unlocker, "auto");
-        assert!(!frontier::system_caps(root, &a.hw, &a.cfg).has_mfg_unlocker_dll);
-        assert_eq!(a.pipeline.mfg_unlocker.effective, "off");
-        assert!(a.guardrails.iter().any(|guard| guard.id == "fg"));
-    }
-    Ok(())
-}
-
-#[test]
-fn mfg_download_job_verifies_and_installs_offline_then_refreshes_settings() -> Result<()> {
-    use sha2::{Digest, Sha256};
-    use std::io::{Cursor, Write};
-    use std::sync::mpsc;
-    struct Mock {
-        bytes: Vec<u8>,
-        resume: mpsc::Receiver<()>,
-    }
-    impl updater::HttpClient for Mock {
-        fn get_bytes(&self, url: &str, max_bytes: usize) -> Result<Vec<u8>> {
-            assert_eq!(url, mfg_unlocker::RELEASE.url);
-            assert!(self.bytes.len() <= max_bytes);
-            self.resume.recv_timeout(Duration::from_secs(5))?;
-            Ok(self.bytes.clone())
-        }
-    }
-    let d = tempfile::tempdir()?;
-    let root = d.path();
-    let mut a = mfg_graphics_fixture(root)?;
-    a.refresh_display(mfg_hardware("2080", 0x10de))?;
-    a.goto(Page::Graphics);
-    a.save_now("Disable frame generation", |cfg| {
-        cfg.edit_document(|doc| {
-            doc.set("graphics", "fg_multiplier", "off");
-            doc.set("graphics", "mfg_unlocker", "off");
-        });
-        Ok(())
-    })?;
-    let dll = mfg_dll();
-    let dll_sha256 = format!("{:x}", Sha256::digest(&dll));
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    zip.start_file("MFGUnlocker.dll", zip::write::SimpleFileOptions::default())?;
-    zip.write_all(&dll)?;
-    let zip = zip.finish()?.into_inner();
-    let archive_sha256 = format!("{:x}", Sha256::digest(&zip));
-    let (resume, pause) = mpsc::channel();
-    a.download_mfg_unlocker(move || {
-        mfg_unlocker::MfgRelease {
-            url: mfg_unlocker::RELEASE.url,
-            archive_sha256: &archive_sha256,
-            dll_sha256: &dll_sha256,
-        }
-        .download(&Mock {
-            bytes: zip,
-            resume: pause,
-        })
-    })?;
-    assert!(a.busy());
-    assert!(a.activate(PLAY, 1, None).is_err());
-    assert!(a.activate(MFG_INSTALL, 1, None).is_err());
-    assert!(a.activate(MFG_DOWNLOAD, 1, None).is_err());
-    assert!(!root.join("bin/mfg/MFGUnlocker.dll").exists());
-    let mut close = CloseGate::default();
-    assert!(!close.request(&mut a, Action::Quit, |_| Ok(())));
-    resume.send(())?;
-    assert_eq!(smoke::wait(&mut a)?, Action::None);
-    let cfg = saved(&a)?;
-    assert_eq!(cfg.graphics.frame_generation, "2x");
-    assert_eq!(cfg.graphics.mfg_unlocker, "auto");
-    assert_eq!(a.pipeline.fg_backend, FgBackend::DlssStreamline);
-    assert_eq!(a.pipeline.mfg_unlocker.effective, "on");
-    assert!(a.guardrails.is_empty(), "{:?}", a.guardrails);
-    assert_eq!(fs::read(root.join("bin/mfg/MFGUnlocker.dll"))?, dll);
-    assert_eq!(
-        fs::read(root.join("RTX40MFG-UI.ini"))?,
-        b"[Overlay]\r\nFirstLaunchMenuShown=1\r\n"
-    );
-    assert!(close.settle(&mut a, |_| Ok(())));
-    Ok(())
-}
-
-fn sm86_archive() -> (Vec<u8>, String, Vec<(String, String)>) {
-    use sha2::{Digest, Sha256};
-    use std::io::{Cursor, Write};
-    let sha = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
-    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let mut files = Vec::new();
-    for (name, _) in sm86_fg::RELEASE.files {
-        let bytes = if name.ends_with(".dll") { mfg_dll() } else { b"[General]\r\n".to_vec() };
-        zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
-        zip.write_all(&bytes).unwrap();
-        files.push((name.to_string(), sha(&bytes)));
-    }
-    let zip = zip.finish().unwrap().into_inner();
-    let archive_sha256 = sha(&zip);
-    (zip, archive_sha256, files)
-}
-
-fn stage_sm86_fixture(a: &mut AppState) -> Result<()> {
-    let (zip, archive_sha256, files) = sm86_archive();
-    let picked = a.root.join("picked-sm86.zip");
-    fs::write(&picked, zip)?;
-    a.stage_sm86(move |root, cancel, progress| {
-        let files: Vec<_> = files.iter().map(|(n, h)| (n.as_str(), h.as_str())).collect();
-        sm86_fg::Sm86Release { url: "", archive_sha256: &archive_sha256, files: &files }
-            .stage_zip(root, &picked, cancel, progress)
-    })
-}
-
-fn graphics_text<'a>(a: &'a AppState, key: &str) -> Option<&'a str> {
-    a.settings.get("graphics", key).and_then(LmbValue::as_str)
-}
-
-#[test]
-fn sm86_buttons_show_on_every_rtx_card_and_only_there() -> Result<()> {
-    let d = tempfile::tempdir()?;
-    let mut a = mfg_graphics_fixture(d.path())?;
-    for (gpu, vendor, visible) in [
-        ("2080", 0x10de, true),
-        ("3080", 0x10de, true),
-        ("4090", 0x10de, true),
-        ("5090", 0x10de, true),
-        ("3080", 0x1002, false),
-    ] {
-        a.refresh_display(mfg_hardware(gpu, vendor))?;
-        a.goto(Page::Graphics);
-        assert_eq!(a.items().contains(&Item::Sm86Fg), visible, "{gpu}");
-        frame(&mut a)?;
-        assert_eq!(!parts(&a, SM86_DOWNLOAD).is_empty(), visible, "{gpu}");
-        assert!(parts(&a, SM86_REMOVE).is_empty() && parts(&a, SM86_TOGGLE).is_empty());
-        if visible {
-            assert_eq!(click(&mut a, SM86_INSTALL)?, Action::PickSm86Fg);
-        } else {
-            assert!(a.activate(SM86_DOWNLOAD, 1, None).is_err());
-            assert!(a.install_sm86_file("any.zip".into()).is_err());
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn sm86_install_toggles_and_removal_drive_the_saved_settings() -> Result<()> {
-    let d = tempfile::tempdir()?;
-    let root = d.path();
-    let mut a = mfg_graphics_fixture(root)?;
-    a.refresh_display(mfg_hardware("3080", 0x10de))?;
-    a.goto(Page::Graphics);
-    assert!(graphics_text(&a, "sm86_fg").is_none_or(|value| value == "off"));
-    stage_sm86_fixture(&mut a)?;
-    assert!(a.busy() && a.activate(SM86_DOWNLOAD, 1, None).is_err());
-    assert_eq!(smoke::wait(&mut a)?, Action::None);
-    assert!(sm86_fg::is_installed(root));
-    let document = saved(&a)?.document();
-    let text = |key| document.get("graphics", key).and_then(LmbValue::as_str);
-    assert_eq!(text("sm86_fg"), Some("on"));
-    assert_eq!(text("fg_backend"), Some("dlss_streamline"));
-    assert_eq!(text("fg_multiplier"), Some("2x"));
-    assert_eq!(a.pipeline.sm86_fg.effective, "on");
-    assert_eq!(a.pipeline.mfg_unlocker.effective, "off");
-    assert!(a.guardrails.is_empty(), "{:?}", a.guardrails);
-
-    frame(&mut a)?;
-    assert!(parts(&a, SM86_DOWNLOAD).is_empty());
-    click(&mut a, SM86_ENGINE)?;
-    assert_eq!(graphics_text(&a, "sm86_fg_engine"), Some("dlss"));
-    click(&mut a, SM86_ENGINE)?;
-    assert_eq!(graphics_text(&a, "sm86_fg_engine"), Some("xess"));
-    click(&mut a, SM86_HUD)?;
-    assert_eq!(a.settings.get("graphics", "sm86_fg_hud"), Some(&LmbValue::Bool(true)));
-    click(&mut a, SM86_TOGGLE)?;
-    assert_eq!(graphics_text(&a, "sm86_fg"), Some("off"));
-    assert_eq!(a.pipeline.sm86_fg.effective, "off");
-    assert!(sm86_fg::is_installed(root));
-    click(&mut a, SM86_TOGGLE)?;
-    assert_eq!(a.pipeline.sm86_fg.effective, "on");
-
-    confirm_click(&mut a, SM86_REMOVE)?;
-    assert!(!root.join("bin/sm86").exists());
-    let document = saved(&a)?.document();
-    assert_eq!(document.get("graphics", "sm86_fg").and_then(LmbValue::as_str), Some("off"));
-    frame(&mut a)?;
-    assert!(!parts(&a, SM86_DOWNLOAD).is_empty() && parts(&a, SM86_REMOVE).is_empty());
-    Ok(())
-}
-
-#[test]
-fn a_wrong_or_canceled_sm86_archive_changes_nothing() -> Result<()> {
-    let d = tempfile::tempdir()?;
-    let root = d.path();
-    let mut a = mfg_graphics_fixture(root)?;
-    a.refresh_display(mfg_hardware("5090", 0x10de))?;
-    a.goto(Page::Graphics);
-    let before = a.settings.clone();
-    let picked = root.join("wrong.zip");
-    fs::write(&picked, sm86_archive().0)?;
-    a.install_sm86_file(picked)?;
-    let error = smoke::wait(&mut a).unwrap_err();
-    assert!(format!("{error:#}").contains("SHA-256"), "{error:#}");
-    assert!(!root.join("bin/sm86").exists() && !a.busy());
-    assert_eq!(a.settings, before);
-
-    let (resume, pause) = std::sync::mpsc::channel::<()>();
-    a.stage_sm86(move |root, cancel, progress| {
-        pause.recv_timeout(Duration::from_secs(5))?;
-        sm86_fg::RELEASE.stage_zip(root, &root.join("wrong.zip"), cancel, progress)
-    })?;
-    assert!(a.cancel_update());
-    resume.send(())?;
-    let _ = smoke::wait(&mut a);
-    assert!(!root.join("bin/sm86").exists() && !a.busy());
-    assert_eq!(a.settings, before);
-    Ok(())
-}
-
-#[test]
-fn sm86_and_mfg_unlocker_replace_each_other_and_explain_missing_streamline() -> Result<()> {
-    let d = tempfile::tempdir()?;
-    let root = d.path();
-    let mut a = mfg_graphics_fixture(root)?;
-    a.refresh_display(mfg_hardware("3080", 0x10de))?;
-    a.goto(Page::Graphics);
-    let picked = root.join("winmm.dll");
-    fs::write(&picked, mfg_dll())?;
-    a.install_mfg_unlocker_file(picked.clone())?;
-    assert_eq!(a.pipeline.mfg_unlocker.effective, "on");
-    stage_sm86_fixture(&mut a)?;
-    smoke::wait(&mut a)?;
-    assert_eq!(a.pipeline.sm86_fg.effective, "on");
-    assert_eq!(a.pipeline.mfg_unlocker.effective, "off");
-    a.install_mfg_unlocker_file(picked)?;
-    assert_eq!(graphics_text(&a, "sm86_fg"), Some("off"));
-    assert_eq!(a.pipeline.mfg_unlocker.effective, "on");
-    assert!(a.message.contains("SM86 frame generation turned off"), "{}", a.message);
-
-    a.activate(SM86_TOGGLE, 1, None)?;
-    fs::remove_file(root.join("bin/streamline/sl.pcl.dll"))?;
-    a.recheck();
-    let guard = a.guardrails.iter().position(|guard| guard.id == "sm86_fg").unwrap();
-    assert!(a.guardrails[guard].detail.contains("bin/streamline"));
-    assert!(a.items().windows(2).any(|pair| pair == [Item::Sm86Fg, Item::Guard(guard)]));
-    Ok(())
-}

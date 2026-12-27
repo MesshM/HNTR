@@ -358,22 +358,18 @@ mod cpu_features;
 pub mod discover;
 pub mod large_pages;
 pub mod launch;
-pub mod mfg_unlocker;
 pub mod migrate;
 pub mod mods;
 pub mod native_preflight;
 pub mod native_setup;
-pub mod nv_heap;
+pub mod host;
 pub mod pagefile;
 pub mod preflight;
 pub mod preset_library;
 pub mod report;
 pub mod saves;
-pub mod sm86_fg;
 pub mod steam_shortcut;
 pub mod updater;
-
-mod nvidia;
 
 /// Return the active launcher executable path under `root`, supporting renamed binaries
 /// (e.g. `Play the Game.exe`) while falling back to `root/larp-launcher.exe` when running

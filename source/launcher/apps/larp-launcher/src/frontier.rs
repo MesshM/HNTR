@@ -1,16 +1,8 @@
 //! Pure Frontier & v0.7.0 `lmb.toml` environment projection, smart guardrails,
 //! resolution clamping, and dynamic cache path management. Never mutates owner files.
 mod pipeline;
-mod v06;
 use super::*;
-use larp_settings::{
-    Value,
-    conflicts::solve_mode,
-    legacy::{self, Legacy},
-    lmb_config::LmbConfig,
-    resolve::{Layers, resolve},
-    store::Ini,
-};
+use larp_settings::{lmb_config::LmbConfig, store::Ini};
 pub use pipeline::{
     effective_pipeline, override_for, pipeline_features, pipeline_intent, system_caps,
 };
@@ -37,23 +29,11 @@ pub const RESOLUTION_WHITELIST: &[&str] = &[
     "5120x2160",
 ];
 
-pub const HEATWAVE_PIPELINES: [&str; 3] =
-    ["0ae87df57872cddb", "a9f81cb27f8acf70", "731a39171b568298"];
-
 #[derive(Default)]
 pub struct Host {
-    pub logical: usize,
-    pub intel_hybrid: bool,
-    pub p_cores: usize,
-    pub p_lps: usize,
-    pub lpe_cores: usize,
-    pub ram: u64,
-    pub free: Option<u64>,
     pub gpu: discover::Hardware,
     pub inherited: Map<String>,
     pub local: Option<PathBuf>,
-    pub series_s: bool,
-    pub unlocked: bool,
 }
 impl Host {
     fn environment() -> Self {
@@ -74,312 +54,12 @@ impl Host {
             ..Default::default()
         }
     }
-    pub fn probe(root: &Path, series_s: bool, gpu: discover::Hardware) -> Self {
-        let topo = hybrid_topology_probe();
+    pub fn probe(gpu: discover::Hardware) -> Self {
         Self {
-            logical: std::thread::available_parallelism()
-                .map(usize::from)
-                .unwrap_or(0),
-            intel_hybrid: topo.intel_hybrid,
-            p_cores: topo.p_cores,
-            p_lps: topo.p_lps,
-            lpe_cores: topo.lpe_cores,
-            ram: gpu.ram_mib,
-            free: fs2::available_space(root).ok().map(|b| b >> 30),
             gpu,
-            series_s,
-            unlocked: root.join("bin/dlss-unlocked").is_dir(),
             ..Self::environment()
         }
     }
-}
-
-fn intel_identifier(id: &str) -> bool {
-    static INTEL: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\bGenuineIntel$").unwrap());
-    INTEL.is_match(id)
-}
-
-fn mixed_classes(classes: &[u8]) -> bool {
-    classes.windows(2).any(|pair| pair[0] != pair[1])
-}
-
-pub(crate) fn intel_hybrid() -> bool {
-    std::env::var("PROCESSOR_IDENTIFIER").is_ok_and(|id| intel_identifier(&id))
-        && mixed_classes(&efficiency_classes())
-}
-
-#[cfg(any(windows, test))]
-fn parse_classes(mut bytes: &[u8]) -> Vec<u8> {
-    let mut classes = Vec::new();
-    while !bytes.is_empty() {
-        if bytes.len() <= 9 || bytes[..4] != [0; 4] {
-            return Vec::new();
-        }
-        let size = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
-        if size <= 9 || size > bytes.len() {
-            return Vec::new();
-        }
-        classes.push(bytes[9]);
-        bytes = &bytes[size..];
-    }
-    classes
-}
-
-#[cfg(not(windows))]
-fn efficiency_classes() -> Vec<u8> {
-    Vec::new()
-}
-#[cfg(windows)]
-fn efficiency_classes() -> Vec<u8> {
-    use windows::Win32::System::SystemInformation::*;
-    unsafe {
-        let mut n = 0;
-        let _ = GetLogicalProcessorInformationEx(RelationProcessorCore, None, &mut n);
-        if n == 0 || n > 1 << 20 {
-            return Vec::new();
-        }
-        let mut data = vec![0u64; (n as usize).div_ceil(8)];
-        if GetLogicalProcessorInformationEx(
-            RelationProcessorCore,
-            Some(data.as_mut_ptr().cast()),
-            &mut n,
-        )
-        .is_err()
-            || n as usize > size_of_val(data.as_slice())
-        {
-            return Vec::new();
-        }
-        parse_classes(std::slice::from_raw_parts(
-            data.as_ptr().cast::<u8>(),
-            n as usize,
-        ))
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct HybridProbe {
-    pub intel_hybrid: bool,
-    pub p_cores: usize,
-    pub p_lps: usize,
-    pub lpe_cores: usize,
-}
-
-#[cfg(any(windows, test))]
-fn classify_hybrid_cores(cores: &[(u8, u64)], l3_masks: &[u64]) -> HybridProbe {
-    let classes: Vec<u8> = cores.iter().map(|&(c, _)| c).collect();
-    if !mixed_classes(&classes) {
-        return HybridProbe::default();
-    }
-    let max_class = classes.into_iter().max().unwrap_or(0);
-    let mut p_cores = 0usize;
-    let mut p_lps = 0usize;
-    let mut p_mask = 0u64;
-    for &(class, mask) in cores {
-        if class == max_class {
-            p_cores += 1;
-            p_lps += mask.count_ones() as usize;
-            p_mask |= mask;
-        }
-    }
-    let p_l3_mask = l3_masks
-        .iter()
-        .copied()
-        .filter(|&m| (m & p_mask) != 0)
-        .fold(0u64, |acc, m| acc | m);
-    let lpe_cores = if p_l3_mask == 0 {
-        0
-    } else {
-        cores
-            .iter()
-            .filter(|&&(class, mask)| class < max_class && mask != 0 && (mask & p_l3_mask) == 0)
-            .count()
-    };
-    HybridProbe {
-        intel_hybrid: true,
-        p_cores,
-        p_lps,
-        lpe_cores,
-    }
-}
-
-#[cfg(not(windows))]
-fn hybrid_topology_probe() -> HybridProbe {
-    HybridProbe::default()
-}
-
-#[cfg(windows)]
-fn hybrid_topology_probe() -> HybridProbe {
-    use windows::Win32::System::SystemInformation::*;
-    if !std::env::var("PROCESSOR_IDENTIFIER").is_ok_and(|id| intel_identifier(&id)) {
-        return HybridProbe::default();
-    }
-    let query = |rel: LOGICAL_PROCESSOR_RELATIONSHIP| -> Vec<u8> {
-        unsafe {
-            let mut n = 0;
-            let _ = GetLogicalProcessorInformationEx(rel, None, &mut n);
-            if n == 0 || n > 1 << 20 {
-                return Vec::new();
-            }
-            let mut data = vec![0u64; (n as usize).div_ceil(8)];
-            if GetLogicalProcessorInformationEx(rel, Some(data.as_mut_ptr().cast()), &mut n)
-                .is_err()
-            {
-                return Vec::new();
-            }
-            std::slice::from_raw_parts(data.as_ptr().cast::<u8>(), n as usize).to_vec()
-        }
-    };
-    let core_bytes = query(RelationProcessorCore);
-    let mut cores = Vec::new();
-    let mut b = core_bytes.as_slice();
-    while b.len() >= 48 {
-        let rel = u32::from_le_bytes(b[0..4].try_into().unwrap());
-        let size = u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize;
-        if rel != 0 || size < 48 || size > b.len() {
-            break;
-        }
-        let eff_class = b[9];
-        let group_count = u16::from_le_bytes(b[30..32].try_into().unwrap()) as usize;
-        let mut mask = 0u64;
-        if group_count >= 1 && size >= 48 {
-            let group = u16::from_le_bytes(b[40..42].try_into().unwrap());
-            if group == 0 {
-                mask = u64::from_le_bytes(b[32..40].try_into().unwrap());
-            }
-        }
-        cores.push((eff_class, mask));
-        b = &b[size..];
-    }
-    let cache_bytes = query(RelationCache);
-    let mut l3_masks = Vec::new();
-    let mut cb = cache_bytes.as_slice();
-    while cb.len() >= 56 {
-        let rel = u32::from_le_bytes(cb[0..4].try_into().unwrap());
-        let size = u32::from_le_bytes(cb[4..8].try_into().unwrap()) as usize;
-        if rel != 2 || size < 56 || size > cb.len() {
-            break;
-        }
-        let level = cb[8];
-        if level == 3 {
-            let group = u16::from_le_bytes(cb[48..50].try_into().unwrap());
-            if group == 0 {
-                let mask = u64::from_le_bytes(cb[40..48].try_into().unwrap());
-                if mask != 0 {
-                    l3_masks.push(mask);
-                }
-            }
-        }
-        cb = &cb[size..];
-    }
-    let probe = classify_hybrid_cores(&cores, &l3_masks);
-    if probe.intel_hybrid {
-        probe
-    } else {
-        HybridProbe {
-            intel_hybrid: intel_hybrid(),
-            ..Default::default()
-        }
-    }
-}
-
-pub(crate) fn launch_options(ini: &Ini) -> Map<String> {
-    let mut options = ini.values("");
-    let mut effective = "fast";
-    let mut declared = "";
-    for line in ini.text().split(['\n', '\r']) {
-        if let Some((key, value)) = line.split([';', '#']).next().unwrap().split_once('=')
-            && key.trim().eq_ignore_ascii_case("cpu_cores")
-        {
-            declared = value.trim();
-            if ["title", "free", "no-lpe", "fast"]
-                .iter()
-                .any(|v| declared.eq_ignore_ascii_case(v))
-            {
-                effective = declared;
-            }
-        }
-    }
-    let cores = if effective.eq_ignore_ascii_case("fast") {
-        declared
-    } else {
-        effective
-    };
-    if !cores.is_empty() || options.contains_key("cpu_cores") {
-        options.insert("cpu_cores".into(), cores.to_ascii_lowercase());
-    }
-    options
-}
-
-pub(crate) fn core_placement(
-    opt: &Map<String>,
-    env: &Map<String>,
-    out: &mut Map<String>,
-    hybrid: bool,
-) {
-    core_placement_with_lpe(opt, env, out, hybrid, 0);
-}
-
-pub(crate) fn core_placement_with_lpe(
-    opt: &Map<String>,
-    env: &Map<String>,
-    out: &mut Map<String>,
-    hybrid: bool,
-    lpe_cores: usize,
-) {
-    const KEY: &str = "LARP_CORES";
-    if env.contains_key(KEY) {
-        return;
-    }
-    let raw = opt.get("cpu_cores").map_or("", |v| v.trim());
-    match raw.to_ascii_lowercase().as_str() {
-        value @ ("title" | "free" | "no-lpe") => {
-            out.insert(KEY.into(), value.into());
-        }
-        "" | "default" | "fast" if hybrid && lpe_cores == 0 => {
-            out.entry(KEY.into()).or_insert_with(|| "free".into());
-        }
-        _ => {}
-    }
-}
-
-pub const LOW_RAM: [(&str, &str); 8] = [
-    ("LARP_PREWARM_TIER", "essential"),
-    ("LARP_KEEP_DRAWN_PIPELINES", "1"),
-    ("LARP_KEEP_LASTING_PIPELINES", "0"),
-    ("LARP_SHED_DXIL", "1"),
-    ("LARP_INFLATE_CACHE_MB", "0"),
-    ("LARP_TEX_UPLOAD_BOUND_MB", "64"),
-    ("LARP_COPY_SLABS_MB", "64"),
-    ("LARP_WC_KEEP", "16"),
-];
-pub const MEMORY_VARS: [&str; 9] = [
-    "LARP_PREWARM_TIER",
-    "LARP_KEEP_DRAWN_PIPELINES",
-    "LARP_KEEP_LASTING_PIPELINES",
-    "LARP_SHED_DXIL",
-    "LARP_INFLATE_CACHE_MB",
-    "LARP_TEX_UPLOAD_BOUND_MB",
-    "LARP_COPY_SLABS_MB",
-    "LARP_WC_KEEP",
-    "MIMALLOC_PURGE_DELAY",
-];
-pub fn memory_summary(low_ram: bool, vars: &Map<String>) -> String {
-    let values = MEMORY_VARS
-        .iter()
-        .map(|k| {
-            let v = vars
-                .get(*k)
-                .filter(|v| !v.is_empty())
-                .map_or("engine default", String::as_str);
-            format!("{k}={v}")
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "memory mode: {} ({values})",
-        if low_ram { "Low RAM" } else { "Auto" }
-    )
 }
 
 /// Parse legacy `env.ini` stripping `#` and `;` comments outside quotes and outer quotes.
@@ -394,33 +74,6 @@ pub fn env_file(root: &Path) -> Result<Map<String>> {
         return Ok(Map::new());
     }
     Ok(overrides(&Ini::decode(&read(&p, 4 << 20)?)?))
-}
-
-fn workers(h: &Host, auto: &str) -> usize {
-    if auto == "off" {
-        8
-    } else if h.intel_hybrid && h.p_cores > 0 {
-        // Size from P-cores / P-LPs so 6P hybrids (12600K/13600K/14600KF/185H/285H)
-        // and 8P no-HT Arrow Lake (265K/275HX/285K) avoid E-core / LP-E barrier stragglers.
-        if h.p_cores <= 6 {
-            5
-        } else if h.p_cores >= 10 || (h.p_cores >= 8 && h.p_lps >= 16) {
-            8
-        } else {
-            6
-        }
-    } else {
-        match h.logical {
-            0..=12 => 5,
-            13..=15 => 6,
-            _ => 8,
-        }
-    }
-}
-
-/// `rr_mode = default` follows `upscaler_mode` in the engine; never force `balanced` (#147).
-pub fn needs_rr_default(_upscaler: &str, _game: &Map<String>) -> bool {
-    false
 }
 
 pub fn parse_resolution(s: &str) -> Option<(u32, u32)> {
@@ -500,349 +153,8 @@ fn display_resolution(choice: &str, screen: Option<&str>, series_s: bool) -> Opt
     }
 }
 
-fn resolution(
-    choice: &str,
-    screen: Option<&str>,
-    series_s: bool,
-) -> (Option<String>, Option<String>) {
-    let clamped = display_resolution(choice, screen, series_s);
-    let listed = matches!(
-        clamped.as_deref(),
-        Some("3840x2160" | "2560x1440" | "1920x1080" | "1664x936" | "1280x720")
-    );
-    if listed {
-        (None, clamped)
-    } else if series_s {
-        (None, None)
-    } else {
-        (clamped, None)
-    }
-}
-
-pub(crate) fn game_seeds(
-    choice: &str,
-    screen: Option<&str>,
-    game: &Map<String>,
-    vars: &Map<String>,
-) -> Map<String> {
-    let mut seeds = Map::new();
-    if let (_, Some(size)) = resolution(choice, screen, false)
-        && game
-            .get("resolution")
-            .is_none_or(|v| v.trim().is_empty() || v.trim().eq_ignore_ascii_case("default"))
-    {
-        seeds.insert("resolution".into(), size);
-    }
-    let upscaler = vars
-        .get("LARP_UPSCALER")
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| game.get("upscaler"));
-    if upscaler.is_some_and(|v| needs_rr_default(v, game)) {
-        seeds.insert("rr_mode".into(), "balanced".into());
-    }
-    seeds
-}
-
-pub fn xess_ready(root: &Path) -> bool {
-    ["libxess_fg.dll", "libxell.dll"]
-        .iter()
-        .all(|name| root.join("bin/xess").join(name).is_file())
-}
-
-pub fn streamline_ready(root: &Path) -> bool {
-    v06::streamline(root, &Map::new())
-}
-
-pub fn dlss_nr_ready(root: &Path, build: &str, hw: &discover::Hardware) -> bool {
-    v06::find_dlss_nr_dir(root, build, hw).is_some()
-}
-
 pub fn custom_rate(v: &str) -> bool {
     v.bytes().all(|b| b.is_ascii_digit()) && v.parse::<u16>().is_ok_and(|n| (1..=1000).contains(&n))
-}
-
-pub(crate) fn legacy_nr_fraction(raw: &str) -> Option<f32> {
-    let raw = raw.trim();
-    let value: f32 = raw.trim_end_matches('%').parse().ok()?;
-    if !(0.0..=100.0).contains(&value) {
-        return None;
-    }
-    Some(if value > 1.0 || raw.ends_with('%') {
-        value / 100.0
-    } else {
-        value
-    })
-}
-
-pub fn validated(l: &Legacy, opt: &Map<String>) -> Result<Map<String>> {
-    let mut o = Map::new();
-    for (k, [default, pattern]) in &l.plan.options {
-        let mut v = default.clone();
-        if let Some(raw) = opt.get(k) {
-            let mut raw = raw.to_ascii_lowercase();
-            if matches!(
-                k.as_str(),
-                "dlss_nr_intensity" | "dlss_nr_structure" | "dlss_nr_tone" | "dlss_nr_skin"
-            ) && let Some(fraction) = legacy_nr_fraction(&raw)
-            {
-                raw = fraction.to_string();
-            }
-            if regex::Regex::new(pattern)
-                .with_context(|| format!("option {k}"))?
-                .is_match(&raw)
-            {
-                v = raw
-            }
-        }
-        o.insert(k.clone(), v);
-    }
-    Ok(o)
-}
-
-fn warp_backend<'a>(o: &'a Map<String>, opt: &Map<String>) -> &'a str {
-    if o["frame_warp"] == "on" {
-        "native"
-    } else if opt.contains_key("frame_warp") {
-        "off"
-    } else if o["reflex2"] == "on" {
-        "native"
-    } else {
-        &o["reflex2"]
-    }
-}
-
-fn live_xess(xess: bool, warp: &str, env: &Map<String>) -> bool {
-    xess && env.get("LARP_XESS_FG").map_or_else(
-        || {
-            !env.get("LARP_FRAME_WARP")
-                .map_or_else(|| warp != "off", |v| v06::warp_enabled(v))
-        },
-        |v| matches!(v.trim(), "2" | "3" | "4"),
-    )
-}
-
-/// Populate all hardware, install, display, and runtime facts for conflict solving & UI inspection.
-pub fn build_facts(
-    root: &Path,
-    gpu: &discover::Hardware,
-    monitor_sel: &str,
-    xefg: bool,
-    mfg_verified: bool,
-    mfg_installed: bool,
-) -> Map<Value> {
-    let mut facts = Map::new();
-    let is_rtx50 = v06::rtx50(gpu);
-    let vendor = gpu.vendor_name();
-    let arch = gpu.arch_name();
-    let vram = gpu.dedicated_mib.unwrap_or(0) as u64;
-    let sr_dir = root.join("bin/shader-replace");
-    let sr_installed = holds_dxil(&sr_dir);
-    let sl_installed = streamline_ready(root);
-    let xess_installed = xess_ready(root);
-    let dlss_nr_installed = dlss_nr_ready(root, "auto", gpu);
-    let hdr_capable = gpu.selected_hdr_capable(monitor_sel).unwrap_or(false);
-
-    facts.insert("rtx50".into(), is_rtx50.into());
-    facts.insert("unlock_verified".into(), mfg_verified.into());
-    facts.insert("xefg".into(), xefg.into());
-    if let Some(hz) = gpu.selected_refresh(monitor_sel) {
-        facts.insert("hz".into(), hz.into());
-    }
-    facts.insert("vram_mib".into(), vram.into());
-    facts.insert("gpu_vendor".into(), vendor.into());
-    facts.insert("gpu_arch".into(), arch.into());
-    if let Some(drv) = &gpu.driver_version {
-        facts.insert("driver_version".into(), drv.clone().into());
-    }
-    facts.insert("streamline_installed".into(), sl_installed.into());
-    facts.insert("xess_installed".into(), xess_installed.into());
-    facts.insert("dlss_nr_installed".into(), dlss_nr_installed.into());
-    facts.insert("mfg_unlocker_installed".into(), mfg_installed.into());
-    facts.insert("shader_replace_installed".into(), sr_installed.into());
-    facts.insert("hdr_capable".into(), hdr_capable.into());
-    facts.insert("ram_mib".into(), gpu.ram_mib.into());
-    if let Some(pf) = gpu.pagefile_mib {
-        facts.insert("pagefile_mib".into(), pf.into());
-    }
-    if let Some(hags) = gpu.hags_enabled {
-        facts.insert("hags_enabled".into(), hags.into());
-    }
-    facts
-}
-
-fn facts(
-    root: &Path,
-    gpu: &discover::Hardware,
-    monitor_sel: &str,
-    xefg: bool,
-    mfg: &v06::Mfg,
-) -> Map<Value> {
-    build_facts(root, gpu, monitor_sel, xefg, mfg.verified, mfg.installed)
-}
-
-fn is_skodar_selected(game: &Map<String>, env: &Map<String>) -> bool {
-    env.get("LARP_FRAME_GENERATOR")
-        .map(String::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| game.get("frame_generator").map(String::as_str))
-        .is_some_and(|s| s.trim().eq_ignore_ascii_case("skodar"))
-}
-
-pub fn preview(
-    root: &Path,
-    l: &Legacy,
-    opt: &Map<String>,
-    game: &Map<String>,
-    env: &Map<String>,
-    gpu: &discover::Hardware,
-) -> Result<(larp_settings::conflicts::Preview, Option<&'static str>)> {
-    let o = validated(l, opt)?;
-    let skodar = is_skodar_selected(game, env);
-    let warp_on = warp_backend(&o, opt) != "off"
-        || env
-            .get("LARP_FRAME_WARP")
-            .is_some_and(|v| v06::warp_enabled(v));
-    let mfg = v06::Mfg::detect_with_context(
-        root,
-        &o["mfg_unlocker"],
-        env,
-        &Host {
-            gpu: gpu.clone(),
-            ..Host::environment()
-        },
-        skodar,
-        warp_on,
-    );
-    let xess = o["xess_fg"] != "off" && xess_ready(root);
-    let monitor_sel = opt.get("monitor").map(String::as_str).unwrap_or("primary");
-    let facts = facts(
-        root,
-        gpu,
-        monitor_sel,
-        live_xess(xess, warp_backend(&o, opt), env),
-        &mfg,
-    );
-    let (preview, _) = solve(l, &o, game, env, &facts)?;
-    let notice = if preview.findings.iter().any(|id| id == "fg.unlock") {
-        Some(if facts["rtx50"] == true {
-            "RTX 50 cards have built-in multi frame generation. Turn off MFG Unlocker."
-        } else {
-            "MFG Unlocker needs an installed DLL. Check the path or turn it off."
-        })
-    } else if mfg.dual {
-        Some(v06::DUAL_WARNING)
-    } else {
-        None
-    };
-    Ok((preview, notice))
-}
-
-fn solve(
-    l: &Legacy,
-    o: &Map<String>,
-    game: &Map<String>,
-    env: &Map<String>,
-    facts: &Map<Value>,
-) -> Result<(larp_settings::conflicts::Preview, Vec<String>)> {
-    let mut warnings = vec![];
-    let mut layers = Layers::default();
-    for s in &l.catalog.settings {
-        let source = if s.owner == "game" { game } else { o };
-        if let Some(v) = source.get(&s.key) {
-            let v = Value::String(v.to_ascii_lowercase());
-            if s.domain.accepts(&v) {
-                layers.owner.insert(s.key.clone(), v);
-            } else if s.key == "frame_rate" {
-                ensure!(custom_rate(v.as_str().unwrap()), "invalid frame_rate")
-            }
-        }
-        if let Some(v) = s.env.as_ref().and_then(|k| env.get(k)) {
-            let saved = match (s.key.as_str(), v.as_str()) {
-                ("streamline", "native") => "off",
-                ("streamline", "streamline") => "on",
-                (_, "1") if s.codec == "one_zero" => "on",
-                (_, "0") if s.codec == "one_zero" => "off",
-                _ => v,
-            };
-            let val = Value::String(saved.to_ascii_lowercase());
-            if s.domain.accepts(&val) {
-                layers.env_ini.insert(s.key.clone(), val);
-            }
-        }
-    }
-    // Filter extended v0.7 metadata facts to those declared in the catalog schema
-    // before passing into the strict v0.6 conflict resolver.
-    let catalog_facts: Map<Value> = facts
-        .iter()
-        .filter(|(k, _)| l.catalog.facts.contains_key(*k))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    // Note: Do NOT suppress `fg.warp` by forcibly overwriting `streamline = off` before solve()!
-    // Expose the real conflict whenever Frame Warp + Streamline/FG is active.
-    let resolved = resolve(&l.catalog, &layers, &catalog_facts)?;
-    let mut rules = l.rules.clone();
-    if !catalog_facts.contains_key("supported") && !catalog_facts.contains_key("max_multiplier") {
-        rules.rules.retain(|r| r.id != "fg.hardware");
-        if matches!(
-            resolved.effective["frame_generation"].as_str(),
-            Some("2x" | "3x" | "4x" | "5x" | "6x")
-        ) {
-            warnings.push("fg.hardware unknown".into())
-        }
-    }
-    let preview = solve_mode(
-        &l.catalog,
-        &rules,
-        &resolved.effective,
-        &catalog_facts,
-        &resolved.pins,
-        true,
-    )?;
-    Ok((preview, warnings))
-}
-
-pub(crate) const SHADER_REPLACE: &str = "LARP_SHADER_REPLACE";
-
-pub(crate) fn shader_overrides(
-    root: &Path,
-    options: &Map<String>,
-    env: &Map<String>,
-    out: &mut Map<String>,
-    warnings: &mut Vec<String>,
-) -> Result<()> {
-    if env.contains_key(SHADER_REPLACE) || out.contains_key(SHADER_REPLACE) {
-        return Ok(());
-    }
-    let alt = options
-        .get("shadow_forms")
-        .is_some_and(|v| v.eq_ignore_ascii_case("alt"));
-    let mode = options
-        .get("shader_replace")
-        .map(|v| v.trim().to_ascii_lowercase());
-    let mut value = String::from("off");
-    if alt {
-        let candidate = inside(root, Path::new("bin/shader-replace-alt"))?;
-        if candidate.is_dir() {
-            value = candidate.to_string_lossy().into_owned();
-        } else {
-            warnings.push(format!(
-                "shadow_forms = alt: no {}; translated shaders are used",
-                candidate.display()
-            ));
-        }
-    } else if mode.as_deref() != Some("off") {
-        let candidate = inside(root, Path::new("bin/shader-replace"))?;
-        let usable = if mode.as_deref() == Some("on") {
-            candidate.is_dir()
-        } else {
-            holds_dxil(&candidate)
-        };
-        if usable {
-            value = candidate.to_string_lossy().into_owned();
-        }
-    }
-    out.insert(SHADER_REPLACE.into(), value);
-    Ok(())
 }
 
 pub(crate) fn holds_dxil(folder: &Path) -> bool {
@@ -980,31 +292,6 @@ pub fn guardrails_for_pipeline(
                 action: GuardrailFixAction::SetShaderReplace("auto".into()),
             }],
         });
-    }
-
-    // Stale overlay DLL warnings when mfg_unlocker = off
-    if cfg.graphics.mfg_unlocker.trim().eq_ignore_ascii_case("off") {
-        let stale_mfg = ["bin/mfg/MFGUnlocker.dll", "bin/mfg/winmm.dll"]
-            .into_iter()
-            .find(|rel| root.join(rel).is_file());
-        if let Some(rel) = stale_mfg {
-            out.push(Guardrail {
-                id: "overlay.stale_mfg_unlocker".into(),
-                severity: GuardrailSeverity::Warning,
-                title: format!("Stale {rel} found while MFG Unlocker is Off"),
-                detail: format!("{rel} is still present in the install folder and can still load even though mfg_unlocker = off. Remove or disable it if you extracted over an older release."),
-                fixes: vec![],
-            });
-        }
-        if root.join("bin/dxgi.dll").is_file() {
-            out.push(Guardrail {
-                id: "overlay.stale_dxgi_proxy".into(),
-                severity: GuardrailSeverity::Warning,
-                title: "Stale bin/dxgi.dll proxy found while MFG Unlocker is Off".into(),
-                detail: "bin/dxgi.dll is still present in the install folder (possible leftover from an older overlay install). Remove it if you did not intentionally install a DXGI proxy.".into(),
-                fixes: vec![],
-            });
-        }
     }
 
     // Warn when a fresh env.ini is dropped beside an existing lmb.toml
@@ -1168,6 +455,45 @@ pub fn resolved_cache_dir(root: &Path, cfg: &LmbConfig, local_app_data: Option<&
     resolved_cache_dir_with_inherited(root, cfg, local_app_data, None)
 }
 
+fn has_pack(dir: &Path, scopes: bool) -> bool {
+    if no_link(dir).is_err() {
+        return false;
+    }
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if name.starts_with('.') || name == "cache" {
+            return false;
+        }
+        let Ok(kind) = entry.file_type() else {
+            return false;
+        };
+        if kind.is_file() {
+            return name.ends_with(".data") || name.ends_with(".index");
+        }
+        if !kind.is_dir() {
+            return false;
+        }
+        let path = entry.path();
+        if name.contains("-generation-") {
+            return no_link(&path).is_ok()
+                && matches!(path.join(".compact.incomplete").try_exists(), Ok(false))
+                && fs::read_dir(path).is_ok_and(|files| {
+                    files.flatten().any(|file| {
+                        file.file_name()
+                            .to_string_lossy()
+                            .to_ascii_lowercase()
+                            .ends_with(".data")
+                            && file.file_type().is_ok_and(|t| t.is_file())
+                    })
+                });
+        }
+        scopes && (name == "shaders" || name.starts_with("blobs")) && has_pack(&path, false)
+    })
+}
+
 fn managed_cache_dir(root: &Path, cfg: &LmbConfig, local_app_data: Option<&Path>) -> PathBuf {
     let slot = cfg.meta.cache_slot.trim();
     if valid_cache_epoch(slot) {
@@ -1179,7 +505,7 @@ fn managed_cache_dir(root: &Path, cfg: &LmbConfig, local_app_data: Option<&Path>
     }
     if let Some(local) = local_app_data.filter(|p| p.is_absolute()) {
         let v07 = local.join("larp-more-better/cache-v07");
-        if v06::has_pack(&v07, true) {
+        if has_pack(&v07, true) {
             return v07;
         }
         // Automatic discovery/reuse of populated v06 cache packs when v07 is not yet populated
@@ -1189,18 +515,18 @@ fn managed_cache_dir(root: &Path, cfg: &LmbConfig, local_app_data: Option<&Path>
             root.join("cache-v07"),
             root.join("cache-v06"),
         ] {
-            if v06::has_pack(&legacy_dir, true) {
+            if has_pack(&legacy_dir, true) {
                 return legacy_dir;
             }
         }
         return v07;
     }
     let local_v07 = root.join("cache-v07");
-    if v06::has_pack(&local_v07, true) {
+    if has_pack(&local_v07, true) {
         return local_v07;
     }
     let local_v06 = root.join("cache-v06");
-    if v06::has_pack(&local_v06, true) {
+    if has_pack(&local_v06, true) {
         return local_v06;
     }
     local_v07
@@ -2243,14 +1569,10 @@ pub fn v07_env(root: &Path, cfg: &LmbConfig, host: &Host) -> Result<(Map<String>
     if let speed @ ("max" | "high" | "low") = cfg.graphics.compile_speed.as_str() {
         out.insert("LARP_PIPELINE_WORKERS".into(), speed.into());
     }
-    let sm86_warning = pipeline::bootstrap_sm86_fg(root, cfg, &host.gpu, &effective, &mut out);
-    let sm86 = out.get("LARP_SM86_FG").is_some_and(|value| value == "1");
-    pipeline::bootstrap_mfg_unlocker(root, cfg, &host.gpu, &effective, &mut out);
     for (key, value) in &cfg.overrides {
         let key = key.trim().to_ascii_uppercase();
         if key.is_empty()
             || key == "LARP_CACHE_DIR"
-            || sm86 && key == "LARP_MFG_UNLOCKER"
             || larp_settings::lmb_config::is_retired_ownership_override(&key)
         {
             continue;
@@ -2262,425 +1584,20 @@ pub fn v07_env(root: &Path, cfg: &LmbConfig, host: &Host) -> Result<(Map<String>
         }
     }
     if cfg.mods.clean_launch {
-        pipeline::enforce_clean_launch(&mut out);
+        out.insert("LARP_NO_MODS".into(), "1".into());
     }
     let warnings = guardrails_for_pipeline(root, cfg, &host.gpu, &effective)
         .into_iter()
         .filter(|guard| guard.severity != GuardrailSeverity::Info)
         .map(|guard| format!("{}: {}", guard.title, guard.detail))
-        .chain(sm86_warning)
         .collect();
     Ok((out, warnings))
 }
 
-// ---------------------------------------------------------------------------
-// Legacy v0.6 scoped_env (preserved for v0.6 installs and existing test suite)
-// ---------------------------------------------------------------------------
-
-pub fn scoped_env(
-    root: &Path,
-    l: &Legacy,
-    opt: &Map<String>,
-    game: &Map<String>,
-    env: &Map<String>,
-    h: &Host,
-) -> Result<(Map<String>, Vec<String>)> {
-    let p = &l.plan;
-    let o = validated(l, opt)?;
-    let mut out = p.defaults.clone();
-    let low_ram = o["low_memory"] == "on";
-    if low_ram {
-        for (k, v) in LOW_RAM {
-            out.insert(k.into(), v.into());
-        }
-    } else {
-        let reduced = (1..=32768).contains(&h.ram);
-        if reduced || o["pipeline_hold"] == "drawn" {
-            out.insert("LARP_KEEP_LASTING_PIPELINES".into(), "0".into());
-        }
-        if (22528..=32768).contains(&h.ram) {
-            out.insert("LARP_INFLATE_CACHE_MB".into(), "192".into());
-        }
-    }
-    v06::adapter_defaults(&h.gpu, &mut out);
-    for key in &p.inherit {
-        if let Some(v) = h.inherited.get(key).filter(|s| !s.is_empty()) {
-            out.insert(key.clone(), v.clone());
-        }
-    }
-    let path = |v: &str| root.join(v).to_string_lossy().into_owned();
-    for (k, v) in &p.paths {
-        if k != "LARP_CACHE_DIR" {
-            inside(root, Path::new(v))?;
-        }
-        if k == "LARP_STREAMLINE_DIR" && !root.join(v).join("sl.interposer.dll").is_file() {
-            continue;
-        }
-        if k == "LARP_SHADER_TUNE_JSON" && !root.join(v).is_file() {
-            continue;
-        }
-        out.entry(k.clone()).or_insert_with(|| path(v));
-    }
-    let skodar = is_skodar_selected(game, env);
-    let warp_on = warp_backend(&o, opt) != "off"
-        || env
-            .get("LARP_FRAME_WARP")
-            .is_some_and(|v| v06::warp_enabled(v));
-    let mfg = v06::Mfg::detect_with_context(root, &o["mfg_unlocker"], env, h, skodar, warp_on);
-    let xess = o["xess_fg"] != "off" && xess_ready(root);
-    let monitor_sel = opt.get("monitor").map(String::as_str).unwrap_or("primary");
-    let facts = facts(
-        root,
-        &h.gpu,
-        monitor_sel,
-        live_xess(xess, warp_backend(&o, opt), env),
-        &mfg,
-    );
-    let mut warnings = {
-        let (preview, mut warnings) = solve(l, &o, game, env, &facts)?;
-        warnings.extend(preview.findings);
-        warnings.extend(preview.blockers);
-        warnings
-    };
-    shader_overrides(root, &o, env, &mut out, &mut warnings)?;
-    for row in &p.mapping {
-        let raw = o.get(&row.key).context("unknown mapping")?;
-        if *raw == row.skip {
-            continue;
-        }
-        let mapped = if row.values.is_empty() {
-            raw
-        } else if let Some(v) = row.values.get(raw) {
-            v
-        } else {
-            continue;
-        };
-        out.entry(row.env.clone()).or_insert_with(|| mapped.clone());
-    }
-    let g = |k: &str| {
-        game.get(k)
-            .map(|s| s.to_ascii_lowercase())
-            .unwrap_or_default()
-    };
-    let val = |k: &str| o.get(k).map(String::as_str).unwrap_or("");
-    let mut set = |k: &str, v: &str| {
-        out.insert(format!("LARP_{k}"), v.to_string());
-    };
-    let pool = val("stream_pool_12g");
-    set(
-        "STREAM_POOL_12G",
-        if !h.series_s
-            && (pool == "on" || pool != "off" && h.gpu.dedicated_mib.unwrap_or(0) >= 11000)
-        {
-            "1"
-        } else {
-            "0"
-        },
-    );
-    if h.series_s && val("rt_experimental") == "default" {
-        set("RT_EXPERIMENTAL", "off")
-    }
-    let ms = match val("audio_buffer") {
-        "low" => 40,
-        "medium" => 80,
-        "high" => 120,
-        v => v.parse::<u32>().unwrap_or(0).min(200),
-    };
-    if ms > 0 {
-        set("AUDIO_DEVICE_MS", &ms.to_string())
-    }
-    match val("background_fps") {
-        "default" | "" => {}
-        "off" => set("UNFOCUSED_FPS", "0"),
-        v => set("UNFOCUSED_FPS", v),
-    }
-    if val("frame_pacing") == "static"
-        && val("pacing_fps") != "auto"
-        && !h.inherited.contains_key("LARP_FRAME_PACING_FPS")
-    {
-        set("FRAME_PACING_FPS", val("pacing_fps"))
-    }
-    let selected_screen = h.gpu.selected_resolution(monitor_sel);
-    if let (Some(size), _) = resolution(val("resolution"), selected_screen.as_deref(), h.series_s)
-        && !h
-            .inherited
-            .get("LARP_RESOLUTION")
-            .is_some_and(|v| !v.is_empty())
-    {
-        set("RESOLUTION", &size);
-    }
-    let mode = |s: &str| match s {
-        "on" | "borderless" => Some("borderless"),
-        "off" | "windowed" => Some("windowed"),
-        _ => None,
-    };
-    if let Some(v) = mode(&g("borderless"))
-        .or_else(|| match val("display_mode") {
-            "fullscreen" => Some("fullscreen"),
-            v => mode(v),
-        })
-        .or_else(|| mode(val("borderless")))
-    {
-        set("DISPLAY_MODE", v)
-    }
-    if g("upscaler") == "dlss-rr" {
-        set("RR_HIT_DISTANCE", "1");
-        if !matches!(val("rr_rt_blend"), "" | "auto" | "default") {
-            set("RR_RT_BLEND", val("rr_rt_blend"))
-        }
-    }
-    if xess {
-        set("XESS_FG", val("xess_fg"));
-        set("XESS_PATH", &path("bin/xess"))
-    }
-    let warp = warp_backend(&o, opt);
-    if warp != "off" {
-        set("FRAME_WARP", "on");
-        set("FRAME_WARP_BACKEND", warp);
-    }
-    if let Some(free) = h.free.filter(|n| *n < 64) {
-        set("DSTORAGE_CACHE_GB", &free.saturating_sub(10).to_string())
-    }
-    let purge = h.inherited.get("MIMALLOC_PURGE_DELAY");
-    if let Some(v) = purge.map(|v| v.trim()).filter(|v| !v.is_empty()) {
-        out.insert("MIMALLOC_PURGE_DELAY".into(), v.into());
-    } else if low_ram || (1..=16384).contains(&h.ram) {
-        out.insert("MIMALLOC_PURGE_DELAY".into(), "10".into());
-    }
-    if let Some(tier) = opt
-        .get("launcher_prewarm_tier")
-        .map(|s| s.to_ascii_lowercase())
-        .filter(|s| matches!(s.as_str(), "full" | "essential"))
-    {
-        out.insert("LARP_PREWARM_TIER".into(), tier);
-    }
-    // Earlier installations used named strengths and lightbar colors. Keep those
-    // projections, and accept the percentage and boolean forms on explicit input.
-    if let Some(gain) = opt
-        .get("ds_haptics_gain")
-        .and_then(|v| v.parse::<i32>().ok())
-        .filter(|v| (-12..=24).contains(v))
-    {
-        out.insert("LARP_HAPTICS_GAIN_DB".into(), gain.to_string());
-    }
-    if let Some(strength) = opt
-        .get("ds_trigger_strength")
-        .and_then(|v| v.parse::<u32>().ok())
-        .filter(|v| *v <= 100)
-    {
-        out.insert("LARP_DS_TRIGGER_STRENGTH".into(), strength.to_string());
-    }
-    for (option, key, disabled) in [
-        ("ds_trigger_rumble", "LARP_DS_TRIGGER_RUMBLE", "0"),
-        ("ds_lightbar", "LARP_DS_LIGHTBAR", "off"),
-    ] {
-        if opt.get(option).is_some_and(|v| {
-            matches!(
-                v.trim().to_ascii_lowercase().as_str(),
-                "false" | "0" | "off"
-            )
-        }) {
-            out.insert(key.into(), disabled.into());
-        }
-    }
-    v06::options(&o, &mut out, &mfg);
-    v06::dlss_nr(root, &o, &h.gpu, &mut out);
-    if opt
-        .get("rt_gi_ultra")
-        .is_some_and(|v| v.eq_ignore_ascii_case("on"))
-    {
-        out.entry("LARP_RT_GI_ULTRA".into())
-            .or_insert_with(|| "1".into());
-    }
-    for (k, v) in env {
-        if larp_settings::lmb_config::is_retired_ownership_override(k) {
-            continue;
-        }
-        if !l.catalog.settings.iter().any(|s| s.env.as_ref() == Some(k)) {
-            warnings.push(format!("uncatalogued override {k}"))
-        }
-        if v.is_empty() {
-            out.remove(k);
-        } else {
-            out.insert(k.clone(), v.clone());
-        }
-    }
-    if mfg.dual {
-        warnings.push(v06::DUAL_WARNING.into());
-    }
-    core_placement_with_lpe(opt, env, &mut out, h.intel_hybrid, h.lpe_cores);
-    v06::finish(root, h, (&o, &mfg), game, env, &mut out, xess);
-    const SKIP: &str = "LARP_SKIP_PIPELINES";
-    if opt
-        .get("launcher_heatwave")
-        .is_some_and(|v| v.eq_ignore_ascii_case("off"))
-        && !env.get(SKIP).is_some_and(String::is_empty)
-    {
-        let mut hashes = Vec::new();
-        for item in h
-            .inherited
-            .get(SKIP)
-            .into_iter()
-            .chain(out.get(SKIP))
-            .flat_map(|v| v.split(','))
-            .chain(HEATWAVE_PIPELINES)
-        {
-            let hash = item.trim().to_ascii_lowercase();
-            if !hash.is_empty() && !hashes.contains(&hash) {
-                hashes.push(hash);
-            }
-        }
-        out.insert(SKIP.into(), hashes.join(","));
-    }
-    Ok((out, warnings))
-}
-
-pub fn matrix() -> Result<()> {
-    let l = legacy::load()?;
-    ensure!(l.plan.shipped["streamline"] == "on");
-    for gen_name in ["default", "dlss", "skodar", "fsr", "mvfg", "ditto"] {
-        for fg in ["off", "2x", "3x", "4x"] {
-            let game = Map::from([
-                ("frame_generator".into(), gen_name.into()),
-                ("frame_generation".into(), fg.into()),
-            ]);
-            let (out, _) = scoped_env(
-                Path::new("."),
-                &l,
-                &l.plan.shipped,
-                &game,
-                &Map::new(),
-                &Host::default(),
-            )?;
-            ensure!(out.contains_key("LARP_FG_BACKEND") == (gen_name != "skodar"));
-        }
-    }
-    Ok(())
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn frame_matrix() {
-        matrix().unwrap()
-    }
-    #[test]
-    fn custom_rate_and_workers() {
-        assert!(
-            custom_rate("75") && custom_rate("1000") && !custom_rate("0") && !custom_rate("1001")
-        );
-        assert_eq!(workers(&Host::default(), "on"), 5);
-        // 6P+8E+2LP-E Core Ultra 9 285H (no-HT): 6 P-cores, 6 P-LPs -> 5 workers
-        assert_eq!(
-            workers(
-                &Host {
-                    logical: 16,
-                    intel_hybrid: true,
-                    p_cores: 6,
-                    p_lps: 6,
-                    lpe_cores: 2,
-                    ..Default::default()
-                },
-                "on"
-            ),
-            5
-        );
-        // 6P+8E i5-14600KF (HT): 6 P-cores, 12 P-LPs -> 5 workers
-        assert_eq!(
-            workers(
-                &Host {
-                    logical: 20,
-                    intel_hybrid: true,
-                    p_cores: 6,
-                    p_lps: 12,
-                    lpe_cores: 0,
-                    ..Default::default()
-                },
-                "on"
-            ),
-            5
-        );
-        // 8P+16E Core Ultra 9 285K / 275HX (no-HT): 8 P-cores, 8 P-LPs -> 6 workers
-        assert_eq!(
-            workers(
-                &Host {
-                    logical: 24,
-                    intel_hybrid: true,
-                    p_cores: 8,
-                    p_lps: 8,
-                    lpe_cores: 0,
-                    ..Default::default()
-                },
-                "on"
-            ),
-            6
-        );
-        // 8P+16E i9-14900K (HT): 8 P-cores, 16 P-LPs -> 8 workers
-        assert_eq!(
-            workers(
-                &Host {
-                    logical: 32,
-                    intel_hybrid: true,
-                    p_cores: 8,
-                    p_lps: 16,
-                    lpe_cores: 0,
-                    ..Default::default()
-                },
-                "on"
-            ),
-            8
-        );
-    }
-
-    #[test]
-    fn core_ultra_lpe_leaves_placement_to_the_engine_and_rr_mode_never_seeds_balanced() {
-        for lpe_cores in [2, 4] {
-            let mut out = Map::new();
-            core_placement_with_lpe(&Map::new(), &Map::new(), &mut out, true, lpe_cores);
-            assert_eq!(out.get("LARP_CORES"), None, "lpe_cores={lpe_cores}");
-
-            let declared = Map::from([("cpu_cores".into(), "no-lpe".into())]);
-            let mut asked = Map::new();
-            core_placement_with_lpe(&declared, &Map::new(), &mut asked, true, lpe_cores);
-            assert_eq!(asked.get("LARP_CORES").map(String::as_str), Some("no-lpe"));
-        }
-
-        let mut out_no_lpe = Map::new();
-        core_placement_with_lpe(&Map::new(), &Map::new(), &mut out_no_lpe, true, 0);
-        assert_eq!(
-            out_no_lpe.get("LARP_CORES").map(String::as_str),
-            Some("free")
-        );
-
-        // Hybrid core classification separates P-cores, Ring-E (shared L3), and LP-E (no L3 overlap)
-        let cores = vec![
-            (1, 0b0000_0001u64),
-            (1, 0b0000_0010u64),
-            (0, 0b0000_0100u64),
-            (0, 0b0000_1000u64),
-        ];
-        let l3 = vec![0b0000_0111u64]; // LP 3 has no L3 overlap -> LP-E
-        let probe = classify_hybrid_cores(&cores, &l3);
-        assert_eq!(
-            probe,
-            HybridProbe {
-                intel_hybrid: true,
-                p_cores: 2,
-                p_lps: 2,
-                lpe_cores: 1
-            }
-        );
-
-        // rr_mode = default must never be seeded to balanced when upscaler = dlss-rr
-        let game = Map::from([
-            ("upscaler".into(), "dlss-rr".into()),
-            ("rr_mode".into(), "default".into()),
-        ]);
-        assert!(!needs_rr_default("dlss-rr", &game));
-        let seeds = game_seeds("default", None, &game, &Map::new());
-        assert!(!seeds.contains_key("rr_mode"));
-    }
 
     #[test]
     fn match_monitor_16_10_clamp_2560x1080_and_series_s_guard() {
@@ -2704,32 +1621,6 @@ mod tests {
             assert_eq!(clamp_match_monitor("1600x900", series_s), "1600x900");
             assert_eq!(clamp_match_monitor("1400x1050", series_s), "1400x1050");
         }
-    }
-
-    #[test]
-    fn mfg_detect_disables_unlocker_under_auto_for_skodar_and_frame_warp() -> Result<()> {
-        let d = tempfile::tempdir()?;
-        let root = d.path();
-        fs::create_dir_all(root.join("bin/mfg"))?;
-        fs::write(root.join("bin/mfg/MFGUnlocker.dll"), b"dll")?;
-        let host = Host {
-            gpu: discover::Hardware {
-                vendor: Some(0x10de),
-                gpu: Some("NVIDIA GeForce RTX 4090".into()),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        // Normal DLSS -> auto enables when DLL present on non-RTX 50
-        let normal = v06::Mfg::detect_with_context(root, "auto", &Map::new(), &host, false, false);
-        assert_eq!(normal.flag.as_deref(), Some("1"));
-        // Skodar -> MUST stay disabled even when DLL exists on disk!
-        let skodar = v06::Mfg::detect_with_context(root, "auto", &Map::new(), &host, true, false);
-        assert!(skodar.flag.is_none());
-        // Frame Warp -> MUST stay disabled even when DLL exists on disk!
-        let warp = v06::Mfg::detect_with_context(root, "auto", &Map::new(), &host, false, true);
-        assert!(warp.flag.is_none());
-        Ok(())
     }
 
     #[test]
@@ -2795,27 +1686,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_frame_warp_reports_its_conflict() -> Result<()> {
-        let d = tempfile::tempdir()?;
-        let legacy = legacy::load()?;
-        let opt = Map::from([
-            ("frame_warp".into(), "on".into()),
-            ("streamline".into(), "on".into()),
-        ]);
-        let game = Map::from([("frame_generation".into(), "2x".into())]);
-        let (preview, _) = preview(
-            d.path(),
-            &legacy,
-            &opt,
-            &game,
-            &Map::new(),
-            &Default::default(),
-        )?;
-        assert!(preview.findings.iter().any(|id| id == "fg.warp"));
-        Ok(())
-    }
-
-    #[test]
     fn v07_leaves_display_overlay_and_dualsense_values_in_the_config() -> Result<()> {
         let d = tempfile::tempdir()?;
         let root = d.path();
@@ -2874,10 +1744,8 @@ mod tests {
         cfg.ui.perf_overlay = "medium".into();
         cfg.ui.pad_chord = false;
         cfg.graphics.frame_generation = "2x".into();
-        cfg.graphics.streamline = "on".into();
-        cfg.graphics.upscaler = "dlss".into();
+        cfg.graphics.upscaler = "xess".into();
         cfg.graphics.upscaler_mode = "perf".into();
-        cfg.graphics.reflex = "off".into();
         assert_ne!(cfg, defaults);
         let (vars, _) = v07_env(root, &cfg, &host)?;
 
@@ -2887,11 +1755,8 @@ mod tests {
             "LARP_OVERLAY_PAD_CHORD",
             "LARP_FRAME_GENERATION",
             "LARP_FRAME_GENERATOR",
-            "LARP_STREAMLINE",
             "LARP_UPSCALER",
             "LARP_UPSCALER_SCALE",
-            "LARP_DLSS_RR_SCALE",
-            "LARP_REFLEX",
         ] {
             assert!(!vars.contains_key(locking), "{locking}");
         }
@@ -4125,63 +2990,6 @@ mod tests {
 }
 
 #[test]
-fn option_domains_and_overrides() -> Result<()> {
-    let l = legacy::load()?;
-    for (k, [_default, pattern]) in &l.plan.options {
-        regex::Regex::new(pattern).with_context(|| k.clone())?;
-    }
-    let d = tempfile::tempdir()?;
-    let mut h = Host {
-        logical: 12,
-        ..Default::default()
-    };
-    h.gpu.vendor = Some(0x1002);
-    h.inherited.insert("LARP_TABLE_MEMO".into(), "9".into());
-    h.inherited.insert("LARP_OTHER".into(), "stray".into());
-    let env = overrides(&Ini::decode(
-        b"Other=x=y\rLARP_FRAME_RATE=165\nFOO=rm\nfoo=\n9bad=1\nLARP_UNKNOWN=works # note",
-    )?);
-    let (got, warnings) = scoped_env(d.path(), &l, &Map::new(), &Map::new(), &env, &h)?;
-    assert_eq!(got["LARP_FRAME_RATE"], "165");
-    assert_eq!(got["OTHER"], "x=y");
-    assert_eq!(got["LARP_SUBRENDER_WORKERS"], "5");
-    assert_eq!(got["LARP_UNKNOWN"], "works");
-    assert_eq!(got["LARP_TABLE_MEMO"], "9");
-    assert_eq!(got["LARP_RT_OWN_COMPACTION"], "0");
-    assert!(
-        !got.contains_key("FOO") && !got.contains_key("9BAD") && !got.contains_key("LARP_OTHER")
-    );
-    assert!(warnings.iter().any(|s| s.contains("LARP_UNKNOWN")));
-    Ok(())
-}
-
-#[test]
-fn legacy_rr_rt_blend_off_exports_explicit_off_and_auto_omits() -> Result<()> {
-    let d = tempfile::tempdir()?;
-    let l = legacy::load()?;
-    let h = Host::default();
-    let game = Map::from([("upscaler".into(), "dlss-rr".into())]);
-
-    let mut opts_off = l.plan.shipped.clone();
-    opts_off.insert("rr_rt_blend".into(), "off".into());
-    let (got_off, _) = scoped_env(d.path(), &l, &opts_off, &game, &Map::new(), &h)?;
-    assert_eq!(
-        got_off.get("LARP_RR_RT_BLEND").map(String::as_str),
-        Some("off")
-    );
-    assert_eq!(
-        got_off.get("LARP_RR_HIT_DISTANCE").map(String::as_str),
-        Some("1")
-    );
-
-    let mut opts_auto = l.plan.shipped.clone();
-    opts_auto.insert("rr_rt_blend".into(), "auto".into());
-    let (got_auto, _) = scoped_env(d.path(), &l, &opts_auto, &game, &Map::new(), &h)?;
-    assert!(!got_auto.contains_key("LARP_RR_RT_BLEND"));
-    Ok(())
-}
-
-#[test]
 fn low_spec_preset_preserves_explicit_memory_overrides_only() -> Result<()> {
     let d = tempfile::tempdir()?;
     let root = d.path();
@@ -4190,9 +2998,8 @@ fn low_spec_preset_preserves_explicit_memory_overrides_only() -> Result<()> {
     let mut cfg = LmbConfig::default();
     cfg.apply_profile("low-spec")?;
     assert_eq!(cfg.graphics.stream_budget, 3600);
-    assert_eq!(cfg.graphics.upscaler, "dlss");
+    assert_eq!(cfg.graphics.upscaler, "fsr");
     assert_eq!(cfg.graphics.upscaler_mode, "quality");
-    assert_eq!(cfg.graphics.rr_rt_blend, "off");
 
     let (env, _) = v07_env(root, &cfg, &host)?;
     // MIMALLOC_PURGE_DELAY stays unset so the engine's <=16 GiB detector uses 10 ms.
@@ -4221,15 +3028,14 @@ fn low_spec_preset_preserves_explicit_memory_overrides_only() -> Result<()> {
 }
 
 #[test]
-fn v07_keeps_xess_fg_and_dlss_nr_in_the_config() -> Result<()> {
+fn v07_keeps_xess_fg_in_the_config() -> Result<()> {
     let d = tempfile::tempdir()?;
     let root = d.path();
     let host = Host::default();
 
-    // Default config leaves LARP_DLSS_NR and LARP_XESS_FG unset.
+    // Default config leaves LARP_XESS_FG unset.
     let base = LmbConfig::default();
     let (base_env, _) = v07_env(root, &base, &host)?;
-    assert!(!base_env.contains_key("LARP_DLSS_NR"));
     assert!(!base_env.contains_key("LARP_XESS_FG"));
 
     // XeSS FG is menu-owned in lmb.toml; v07_env never exports locking LARP_XESS_FG.
@@ -4244,18 +3050,6 @@ fn v07_keeps_xess_fg_and_dlss_nr_in_the_config() -> Result<()> {
             "must not lock LARP_XESS_FG for {fg}"
         );
     }
-
-    // Opt-in DLSS 5 and installed SDK binaries do not inject engine settings.
-    let nr_dir = root.join("dlssnr");
-    fs::create_dir_all(&nr_dir)?;
-    fs::write(nr_dir.join("nvngx_dlssnr.dll"), b"signed")?;
-    let mut cfg = LmbConfig::default();
-    cfg.graphics.dlss_nr = true;
-    cfg.graphics.dlss_nr_build = "fp8".into();
-    let (env, _) = v07_env(root, &cfg, &host)?;
-    assert!(!env.contains_key("LARP_DLSS_NR"));
-    assert!(!env.contains_key("LARP_DLSS_NR_BUILD"));
-    assert!(!env.contains_key("LARP_DLSS_NR_PATH"));
     Ok(())
 }
 
@@ -4341,10 +3135,7 @@ fn v07_env_leaves_the_mvfg_choice_to_lmb_toml() -> Result<()> {
 fn v07_env_leaves_mimalloc_large_pages_to_runtime_by_default() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
-    let mut host = Host {
-        ram: 32768,
-        ..Default::default()
-    };
+    let mut host = Host::default();
     let mut cfg = LmbConfig::default();
     let var = crate::large_pages::ENV_MIMALLOC_LARGE_PAGES;
 
@@ -4452,33 +3243,22 @@ fn cache_dir_precedence_respects_override_metadata_inherited_and_clear() -> Resu
 
 #[cfg(test)]
 #[test]
-fn stale_overlay_proxies_and_ignored_env_ini_emit_guardrails() -> Result<()> {
+fn ignored_env_ini_and_missing_shaders_emit_guardrails() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
-    fs::create_dir_all(root.join("bin/mfg"))?;
-    fs::write(root.join("lmb.toml"), "[graphics]\nmfg_unlocker = \"off\"\n")?;
+    fs::write(root.join("lmb.toml"), "")?;
     fs::write(root.join("env.ini"), "LARP_MOUSE_CAMERA=off\n")?;
-    fs::write(root.join("bin/dxgi.dll"), b"stale")?;
-    fs::write(root.join("bin/mfg/MFGUnlocker.dll"), b"stale")?;
 
     let hw = discover::Hardware::default();
     let mut cfg = LmbConfig::default();
-    cfg.graphics.mfg_unlocker = "off".into();
     cfg.graphics.shader_replace = "on".into();
 
     let guards = evaluate_guardrails(root, &cfg, &hw);
-    assert!(guards.iter().any(|g| g.id == "overlay.stale_mfg_unlocker"));
-    assert!(guards.iter().any(|g| g.id == "overlay.stale_dxgi_proxy"));
+    assert!(guards.iter().any(|g| g.id == "shader_replace.missing"));
     assert!(guards.iter().any(|g| g.id == "config.ignored_env_ini" && g.detail == crate::migrate::IGNORED_ENV_INI_WARNING));
 
     // Belt-and-suspenders: v07_env suppresses broken LARP_SHADER_REPLACE=1 when no .dxil files exist.
     let (vars, _) = v07_env(root, &cfg, &Host::default())?;
     assert_eq!(vars.get("LARP_SHADER_REPLACE").map(String::as_str), Some("0"));
-
-    // Auto mfg_unlocker does not emit stale overlay warnings.
-    cfg.graphics.mfg_unlocker = "auto".into();
-    let guards_auto = evaluate_guardrails(root, &cfg, &hw);
-    assert!(guards_auto.iter().all(|g| g.id != "overlay.stale_mfg_unlocker"));
-    assert!(guards_auto.iter().all(|g| g.id != "overlay.stale_dxgi_proxy"));
     Ok(())
 }

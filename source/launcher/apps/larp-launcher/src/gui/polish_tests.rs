@@ -91,7 +91,6 @@ fn unavailable_controls_ignore_hover_and_available_ones_react() -> Result<()> {
         (Page::Shader, CACHE_PICK),
         (Page::Display, row_id("frame_rate")),
         (Page::Tools, DESKTOP),
-        (Page::Tools, HEAP),
         (Page::Saves, SAVE_BACKUP),
         (Page::Mods, MOD_CLEAN_LAUNCH),
         (Page::Achievements, ACH_SET_SOUND),
@@ -437,24 +436,6 @@ fn stopping_a_bake_uses_stage_specific_copy() -> Result<()> {
         click(&mut a, native_setup_view::NATIVE_SETUP_CANCEL)?;
         assert_eq!(a.message, toast);
         assert_eq!(a.native_setup().elapsed_text(), elapsed);
-    }
-    Ok(())
-}
-
-#[test]
-fn launch_errors_open_the_page_that_fixes_them() -> Result<()> {
-    use launch::LaunchBlocked::*;
-    let d = tempfile::tempdir()?;
-    let mut a = app(d.path())?;
-    for (error, page) in [
-        (anyhow::Error::new(Conflicts(vec!["fg".into()])), Page::Graphics),
-        (anyhow::Error::new(RefreshUnknown), Page::Display),
-        (anyhow::Error::new(DisplayRate).context("Cannot start"), Page::Display),
-        (anyhow::anyhow!("a mod conflict in display rate"), Page::Home),
-    ] {
-        a.goto(Page::Home);
-        a.show_page_to_fix(&error);
-        assert_eq!(a.page, page, "{error:#}");
     }
     Ok(())
 }
