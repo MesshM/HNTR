@@ -1,0 +1,17 @@
+[package]
+name = "larp-overlay"
+description = "The F9 counter's look: theme, text, drawing and layout. No D3D12 or Windows."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ab_glyph = "0.2"
+
+[dev-dependencies]
+png.workspace = true
+
+[lints]
+workspace = true

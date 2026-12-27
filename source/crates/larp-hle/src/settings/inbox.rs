@@ -2260,31 +2260,11 @@ fn apply_live_or_reset_setting(
                 _ => return SettingResult::bad(key, raw, format!("invalid perf_overlay: {raw:?}")),
             };
             larp_gpu::overlay::ingame::set_hud_mode(v as u8);
-            if !larp_gpu::overlay::ingame::usable()
-                || larp_gpu::overlay::perf::classic_pinned()
-            {
-                larp_gpu::overlay::perf::set_size(larp_gpu::overlay::perf::Size::of(u32::from(v)));
-            }
+            larp_gpu::overlay::perf::set_size(larp_gpu::overlay::perf::Size::of(u32::from(v)));
             if let Err(err) = apply_kept_cache_and_persist(s, "overlay_hud", kept, persist) {
                 return SettingResult::bad(key, raw, err);
             }
             SettingResult::ok(key, raw, ApplyStatus::Now, Some(eff.to_owned()))
-        }
-        CoreId::PerfOverlayStyle => {
-            if let Err(err) = check_ui_lock(s, UiSettingId::PerfOverlayStyle, def) {
-                return SettingResult::bad(key, raw, err);
-            }
-            let (v, kept): (u8, &'static str) = match lower.as_str() {
-                "modern" => (0, "modern"),
-                "classic" => (1, "classic"),
-                _ => return SettingResult::bad(key, raw, format!("invalid perf_overlay_style: {raw:?}")),
-            };
-            let style = larp_gpu::overlay::perf::Style::from_choice(v);
-            larp_gpu::overlay::perf::set_style(style);
-            if let Err(err) = apply_kept_cache_and_persist(s, "perf_overlay_style", kept, persist) {
-                return SettingResult::bad(key, raw, err);
-            }
-            SettingResult::ok(key, raw, ApplyStatus::Now, Some(kept.to_owned()))
         }
         CoreId::OverlayStyle => {
             if let Err(err) = check_ui_lock(s, UiSettingId::OverlayStyle, def) {
@@ -2540,20 +2520,6 @@ fn apply_live_or_reset_setting(
                 Err(bad) => return bad,
             };
             larp_gpu::set_no_tearing(on);
-            if persist
-                && let Err(err) =
-                    persist_canonical_entry(Some(s), def.section, def.key, Some(LmbValue::Bool(on)))
-            {
-                return SettingResult::bad(key, raw, err);
-            }
-            SettingResult::ok(key, raw, ApplyStatus::Now, Some(bool_str(on)))
-        }
-        CoreId::HudSpecs => {
-            let on = match parse_bool_checked(&lower, key, raw) {
-                Ok(v) => v,
-                Err(bad) => return bad,
-            };
-            larp_gpu::overlay::ingame::set_hud_specs_enabled(on);
             if persist
                 && let Err(err) =
                     persist_canonical_entry(Some(s), def.section, def.key, Some(LmbValue::Bool(on)))
@@ -2986,8 +2952,8 @@ bad_line_without_equals
         let live_count = REGISTRY.iter().filter(|d| d.when == CoreWhen::Live).count();
         let reset_count = REGISTRY.iter().filter(|d| d.when == CoreWhen::FrameReset).count();
         let restart_count = REGISTRY.iter().filter(|d| d.when == CoreWhen::Restart).count();
-        assert_eq!(REGISTRY.len(), 99);
-        assert_eq!(live_count, 62);
+        assert_eq!(REGISTRY.len(), 97);
+        assert_eq!(live_count, 60);
         assert_eq!(reset_count, 16);
         assert_eq!(restart_count, 21);
 
@@ -3497,7 +3463,7 @@ bad_line_without_equals
         // FrameRate (discrete + arbitrary), HdrPeakNits, HdrPaperWhite, HdrTonemap, FirstPerson,
         // FirstPersonFov, MotionBlurScale, MotionBlurLimit, ScalingMode, Taa, SyncInterval,
         // TextureDetail, TextureBias, PadFirstPerson, DsHaptics, DsTriggers, DsTouchpadMap,
-        // PerfOverlayStyle, KbmEnabled, WindowMode, Vignette, Upscaler/UpscalerMode.
+        // KbmEnabled, WindowMode, Vignette, Upscaler/UpscalerMode.
         let sweep = parse_batch(
             "
             display.frame_rate = 60
@@ -3520,14 +3486,13 @@ bad_line_without_equals
             controls.ds_haptics = off
             controls.ds_triggers = off
             controls.ds_touchpad_map = off
-            ui.perf_overlay_style = classic
             graphics.upscaler = xess
             graphics.upscaler_mode = balanced
             graphics.sun_shadow_sharpness = 1000
             ",
         );
         let (res, _) = apply_batch(&sweep, Some(&mut s));
-        assert_eq!(res.len(), 24);
+        assert_eq!(res.len(), 23);
         for item in &res {
             assert_ne!(
                 item.status,
@@ -3543,9 +3508,9 @@ bad_line_without_equals
         assert_eq!(res[13].key, "display.sync_interval");
         assert_eq!(res[13].status, ApplyStatus::Reset);
         assert_eq!(larp_gpu::explicit_sync_interval(), Some(2));
-        assert_eq!(res[23].key, "graphics.sun_shadow_sharpness");
-        assert_eq!(res[23].status, ApplyStatus::Now);
-        assert_eq!(res[23].effective.as_deref(), Some("1000"));
+        assert_eq!(res[22].key, "graphics.sun_shadow_sharpness");
+        assert_eq!(res[22].status, ApplyStatus::Now);
+        assert_eq!(res[22].effective.as_deref(), Some("1000"));
         let (off, _) = apply_batch(&parse_batch("display.sync_interval = 0\n"), Some(&mut s));
         assert_eq!(off[0].status, ApplyStatus::Reset, "{:?}", off[0]);
         assert_eq!(off[0].effective.as_deref(), Some("0"));

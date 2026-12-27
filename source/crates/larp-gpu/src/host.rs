@@ -26692,32 +26692,6 @@ impl Host {
         })
     }
 
-    /// The user mode driver's version (`"32.0.21025.1024"`), as Windows shows it.
-    fn driver_version(&self) -> Option<String> {
-        if on_wine() {
-            return None;
-        }
-        let adapter = self.adapter.as_ref()?;
-        // SAFETY: queries the UMD version for IDXGIDevice on this adapter.
-        let umd = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }.ok()? as u64;
-        Some(format!("{}.{}.{}.{}", umd >> 48, umd >> 32 & 0xffff, umd >> 16 & 0xffff, umd & 0xffff))
-    }
-
-    /// Adapter description and formatted driver version for the F9 specs strip.
-    pub(crate) fn adapter_specs(&self) -> (String, Option<String>) {
-        let name = self
-            .adapter
-            .as_ref()
-            .and_then(|a| unsafe { a.GetDesc1() }.ok())
-            .map(|d| {
-                let len = d.Description.iter().position(|&c| c == 0).unwrap_or(d.Description.len());
-                String::from_utf16_lossy(&d.Description[..len]).trim().to_owned()
-            })
-            .unwrap_or_default();
-        let driver = self.driver_version();
-        (name, driver)
-    }
-
     /// Both of the system's memory groups for this process, in bytes: for
     /// the card's own memory and then for the PC's memory shared with the
     /// card, the budget, the use, what could still be reserved and what

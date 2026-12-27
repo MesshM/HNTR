@@ -1441,3 +1441,19 @@ fn an_explicit_other_frame_generator_ignores_an_inherited_xess_fg() {
     assert_eq!(inherited.fg_backend, FgBackend::Xess);
 }
 
+#[test]
+fn the_former_huds_own_looks_are_dropped_and_the_counters_settings_kept() {
+    let mut doc = LmbDoc::parse(
+        "[ui]\nperf_overlay = \"1\"\nperf_overlay_style = \"classic\"\nhud_specs = true\npanel_color = \"plum\"\n\
+         panel_small_detail = \"0\"\npanel_corner = \"bottom-left\"\npanel_scale = 120\n",
+    );
+    let report = migrate_in_place(&mut doc);
+    for key in ["perf_overlay_style", "hud_specs", "panel_color", "panel_small_detail"] {
+        assert_eq!(doc.get("ui", key), None, "{key}");
+        assert!(report.removed_retired.contains(&format!("ui.{key}")), "{key}");
+    }
+    assert_eq!(doc.get("ui", "perf_overlay"), Some(&LmbValue::from("medium")));
+    assert_eq!(doc.get("ui", "panel_corner"), Some(&LmbValue::from("bottom-left")));
+    assert_eq!(doc.get("ui", "panel_scale"), Some(&LmbValue::Int(120)));
+    assert!(migrate_in_place(&mut doc).removed_retired.is_empty(), "once");
+}

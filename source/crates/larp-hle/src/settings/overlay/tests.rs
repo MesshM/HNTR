@@ -112,7 +112,7 @@ fn a_change_is_applied_kept_in_the_files_and_read_back_at_the_next_start() {
     assert_eq!(change(&mut s, SettingId::RtQuality, 1), Ok(Takes::Reset));
     assert_eq!(change(&mut s, SettingId::BootHint, value::OFF), Ok(Takes::Now));
     assert_eq!(change(&mut s, SettingId::PerfHud, value::HUD_EXPANDED), Ok(Takes::Now));
-    assert_eq!(larp_gpu::overlay::perf::size(), larp_gpu::overlay::perf::Size::Medium);
+    assert_eq!(larp_gpu::overlay::perf::size(), larp_gpu::overlay::perf::Size::Full);
 
     let ini = kept(&path, "settings.ini");
     assert!(ini.lines().any(|l| l.trim() == "frame_rate = 60"), "{ini}");
@@ -128,7 +128,7 @@ fn a_change_is_applied_kept_in_the_files_and_read_back_at_the_next_start() {
     assert_eq!(next.get(SettingId::BootHint), value::OFF);
     assert_eq!(next.get(SettingId::PerfHud), value::HUD_EXPANDED);
     change(&mut s, SettingId::PerfHud, value::HUD_COMPACT).unwrap();
-    assert_eq!(larp_gpu::overlay::perf::size(), larp_gpu::overlay::perf::Size::Small);
+    assert_eq!(larp_gpu::overlay::perf::size(), larp_gpu::overlay::perf::Size::Simple);
     change(&mut s, SettingId::PerfHud, value::HUD_OFF).unwrap();
     assert_eq!(larp_gpu::overlay::perf::size(), larp_gpu::overlay::perf::Size::Off);
     assert!(kept(&s.path, "menu_style.ini").contains("overlay_hud = off"));
@@ -863,7 +863,7 @@ pad_chord = false
     super::super::prime_frame_generation();
     assert_eq!(larp_gpu::framegen::asked_count(), 1);
     super::super::load(ini.clone());
-    assert_eq!(perf::size(), Size::Small);
+    assert_eq!(perf::size(), Size::Simple);
     let mut host = super::OverlaySettings;
     let snapshot = host.snapshot().unwrap();
     for (id, v) in [(SettingId::FrameGen, value::FG_2X), (SettingId::PerfHud, value::HUD_COMPACT),

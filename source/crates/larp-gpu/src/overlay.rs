@@ -1,8 +1,7 @@
 //! Panels of text the layer draws over the frame it presents: the settings
-//! menu (`larp_hle::settings`) in the middle, the performance panel
-//! ([`perf`]) in the top left corner, and the pipelines' progress
+//! menu (`larp_hle::settings`) in the middle and the pipelines' progress
 //! (`crate::pipeline`) in the middle of the top, each shown and hidden on
-//! its own.
+//! its own; and, in a corner under them, the F9 counter ([`perf`]).
 //! Drawn on the host side, at the output size, after the title's frame is
 //! copied into the swap chain's buffer.
 //!
@@ -11,14 +10,14 @@
 //! present while it shows copies that buffer into the back buffer
 //! (`CopyTextureRegion`), on either path a picture reaches the swap chain
 //! by (`Host::present`, and frame generation's own presents). With none
-//! shown, the present reads one flag and nothing else is done; nothing runs
+//! shown, the present reads two flags and nothing else is done; nothing runs
 //! on the recording threads.
 
+mod corner;
 mod font;
 pub mod ingame;
-pub mod perf;
-mod painted;
 pub mod panels;
+pub mod perf;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -37,8 +36,6 @@ pub enum Tone {
     Now,
     /// "Takes effect at the next start".
     Later,
-    /// A colour of its own (the performance panel's memory pools).
-    Rgb([u8; 3]),
 }
 
 /// What a row is, which sets its height and its background.
@@ -51,14 +48,6 @@ pub enum Band {
     Selected,
     /// A thin row with a line across.
     Rule,
-    /// A bar graph across the row, oldest bar first, the newest against
-    /// the right margin: each bar's height (255 the row's) and colour.
-    /// Its spans are not drawn.
-    Bars(Vec<(u8, Tone)>),
-    /// A row of two lines' height whose first span is drawn at twice the
-    /// size (each of its characters takes two columns); the other spans
-    /// stand on its baseline.
-    Head,
     /// A thin bar across the row, `thick` pixels high before scaling, a
     /// pixel below the row's top: a dim track, the parts laid on it from
     /// the left (each's length in 65,535ths of the track, and its colour),
@@ -102,16 +91,15 @@ impl Panel {
     /// The panels lay their values against a width their English labels fit
     /// in; translated labels run longer ("não nomeada por nenhum pool" is 27
     /// columns of a 30-column panel), and a fixed width drew them under their
-    /// values. A head row's first span takes two columns a character.
+    /// values.
     pub fn fit(mut self, least: u16) -> Self {
         let edge = self.columns;
         let width = |row: &Row, i: usize| {
-            let big = if row.band == Band::Head && i == 0 { 2 } else { 1 };
-            larp_core::i18n::display_width(&row.spans[i].text) as u16 * big
+            larp_core::i18n::display_width(&row.spans[i].text) as u16
         };
         let mut wanted = edge.max(least);
         for row in &self.rows {
-            if matches!(row.band, Band::Bars(_) | Band::Meter { .. } | Band::Rule) {
+            if matches!(row.band, Band::Meter { .. } | Band::Rule) {
                 continue;
             }
             let mut spans: Vec<(u16, u16)> =
@@ -144,20 +132,15 @@ impl Panel {
 }
 
 /// A place a panel is drawn at, each with a panel of its own: the middle
-/// of the output (the menu's, [`show`]), its top left corner
-/// ([`show_in_corner`]) and the middle of its top ([`show_at_top`]).
+/// of the output (the menu's, [`show`]) and the middle of its top
+/// ([`show_at_top`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Middle = 0,
-    Corner = 1,
-    Top = 2,
+    Top = 1,
 }
 
-const PLACES: [Place; 3] = [Place::Middle, Place::Corner, Place::Top];
-
-fn recorded(shown: impl Fn(Place) -> bool, ingame_usable: bool) -> impl Iterator<Item = Place> {
-    PLACES.into_iter().filter(move |&place| (place != Place::Corner || !ingame_usable) && shown(place))
-}
+const PLACES: [Place; 2] = [Place::Middle, Place::Top];
 
 /// A place's panel: whether it shows, and the panel with its number (one
 /// more at each show, over all places).
@@ -178,7 +161,7 @@ enum Content {
     Painted(Painter),
 }
 
-static SLOTS: [Slot; 3] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 3];
+static SLOTS: [Slot; 2] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 2];
 /// Whether any panel shows: the one thing the present reads while none does.
 static SHOWN: AtomicBool = AtomicBool::new(false);
 /// Held while a place's flag and [`SHOWN`] change together, so that one
@@ -222,22 +205,6 @@ pub fn hide() {
     take_away(Place::Middle);
 }
 
-/// Shows in the corner, from the next present on, the picture `painter` paints.
-pub(crate) fn show_painted_in_corner(painter: Painter) {
-    put_content(Place::Corner, Content::Painted(painter));
-}
-
-/// Shows `panel` in the top left corner from the next present on, in place
-/// of the one shown there.
-pub(crate) fn show_in_corner(panel: Panel) {
-    put(Place::Corner, panel);
-}
-
-/// Shows no panel in the corner from the next present on.
-pub(crate) fn hide_corner() {
-    take_away(Place::Corner);
-}
-
 /// Shows `panel` in the middle of the top from the next present on, in
 /// place of the one shown there.
 pub(crate) fn show_at_top(panel: Panel) {
@@ -251,7 +218,7 @@ pub(crate) fn hide_top() {
 
 /// Whether a panel is to be drawn.
 pub(crate) fn shown() -> bool {
-    SHOWN.load(Ordering::Acquire)
+    SHOWN.load(Ordering::Acquire) || perf::open()
 }
 
 /// A cell of the grid before scaling: the smoothed glyph (10 x 18) and a
@@ -284,8 +251,8 @@ impl Look {
         Look { scale: scale as f32, margin: MARGIN, row: ROW_H, border: true }
     }
 
-    /// The corner panel's: closer set, with no line around it.
-    fn corner(scale: f32) -> Look {
+    /// The progress panel's: closer set, with no line around it.
+    fn top(scale: f32) -> Look {
         Look { scale, margin: 12, row: 22, border: false }
     }
 
@@ -311,7 +278,6 @@ fn tone(tone: Tone) -> [u8; 3] {
         Tone::Fixed => [228, 182, 100],
         Tone::Now => [132, 204, 148],
         Tone::Later => [212, 170, 112],
-        Tone::Rgb(colour) => colour,
     }
 }
 
@@ -319,7 +285,6 @@ fn row_height(band: &Band, look: &Look) -> u32 {
     match band {
         Band::Title => TITLE_H,
         Band::Rule => RULE_H,
-        Band::Bars(_) | Band::Head => 2 * look.row,
         Band::Meter { thick, .. } => u32::from(*thick) + 3,
         Band::Plain | Band::Selected => look.row,
     }
@@ -387,8 +352,8 @@ fn raster(panel: &Panel, look: Look) -> Picture {
     }
     let mut y = top(panel, &look);
     // Text, drawn once the bands are down: column, top before scaling, the
-    // glyphs' size (1, or 2 for a head row's first span), text, colour.
-    let mut texts: Vec<(u32, u32, u32, &str, [u8; 3])> = Vec::new();
+    // text, colour.
+    let mut texts: Vec<(u32, u32, &str, [u8; 3])> = Vec::new();
     for row in &panel.rows {
         let rh = row_height(&row.band, &look);
         let (y0, y1) = (px(y), px(y + rh));
@@ -398,22 +363,6 @@ fn raster(panel: &Panel, look: Look) -> Picture {
             Band::Rule => {
                 let line = px(y + rh / 2);
                 fill(px(look.margin), line, width - px(look.margin), line + one, RULE);
-            }
-            Band::Bars(bars) => {
-                // A baseline, and the bars standing on it in slots of three
-                // (two of bar, one of gap) before scaling.
-                let (left, right) = (look.margin, w - look.margin);
-                let base = y + rh - 1;
-                fill(px(left), px(base), px(right), y1, RULE);
-                let shown = bars.len().min(((right - left) / 3) as usize);
-                let mut x = right - shown as u32 * 3;
-                for &(tall, tone_of) in &bars[bars.len() - shown..] {
-                    let bar = (u32::from(tall) * (rh - 2) / 255).max(u32::from(tall > 0));
-                    fill(px(x), px(base - bar), px(x + 2), px(base), tone(tone_of));
-                    x += 3;
-                }
-                y += rh;
-                continue;
             }
             Band::Meter { parts, mark, thick } => {
                 let (left, right) = (px(look.margin), px(w - look.margin));
@@ -434,28 +383,20 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 y += rh;
                 continue;
             }
-            Band::Plain | Band::Head => {}
+            Band::Plain => {}
         }
-        // Glyphs sit in the middle of their row. In a head row the first
-        // span's are twice the size and the others stand on its baseline (a
-        // glyph's is 14 of its 18 rows down).
-        let head = row.band == Band::Head;
-        let first = y + rh.saturating_sub(GLYPH_H * if head { 2 } else { 1 }) / 2;
-        for (n, span) in row.spans.iter().enumerate() {
-            let (big, at) = match (head, n) {
-                (true, 0) => (2, first),
-                (true, _) => (1, first + 14),
-                (false, _) => (1, first),
-            };
-            texts.push((u32::from(span.column), at, big, span.text.as_str(), tone(span.tone)));
+        // Glyphs sit in the middle of their row.
+        let at = y + rh.saturating_sub(GLYPH_H) / 2;
+        for span in &row.spans {
+            texts.push((u32::from(span.column), at, span.text.as_str(), tone(span.tone)));
         }
         y += rh;
     }
     let is_zh_tw = larp_core::i18n::language() == "zh-TW";
-    for (column, top, big, text, colour) in texts {
+    for (column, top, text, colour) in texts {
         let mut col = column;
         for c in text.chars() {
-            let cw = larp_core::i18n::char_width(c) as u32 * big;
+            let cw = larp_core::i18n::char_width(c) as u32;
             if col + cw > u32::from(panel.columns) {
                 break;
             }
@@ -465,12 +406,12 @@ fn raster(panel: &Panel, look: Look) -> Picture {
             }
             if c.is_ascii() {
                 let glyph = font::glyph(c);
-                let left = look.margin + col * CELL_W + big;
+                let left = look.margin + col * CELL_W + 1;
                 // The picture's pixels for one of the glyph's.
-                let k = look.scale * big as f32;
+                let k = look.scale;
                 let (x0, y0) = (px(left), px(top));
-                let x1 = px(left + glyph[0].len() as u32 * big).min(width);
-                let y1 = px(top + GLYPH_H * big).min(height);
+                let x1 = px(left + glyph[0].len() as u32).min(width);
+                let y1 = px(top + GLYPH_H).min(height);
                 for y in y0..y1 {
                     let (v0, v1) = ((y - y0) as f32 / k, (y + 1 - y0) as f32 / k);
                     for x in x0..x1 {
@@ -498,7 +439,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 let left = look.margin + col * CELL_W;
                 let (x0, y0) = (px(left), px(top));
                 let cell_w_px = px(cw * CELL_W).max(1);
-                let cell_h_px = px(GLYPH_H * big).max(1);
+                let cell_h_px = px(GLYPH_H).max(1);
                 if let Some(mask) = font::rasterize_unicode(c, cell_w_px, cell_h_px, is_zh_tw) {
                     let x1 = (x0 + cell_w_px).min(width);
                     let y1 = (y0 + cell_h_px).min(height);
@@ -993,7 +934,7 @@ mod copy {
         buffer: Option<(ID3D12Resource, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)>,
         number: u64,
         /// How far the picture stands in from the output's edges (the
-        /// corner's panel).
+        /// top panel).
         inset: u32,
         /// The buffer holds RGBA blended over the frame, not a texture copied.
         blend: bool,
@@ -1006,23 +947,23 @@ mod copy {
         }
     }
 
-    /// Between the corner's panel and the output's edges, before scaling.
-    const CORNER_INSET: u32 = 16;
+    /// Between the top panel and the output's edges, before scaling.
+    const TOP_INSET: u32 = 16;
 
-    /// The scale the corner's panel is drawn at: the monitor's scale for
+    /// The scale the top panel is drawn at: the monitor's scale for
     /// text (its DPI over 96) times how much the picture is stretched into
     /// the window, so that the panel is as large on the screen as the
     /// system's setting asks of text. At 96 DPI it is 3/4: the font's lines
     /// are 18 pixels, a little above the system's own text. In eighths, so
     /// that the panel's edges fall the same from one drawing to the next.
-    fn corner_scale(back_height: u32) -> f32 {
+    fn top_scale(back_height: u32) -> f32 {
         const AT_96_DPI: f32 = 0.75;
         let (dpi, client_height) = crate::host::shown_dpi().unwrap_or((96, back_height));
         let stretch = if client_height > 0 { back_height as f32 / client_height as f32 } else { 1.0 };
         ((dpi as f32 / 96.0 * AT_96_DPI * stretch * 8.0).round() / 8.0).clamp(0.5, 4.0)
     }
 
-    static DRAWN: [Mutex<Option<Drawn>>; 3] = [const { Mutex::new(None) }; 3];
+    static DRAWN: [Mutex<Option<Drawn>>; 2] = [const { Mutex::new(None) }; 2];
 
     fn texel(format: DXGI_FORMAT) -> Option<Texel> {
         Some(match format {
@@ -1034,11 +975,17 @@ mod copy {
         })
     }
 
+    /// What a recorded list reads.
+    pub(crate) struct Held {
+        _counter: Option<std::sync::Arc<super::corner::Prepared>>,
+        _panels: Vec<ID3D12Resource>,
+    }
+
     /// Records into `list` the copies of the panels shown into `back` (in
     /// the copy-destination state, `width` x `height` of `format`), drawing
-    /// a panel first if it changed. Returns the buffers copied from, which
-    /// the caller keeps until the list has run; `None` if nothing was
-    /// recorded.
+    /// a panel first if it changed, over the F9 counter. Returns what the
+    /// list reads, which the caller keeps until it has run; `None` if
+    /// nothing was recorded.
     #[inline(never)]
     pub(crate) fn record(
         host: &crate::host::Host,
@@ -1047,13 +994,16 @@ mod copy {
         format: DXGI_FORMAT,
         width: u32,
         height: u32,
-    ) -> Option<Vec<ID3D12Resource>> {
-        let texel = texel(format)?;
+    ) -> Option<Held> {
+        let counter = super::corner::record(host, list, back, format, width, height);
+        let texel = texel(format);
         let shown = |place: Place| SLOTS[place as usize].shown.load(std::sync::atomic::Ordering::Acquire);
-        let buffers: Vec<ID3D12Resource> = super::recorded(shown, super::perf::ingame_owns_corner())
-            .filter_map(|place| record_one(host, list, back, format, texel, width, height, place))
+        let buffers: Vec<ID3D12Resource> = super::PLACES
+            .into_iter()
+            .filter(|&place| shown(place))
+            .filter_map(|place| record_one(host, list, back, format, texel?, width, height, place))
             .collect();
-        (!buffers.is_empty()).then_some(buffers)
+        (counter.is_some() || !buffers.is_empty()).then_some(Held { _counter: counter, _panels: buffers })
     }
 
     /// [`record`] for the panel at `place`.
@@ -1093,11 +1043,11 @@ mod copy {
                     (s > 0).then_some(())?;
                     (raster(panel, Look::menu(s)), 0)
                 }
-                Place::Corner | Place::Top => {
-                    let look = Look::corner(corner_scale(height));
+                Place::Top => {
+                    let look = Look::top(top_scale(height));
                     let (w, h) = size(panel, &look);
-                    (look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height).then_some(())?;
-                    (raster(panel, look), look.px(CORNER_INSET))
+                    (look.px(w + 2 * TOP_INSET) <= width && look.px(h + 2 * TOP_INSET) <= height).then_some(())?;
+                    (raster(panel, look), look.px(TOP_INSET))
                 }
             };
             Some((squeeze(picture, fx, fy), inset))
@@ -1122,7 +1072,7 @@ mod copy {
                 d.number = number;
                 d.inset = 0;
                 d.blend = true;
-                return blended(host, list, back, format, width, height, d, place);
+                return blended(host, list, back, format, width, height, d);
             }
             let pitch = (picture.width as u64 * texel.bytes() as u64)
                 .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
@@ -1147,7 +1097,7 @@ mod copy {
             d.blend = false;
         }
         if d.blend {
-            return blended(host, list, back, format, width, height, d, place);
+            return blended(host, list, back, format, width, height, d);
         }
         let (buffer, footprint) = d.buffer.as_ref()?;
         let f = footprint.Footprint;
@@ -1157,7 +1107,6 @@ mod copy {
         }
         let (x, y) = match place {
             Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
-            Place::Corner => super::panels::place((f.Width, f.Height), (width, height), inset),
             Place::Top => ((width - f.Width) / 2, inset),
         };
         let from = D3D12_TEXTURE_COPY_LOCATION {
@@ -1188,17 +1137,13 @@ mod copy {
         width: u32,
         height: u32,
         d: &Drawn,
-        place: Place,
     ) -> Option<ID3D12Resource> {
         let (buffer, footprint) = d.buffer.as_ref()?;
         let f = footprint.Footprint;
         if f.Width > width || f.Height > height {
             return None;
         }
-        let at = match place {
-            Place::Corner => super::panels::place((f.Width, f.Height), (width, height), (14 * height).div_ceil(941)),
-            _ => ((width - f.Width) / 2, (height - f.Height) / 2),
-        };
+        let at = ((width - f.Width) / 2, (height - f.Height) / 2);
         super::blend::draw(host, list, back, format, (width, height), buffer, f.RowPitch, at, (f.Width, f.Height))
             .then(|| buffer.clone())
     }
@@ -1223,16 +1168,7 @@ mod copy {
 
 #[cfg(test)]
 mod tests {
-    use super::{Band, PLACES, Panel, Place, Row, Span, Tone, recorded};
-
-    #[test]
-    fn the_classic_hud_is_suppressed_when_the_in_game_overlay_owns_the_corner() {
-        assert_eq!(recorded(|_| true, false).collect::<Vec<_>>(), PLACES, "Classic records every shown panel");
-        assert_eq!(recorded(|_| true, true).collect::<Vec<_>>(), [Place::Middle, Place::Top], "Quick takes the corner before either pass records");
-        assert_eq!(recorded(|place| place == Place::Corner, false).collect::<Vec<_>>(), [Place::Corner]);
-        assert!(recorded(|place| place == Place::Corner, true).next().is_none());
-        assert!(recorded(|_| false, false).next().is_none(), "a hidden panel is never recorded");
-    }
+    use super::{Band, Panel, Row, Span, Tone};
 
     #[test]
     fn a_blended_panel_leaves_how_solid_it_is_in_a_cleared_alpha() {
@@ -1319,21 +1255,6 @@ mod tests {
         let panel = Panel { columns: 30, rows: vec![row(&[(0, "RAM"), (24, "6.3 GB")])] }.fit(33);
         assert_eq!(panel.columns, 33);
         assert_eq!(columns(&panel.rows[0]), [0, 27]);
-    }
-
-    #[test]
-    fn a_head_rows_large_figure_counts_twice() {
-        let head = Row {
-            band: Band::Head,
-            spans: vec![
-                Span { column: 0, text: "144".into(), tone: Tone::Heading },
-                Span { column: 7, text: "(288)".into(), tone: Tone::Text },
-                Span { column: 13, text: "fps".into(), tone: Tone::Dim },
-                Span { column: 23, text: "6.9 ms".into(), tone: Tone::Value },
-            ],
-        };
-        let panel = Panel { columns: 29, rows: vec![head] }.fit(0);
-        assert_eq!(panel.columns, 29);
     }
 
     #[test]

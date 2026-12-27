@@ -30,6 +30,8 @@ impl MigrationReport {
     }
 }
 
+const RETIRED_UI: [&str; 4] = ["perf_overlay_style", "hud_specs", "panel_color", "panel_small_detail"];
+
 const GRAPHICS: &str = "graphics";
 const LEGACY_GAME: &str = "graphics.game";
 const RETIRED_GRAPHICS: [&str; 22] = [
@@ -182,6 +184,13 @@ pub fn migrate_in_place(doc: &mut LmbDoc) -> MigrationReport {
             if doc.remove(section, key).is_some() {
                 report.removed_retired.push(format!("{section}.{key}"));
             }
+        }
+    }
+
+    // The former performance HUDs' own looks: the counter has a single one.
+    for key in RETIRED_UI {
+        if doc.remove("ui", key).is_some() {
+            report.removed_retired.push(format!("ui.{key}"));
         }
     }
 

@@ -4,7 +4,7 @@ use std::cell::Cell;
 use larp_ingame_ui::host::{DisplayInfo, HostError, OverlayHost, ToastKind};
 use larp_ingame_ui::input::{InputEvent, InputKind, Key};
 use larp_ingame_ui::settings::{SettingId, Settings, When, value};
-use larp_ingame_ui::showcase::{display_4k, gameplay_samples, perf_status, states};
+use larp_ingame_ui::showcase::{display_4k, gameplay_samples, states};
 use larp_ingame_ui::{FrameSample, OverlayShell};
 use larp_ui::primitives::{FramePacket, OutputSpec};
 use larp_ui::text::TextSystem;
@@ -106,105 +106,9 @@ fn steady_state_frames_never_allocate_in_any_showcase_state() {
 }
 
 #[test]
-fn the_mini_pill_never_allocates_as_its_rate_vram_and_ram_change() {
-    use larp_ingame_ui::paint::rate_line_with_status;
-
-    let boot = Settings::defaults().with(SettingId::BootHint, value::OFF).with(SettingId::PerfHud, value::HUD_COMPACT);
-    let spec = OutputSpec::new(3840, 2160, 1);
-    let mut shell = OverlayShell::new(boot, display_4k(), 0.0);
-    let mut text = TextSystem::new();
-    let mut packet = FramePacket::with_capacity();
-    let mut host = NullHost;
-    let samples = gameplay_samples();
-    let status = |i: usize| {
-        let step = (i % 97) as f32;
-        larp_ingame_ui::PerfStatus {
-            fg_factor: 2 + (i % 3) as u8,
-            vram_used_gb: 6.0 + step * 0.27,
-            vram_total_gb: if i % 2 == 0 { 32.0 } else { 11.8 + step * 0.13 },
-            ram_used_gb: 9.5 + step * 0.31,
-            ..perf_status()
-        }
-    };
-    let sample = |i: usize| {
-        let s = samples[i % samples.len()];
-        FrameSample { frame_ms: s.frame_ms * (1.0 + (i % 7) as f32 * 0.2), ..s }
-    };
-    let mut t = 0.0;
-    for i in 0..samples.len() {
-        t += 1.0 / 120.0;
-        shell.set_perf_status(status(i));
-        shell.push_frame_sample(sample(i));
-        shell.tick(t, &mut host);
-        shell.build(&mut packet, &mut text, spec, i as u64).unwrap();
-    }
-    let mut drawn = 0;
-    let mut lines = 0;
-    let mut last = rate_line_with_status(&shell.telemetry().stats(), shell.perf_status());
-    let n = allocations(|| {
-        for i in 0..samples.len() {
-            t += 1.0 / 120.0;
-            shell.set_perf_status(status(i + 31));
-            shell.push_frame_sample(sample(i + 3));
-            shell.tick(t, &mut host);
-            drawn += usize::from(shell.build(&mut packet, &mut text, spec, 1000 + i as u64).unwrap() != 0);
-            let line = rate_line_with_status(&shell.telemetry().stats(), shell.perf_status());
-            assert!(line.as_str().contains(" | VRAM ") && line.as_str().contains(" | RAM "));
-            lines += usize::from(line != last);
-            last = line;
-        }
-    });
-    assert_eq!(n, 0);
-    assert_eq!(drawn, samples.len(), "the mini pill drew {drawn} of {} frames", samples.len());
-    assert!(lines >= samples.len() / 2, "the pill's line changed on only {lines} frames");
-    let seen = shell.perf_status();
-    assert!(seen.vram_used_gb > 0.0 && seen.vram_total_gb > 0.0 && seen.ram_used_gb > 0.0);
-}
-
-#[test]
-fn classic_glass_hud_never_allocates_after_the_glyphs_are_warm() {
-    let spec = OutputSpec::new(3840, 2160, 1);
-    let samples = gameplay_samples();
-    for mode in [value::HUD_COMPACT, value::HUD_EXPANDED] {
-        let boot = Settings::defaults()
-            .with(SettingId::BootHint, value::OFF)
-            .with(SettingId::PerfOverlayStyle, value::PERF_STYLE_CLASSIC)
-            .with(SettingId::PerfHud, mode);
-        let mut shell = OverlayShell::new(boot, display_4k(), 0.0);
-        let mut text = TextSystem::new();
-        let mut packet = FramePacket::with_capacity();
-        let mut host = NullHost;
-        let mut t = 0.0;
-        let mut draw = |revision: u64, sample: FrameSample| {
-            t += 1.0 / 120.0;
-            shell.set_perf_status(perf_status());
-            shell.push_frame_sample(sample);
-            shell.tick(t, &mut host);
-            assert_ne!(
-                shell.build(&mut packet, &mut text, spec, revision).unwrap(),
-                0
-            );
-        };
-        for (i, sample) in samples.iter().copied().enumerate() {
-            draw(i as u64, sample);
-        }
-        assert_eq!(
-            allocations(|| {
-                for (i, sample) in samples.iter().copied().enumerate() {
-                    draw(1000 + i as u64, sample);
-                }
-            }),
-            0,
-            "mode {mode}"
-        );
-    }
-}
-
-#[test]
 fn input_routing_and_the_closed_gate_never_allocate() {
     let boot = Settings::defaults().with(SettingId::BootHint, value::OFF).with(SettingId::PerfHud, value::HUD_OFF);
     let mut shell = OverlayShell::new(boot, display_4k(), 0.0);
-    shell.set_perf_status(perf_status());
     let spec = OutputSpec::new(3840, 2160, 1);
     let mut text = TextSystem::new();
     let mut packet = FramePacket::with_capacity();

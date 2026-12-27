@@ -31,7 +31,6 @@ pub fn check() {
                 )
             });
         let _ = DETECTED_GPU.set((gpu_name.clone(), driver_str.clone()));
-        larp_gpu::overlay::ingame::set_detected_gpu_specs(gpu_name.clone(), driver_str.clone());
     }
 
     if silent {

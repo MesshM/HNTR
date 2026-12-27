@@ -364,9 +364,7 @@ fn submit_and_present_pgo_boundaries_preserve_zen5_l1i_budget() {
         ]),
         (include_str!("list.rs"), &["pub(crate) fn recycle("]),
         (include_str!("queue.rs"), &["pub(crate) fn release_held(", "fn drain_held("]),
-        (include_str!("overlay/painted.rs"), &["fn paint_loop("]),
-        (include_str!("overlay/painted/small.rs"), &["pub(super) fn paint("]),
-        (include_str!("overlay/painted/canvas.rs"), &["    pub fn text("]),
+        (include_str!("overlay/perf.rs"), &["fn work("]),
         (include_str!("framegen.rs"), &[
             "pub(crate) fn present(",
             "fn make_feature(",

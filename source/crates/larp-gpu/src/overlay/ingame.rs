@@ -1,13 +1,13 @@
 use std::sync::atomic::Ordering::{Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use larp_ingame_ui::settings::value;
 use larp_ingame_ui::input::InputKind;
 use larp_ingame_ui::{
-    DisplayInfo, FgHealth, FrameSample, GamePauseState, HudCorner, InputEvent, OverlayHost, OverlayShell,
-    PerfStats, PerfStatus, PrewarmLook, PrewarmReport, Replays, Routed, SettingId, Settings, SheetState,
+    DisplayInfo, FrameSample, GamePauseState, InputEvent, OverlayHost, OverlayShell, PerfStats, PrewarmLook,
+    PrewarmReport, Replays, Routed, SettingId, Settings, SheetState,
 };
 use larp_ui::primitives::{FramePacket, OutputSpec, Stamp};
 use larp_ui::resolve::OutputMode;
@@ -18,38 +18,12 @@ use larp_ui_d3d12::renderer::{ExternalTarget, RenderError, UiRenderer};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
-use crate::framegen::Generator;
 use crate::host::Host;
 use crate::present_queue::PresentQueue;
 
 const SAMPLES: usize = 128;
-const STATUS_EVERY_S: f64 = 0.5;
+const DISPLAY_EVERY_S: f64 = 0.5;
 const MAX_RETIRED_DRAWS: usize = 4;
-
-static HUD_VISIBLE: AtomicBool = AtomicBool::new(false);
-static RESIDENT_BYTES: AtomicU64 = AtomicU64::new(0);
-static COMMIT_BYTES: AtomicU64 = AtomicU64::new(0);
-
-fn bytes_to_gib(bytes: u64) -> f32 {
-    (bytes as f64 / f64::from(1u32 << 30)) as f32
-}
-
-fn start_memory_sampler() {
-    static SAMPLER: OnceLock<()> = OnceLock::new();
-    SAMPLER.get_or_init(|| {
-        if let Err(error) = std::thread::Builder::new().name("larp-hud-memory".into()).spawn(|| {
-            loop {
-                if HUD_VISIBLE.load(Acquire) && DRAWABLE.load(Relaxed) == YES && !bench() && !classic() {
-                    RESIDENT_BYTES.store(crate::host::private_resident(), Relaxed);
-                    COMMIT_BYTES.store(crate::host::private_bytes(), Relaxed);
-                }
-                std::thread::sleep(Duration::from_millis(1750));
-            }
-        }) {
-            tracing::warn!(%error, "HUD memory sampler unavailable");
-        }
-    });
-}
 
 fn pack_present_sample(ms: f32, base_ms: f32) -> u64 {
     u64::from(ms.to_bits()) | (u64::from(base_ms.to_bits()) << 32)
@@ -72,8 +46,6 @@ static INSTALLED: AtomicBool = AtomicBool::new(false);
 static OPEN: AtomicBool = AtomicBool::new(false);
 // Settings callbacks may already hold STATE through the F10 input path.
 static REQUESTED_HUD: AtomicU8 = AtomicU8::new(u8::MAX);
-static REQUESTED_HUD_HIDDEN: AtomicU8 = AtomicU8::new(u8::MAX);
-static REQUESTED_HUD_STYLE: AtomicU8 = AtomicU8::new(u8::MAX);
 static ACHIEVEMENT_PENDING: AtomicBool = AtomicBool::new(false);
 static STORAGE_WARNING_PENDING: AtomicBool = AtomicBool::new(false);
 static REQUESTED_OPEN_ACHIEVEMENTS: AtomicBool = AtomicBool::new(false);
@@ -86,6 +58,7 @@ fn take_storage_warning(pending: &AtomicBool, bench: bool, no_ui: Option<&std::f
     pending.swap(false, Acquire) && !bench && no_ui != Some(std::ffi::OsStr::new("1"))
 }
 
+/// The counter's size was set elsewhere: the shell's own copy follows.
 pub fn set_hud_mode(mode: u8) {
     REQUESTED_HUD.store(mode, Release);
 }
@@ -194,7 +167,7 @@ pub fn bench() -> bool {
 }
 
 /// The boot settings the shell starts from: in bench mode the hint and the
-/// perf HUD are forced off for this run without touching what is saved.
+/// counter are forced off for this run without touching what is saved.
 pub fn boot_settings(saved: Settings, bench: bool) -> Settings {
     if bench { saved.with(SettingId::BootHint, value::OFF).with(SettingId::PerfHud, value::HUD_OFF) } else { saved }
 }
@@ -318,7 +291,7 @@ pub fn install(host: Box<dyn OverlayHost + Send>, saved: Settings, bench: bool) 
         revision: 0,
         drained: PRESENT.head.load(Relaxed),
         warmup_until: 0.0,
-        status_at: f64::NEG_INFINITY,
+        display_at: f64::NEG_INFINITY,
         queued: Replays::default(),
         draw: None,
         retired: crate::host::on_wine().then(Vec::new),
@@ -340,16 +313,9 @@ pub fn install(host: Box<dyn OverlayHost + Send>, saved: Settings, bench: bool) 
     SHELL_PAUSE.store(GamePauseState::Loading as u8, Release);
     PRESENT.last.store(0, Relaxed);
     *state = Some(Box::new(ingame));
-    if let Some(o) = state.as_mut() {
-        let hidden = match REQUESTED_HUD_HIDDEN.swap(u8::MAX, Acquire) {
-            u8::MAX => super::perf::classic_owns_corner(),
-            v => v != 0,
-        };
-        o.shell.set_hud_hidden(hidden);
-        drain_requested_hud_style(o);
-    }
-    if !bench {
-        start_memory_sampler();
+    if let Some(o) = state.as_ref().filter(|_| !bench) {
+        // The counter shows from the start at the size saved, or as the launch asked.
+        super::perf::set_size(super::perf::Size::of(u32::from(o.shell.settings().get(SettingId::PerfHud))));
     }
     INSTALLED.store(true, Release);
     publish(state.as_deref());
@@ -424,8 +390,6 @@ pub fn route(ev: InputEvent) -> Option<Routed> {
     let mut state = lock();
     let o = state.as_mut()?;
     let routed = o.shell.handle(ev, &mut *o.host);
-    drain_requested_hud_hidden(o);
-    drain_requested_hud_style(o);
     publish(state.as_deref());
     Some(routed)
 }
@@ -449,8 +413,6 @@ pub fn route_pointer(x: f32, y: f32, client: (f32, f32), down: Option<bool>) -> 
         return None;
     }
     let routed = o.shell.handle(InputEvent { t: now(), kind }, &mut *o.host);
-    drain_requested_hud_hidden(o);
-    drain_requested_hud_style(o);
     publish(state.as_deref());
     Some(routed)
 }
@@ -463,8 +425,6 @@ pub fn route_wheel(notches: i8) -> Option<Routed> {
     let mut state = lock();
     let o = state.as_mut()?;
     let routed = o.shell.handle(InputEvent { t: now(), kind: InputKind::Wheel { notches } }, &mut *o.host);
-    drain_requested_hud_hidden(o);
-    drain_requested_hud_style(o);
     publish(state.as_deref());
     Some(routed)
 }
@@ -484,8 +444,9 @@ pub fn bug_bundle_key() -> bool {
 }
 
 pub(crate) fn bundle_view() -> Option<(Settings, DisplayInfo, PerfStats)> {
-    let state = lock();
-    let o = state.as_ref()?;
+    let mut state = lock();
+    let o = state.as_mut()?;
+    o.drain(now());
     let display = o.host.current_display_info();
     let running = o
         .shell
@@ -499,8 +460,6 @@ pub(crate) fn bundle_view() -> Option<(Settings, DisplayInfo, PerfStats)> {
 pub fn tick() -> Replays {
     if !TICK_ACTIVE.load(Acquire)
         && REQUESTED_HUD.load(Acquire) == u8::MAX
-        && REQUESTED_HUD_HIDDEN.load(Acquire) == u8::MAX
-        && REQUESTED_HUD_STYLE.load(Acquire) == u8::MAX
         && !crate::hdrshot::notice_pending()
         && !ACHIEVEMENT_PENDING.load(Acquire)
         && !REQUESTED_OPEN_ACHIEVEMENTS.load(Acquire)
@@ -514,10 +473,8 @@ pub fn tick() -> Replays {
     let t = now();
     let mode = REQUESTED_HUD.swap(u8::MAX, Acquire);
     if mode != u8::MAX {
-        o.shell.set_hud_mode(u16::from(mode), t);
+        o.shell.set_hud_mode(u16::from(mode));
     }
-    drain_requested_hud_hidden(o);
-    drain_requested_hud_style(o);
     let _ = ACHIEVEMENT_PENDING.swap(false, Acquire);
     if REQUESTED_OPEN_ACHIEVEMENTS.swap(false, Acquire)
         && usable()
@@ -526,8 +483,6 @@ pub fn tick() -> Replays {
         o.shell.open_achievements_tab(t, &*o.host);
     }
     let mut replays = o.shell.tick(t, &mut *o.host);
-    drain_requested_hud_hidden(o);
-    drain_requested_hud_style(o);
     if replays.is_empty() {
         replays = std::mem::take(&mut o.queued);
     }
@@ -555,7 +510,7 @@ pub fn set_pause(pause: GamePauseState) {
 }
 
 #[inline(never)]
-pub(super) fn cycle_hud() -> bool {
+pub(super) fn cycle_counter() -> bool {
     if !INSTALLED.load(Acquire) || FAILED.load(Relaxed) || classic() || DRAWABLE.load(Relaxed) == NO || bench() {
         return false;
     }
@@ -566,37 +521,8 @@ pub(super) fn cycle_hud() -> bool {
         let kind = InputKind::Key { key: larp_ingame_ui::input::Key::F9, down };
         o.shell.handle(InputEvent { t, kind }, &mut *o.host);
     }
-    drain_requested_hud_hidden(o);
-    drain_requested_hud_style(o);
     publish(state.as_deref());
     true
-}
-
-fn drain_requested_hud_hidden(o: &mut Ingame) -> bool {
-    let hidden = REQUESTED_HUD_HIDDEN.swap(u8::MAX, Acquire);
-    if hidden != u8::MAX {
-        o.shell.set_hud_hidden(hidden != 0);
-        true
-    } else {
-        false
-    }
-}
-
-pub(super) fn set_hud_style(style: u8) {
-    REQUESTED_HUD_STYLE.store(style, Release);
-}
-
-fn drain_requested_hud_style(o: &mut Ingame) -> bool {
-    let style = REQUESTED_HUD_STYLE.swap(u8::MAX, Acquire);
-    if style == u8::MAX {
-        return false;
-    }
-    o.shell.set_perf_overlay_style(u16::from(style));
-    true
-}
-
-pub(super) fn hide_hud(hidden: bool) {
-    REQUESTED_HUD_HIDDEN.store(u8::from(hidden), Release);
 }
 
 #[inline(never)]
@@ -745,11 +671,7 @@ pub(crate) fn record(host: &Host, list: &ID3D12GraphicsCommandList, back: BackBu
         missed_prewarm();
         return None;
     };
-    if !WANTED.load(Acquire)
-        && !prewarm
-        && REQUESTED_HUD_HIDDEN.load(Acquire) == u8::MAX
-        && REQUESTED_HUD_STYLE.load(Acquire) == u8::MAX
-    {
+    if !WANTED.load(Acquire) && !prewarm {
         return None;
     }
     let mut state = lock();
@@ -762,11 +684,6 @@ pub(crate) fn record(host: &Host, list: &ID3D12GraphicsCommandList, back: BackBu
             missed_prewarm();
         }
         return None;
-    }
-    let hidden_changed = drain_requested_hud_hidden(o);
-    let style_changed = drain_requested_hud_style(o);
-    if hidden_changed || style_changed {
-        publish(Some(&*o));
     }
     let target = Target { queue, hdr: back.hdr, back: back.resource, rtv, width: back.width, height: back.height, state: back.state };
     match o.compose(host, list, target) {
@@ -858,7 +775,9 @@ fn publish(state: Option<&Ingame>) {
         let tick_active = (!failed && o.shell.needs_tick()) || !o.queued.is_empty();
         (wanted, open, tick_active, o.shell.settings().is_on(SettingId::PadChord))
     });
-    HUD_VISIBLE.store(!failed && state.is_some_and(|o| o.shell.hud_visible()), Release);
+    if !wanted {
+        super::corner::keep_clear_of(0);
+    }
     PAD_CHORD.store(pad_chord, Relaxed);
     TICK_ACTIVE.store(tick_active, Release);
     WANTED.store(wanted, Release);
@@ -924,24 +843,6 @@ struct Draw {
 
 unsafe impl Send for Draw {}
 
-enum Generation {
-    Xe { shown: u32, asked: u32, on: bool },
-    Host(Generator, u32),
-    Off,
-}
-
-fn generation_status(source: Generation) -> (FgHealth, u8, &'static str) {
-    use Generation::*;
-    let active = |shown: u32, name| (FgHealth::Active, shown.min(255) as u8, name);
-    let paused = |asked: u32, name| (FgHealth::Paused, (asked.min(5) + 1) as u8, name);
-    match source {
-        Xe { shown, .. } if shown > 1 => active(shown, "XeSS"),
-        Xe { asked, on: true, .. } if asked > 0 => paused(asked, "XeSS"),
-        Host(g, each) if each > 0 => active(each.saturating_add(1), g.name()),
-        _ => (FgHealth::Off, 1, ""),
-    }
-}
-
 struct Ingame {
     shell: OverlayShell,
     host: Box<dyn OverlayHost + Send>,
@@ -950,7 +851,7 @@ struct Ingame {
     revision: u64,
     drained: u64,
     warmup_until: f64,
-    status_at: f64,
+    display_at: f64,
     queued: Replays,
     draw: Option<Draw>,
     // Renderer heaps that may still be bound on Wine. Native Windows uses immediate retirement.
@@ -965,9 +866,9 @@ impl Ingame {
         self.drain(t);
         self.shell.set_prewarm_only(classic());
         self.shell.set_prewarm(reported_prewarm(), t);
-        if t - self.status_at >= STATUS_EVERY_S {
-            self.status_at = t;
-            self.refresh_status(host, target);
+        if t - self.display_at >= DISPLAY_EVERY_S {
+            self.display_at = t;
+            self.refresh_display(target);
         }
         let replays = self.shell.tick(t, &mut *self.host);
         if !replays.is_empty() {
@@ -985,7 +886,9 @@ impl Ingame {
         self.revision += 1;
         let text = self.text.get_or_insert_with(TextSystem::new);
         let packet = self.packet.get_or_insert_with(FramePacket::with_capacity);
+        self.shell.set_counter(super::corner::shown_at());
         let mask = self.shell.build(packet, text, spec, self.revision).map_err(Fault::Packet)?;
+        super::corner::keep_clear_of(self.shell.sheet_px());
         if mask == 0 {
             return Ok(None);
         }
@@ -1154,63 +1057,8 @@ impl Ingame {
         self.drained = head;
     }
 
-    #[inline(never)]
-    fn refresh_status(&mut self, host: &Host, target: Target) {
-        let source = if crate::xefg::presents() {
-            Generation::Xe {
-                shown: crate::xefg::shown_each(),
-                asked: crate::xefg::requested_generated(),
-                on: crate::xefg::on(),
-            }
-        } else {
-            match crate::framegen::running() {
-                Some(g) => Generation::Host(g, crate::framegen::generated_each()),
-                None => Generation::Off,
-            }
-        };
-        let (fg, fg_factor, fg_name) = generation_status(source);
-        let upscaler = crate::upscaling::active_upscaler_label();
-        let (vram_used_gb, vram_total_gb) = host
-            .video_memory()
-            .map_or((0.0, 0.0), |[budget, used, ..]| (bytes_to_gib(used), bytes_to_gib(budget)));
+    fn refresh_display(&mut self, target: Target) {
         let hdr = crate::hdr::hdr_active();
-        let specs = if hud_specs_enabled() {
-            let (gpu_name, driver) = detected_gpu_specs().unwrap_or_else(|| host.adapter_specs());
-            format_specs_strip(
-                &gpu_name,
-                driver.as_deref(),
-                env!("CARGO_PKG_VERSION"),
-                target.width,
-                target.height,
-                upscaler,
-                fg,
-                fg_factor,
-                fg_name,
-            )
-        } else {
-            larp_ingame_ui::line::Line::new()
-        };
-        let hud_corner = match crate::overlay::panels::corner() {
-            crate::overlay::panels::Corner::TopLeft => HudCorner::TopLeft,
-            crate::overlay::panels::Corner::TopRight => HudCorner::TopRight,
-            crate::overlay::panels::Corner::TopCenter => HudCorner::TopCenter,
-            crate::overlay::panels::Corner::BottomLeft => HudCorner::BottomLeft,
-            crate::overlay::panels::Corner::BottomRight => HudCorner::BottomRight,
-        };
-        self.shell.set_perf_status(PerfStatus {
-            fg,
-            fg_factor,
-            fg_name,
-            upscaler,
-            rt: crate::bvh::hooked(),
-            hdr,
-            vram_used_gb,
-            vram_total_gb,
-            ram_used_gb: bytes_to_gib(RESIDENT_BYTES.load(Relaxed)),
-            commit_gb: bytes_to_gib(COMMIT_BYTES.load(Relaxed)),
-            specs,
-            hud_corner,
-        });
         let base = self.host.current_display_info();
         self.shell.set_display_info(DisplayInfo { width: target.width, height: target.height, hdr, ..base });
     }
@@ -1235,79 +1083,6 @@ impl Ingame {
             let _ = self.retire_draw(host);
         }
     }
-}
-
-static DETECTED_GPU_SPECS: OnceLock<(String, Option<String>)> = OnceLock::new();
-
-/// Records the detected GPU adapter name and driver version (e.g. from `advisor.rs`)
-/// for the optional 1-line F9 Hardware/Build Specs Strip (`LARP_HUD_SPECS=1`).
-pub fn set_detected_gpu_specs(name: String, driver: Option<String>) {
-    if !name.trim().is_empty() {
-        let _ = DETECTED_GPU_SPECS.set((name, driver));
-    }
-}
-
-fn detected_gpu_specs() -> Option<(String, Option<String>)> {
-    DETECTED_GPU_SPECS.get().cloned()
-}
-
-static HUD_SPECS_INIT: std::sync::Once = std::sync::Once::new();
-static HUD_SPECS: AtomicBool = AtomicBool::new(false);
-
-fn ensure_hud_specs_init() {
-    HUD_SPECS_INIT.call_once(|| {
-        let on = std::env::var("LARP_HUD_SPECS")
-            .ok()
-            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"));
-        HUD_SPECS.store(on, std::sync::atomic::Ordering::Release);
-    });
-}
-
-pub fn set_hud_specs_enabled(on: bool) {
-    ensure_hud_specs_init();
-    HUD_SPECS.store(on, std::sync::atomic::Ordering::Release);
-}
-
-pub fn hud_specs_enabled() -> bool {
-    ensure_hud_specs_init();
-    HUD_SPECS.load(std::sync::atomic::Ordering::Acquire)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn format_specs_strip(
-    gpu: &str,
-    driver: Option<&str>,
-    build: &str,
-    width: u32,
-    height: u32,
-    upscaler: &str,
-    fg: FgHealth,
-    fg_factor: u8,
-    fg_name: &str,
-) -> larp_ingame_ui::line::Line<128> {
-    use core::fmt::Write;
-    let mut line = larp_ingame_ui::line::Line::new();
-    let gpu = gpu.trim();
-    if !gpu.is_empty() {
-        let _ = write!(line, "{gpu}");
-    } else {
-        let _ = write!(line, "GPU");
-    }
-    if let Some(drv) = driver.filter(|d| !d.trim().is_empty()) {
-        let _ = write!(line, " | drv {drv}");
-    }
-    if !build.trim().is_empty() {
-        let _ = write!(line, " | v{build}");
-    }
-    let _ = write!(line, " | {width}x{height}");
-    let up = if upscaler.is_empty() { "Native" } else { upscaler };
-    if fg == FgHealth::Active && fg_factor > 1 {
-        let name = if fg_name.is_empty() { "FG" } else { fg_name };
-        let _ = write!(line, " | {up} + {name} {fg_factor}x");
-    } else {
-        let _ = write!(line, " | {up}");
-    }
-    line
 }
 
 #[cfg(test)]

@@ -8,7 +8,7 @@ use super::{A, B, DOWN, KeyState, LEFT, LEFT_SHOULDER, MENU, PADS, PadState, RIG
 
 const SHIFTS: [u8; 3] = [0x10, 0xA0, 0xA1];
 
-pub(super) fn shift_held(keys: &[KeyState]) -> bool {
+fn shift_held(keys: &[KeyState]) -> bool {
     keys.iter().any(|k| SHIFTS.contains(&k.virtual_key))
 }
 

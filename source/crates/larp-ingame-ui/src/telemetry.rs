@@ -1,6 +1,5 @@
-use crate::line::Line;
-
-pub const SPARK_FRAMES: usize = 60;
+/// The frames the rate and the times are of.
+pub const RATE_FRAMES: usize = 60;
 pub const LOW_WINDOW: usize = 600;
 const WORST_MAX: usize = LOW_WINDOW / 100;
 
@@ -9,118 +8,6 @@ pub struct FrameSample {
     pub frame_ms: f32,
     pub gpu_ms: Option<f32>,
     pub cpu_ms: f32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FgHealth {
-    Off,
-    Active,
-    Paused,
-    Fallback,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum HudCorner {
-    TopLeft,
-    #[default]
-    TopRight,
-    TopCenter,
-    BottomLeft,
-    BottomRight,
-}
-
-impl HudCorner {
-    pub fn from_sides(right: bool, bottom: bool) -> Self {
-        match (right, bottom) {
-            (false, false) => Self::TopLeft,
-            (true, false) => Self::TopRight,
-            (false, true) => Self::BottomLeft,
-            (true, true) => Self::BottomRight,
-        }
-    }
-
-    pub fn is_right(self) -> bool {
-        matches!(self, Self::TopRight | Self::BottomRight)
-    }
-
-    pub fn is_center(self) -> bool {
-        matches!(self, Self::TopCenter)
-    }
-
-    pub fn is_bottom(self) -> bool {
-        matches!(self, Self::BottomLeft | Self::BottomRight)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PerfStatus {
-    pub fg: FgHealth,
-    pub fg_factor: u8,
-    pub fg_name: &'static str,
-    pub upscaler: &'static str,
-    pub rt: bool,
-    pub hdr: bool,
-    pub vram_used_gb: f32,
-    pub vram_total_gb: f32,
-    pub ram_used_gb: f32,
-    pub commit_gb: f32,
-    pub specs: Line<128>,
-    pub hud_corner: HudCorner,
-}
-
-impl Default for PerfStatus {
-    fn default() -> Self {
-        Self {
-            fg: FgHealth::Off,
-            fg_factor: 1,
-            fg_name: "",
-            upscaler: "",
-            rt: false,
-            hdr: false,
-            vram_used_gb: 0.0,
-            vram_total_gb: 0.0,
-            ram_used_gb: 0.0,
-            commit_gb: 0.0,
-            specs: Line::new(),
-            hud_corner: HudCorner::TopRight,
-        }
-    }
-}
-
-/// Returns `Some((base_fps, output_fps))` when frame generation is actively multiplying frames.
-pub fn base_and_output_fps(stats: &PerfStats, status: &PerfStatus) -> Option<(f32, f32)> {
-    if stats.samples > 0 && status.fg == FgHealth::Active && status.fg_factor > 1 && stats.fps.is_finite() && stats.fps > 0.0 {
-        let out = stats.fps;
-        let base = out / f32::from(status.fg_factor);
-        Some((base, out))
-    } else {
-        None
-    }
-}
-
-/// Returns `Some((base_low1_fps, output_low1_fps))` when frame generation is actively multiplying frames.
-pub fn base_and_output_low1_fps(stats: &PerfStats, status: &PerfStatus) -> Option<(f32, f32)> {
-    if status.fg == FgHealth::Active
-        && status.fg_factor > 1
-        && stats.low1_fps.is_finite()
-        && stats.low1_fps > 0.0
-    {
-        let out = stats.low1_fps;
-        let base = out / f32::from(status.fg_factor);
-        Some((base, out))
-    } else {
-        None
-    }
-}
-
-impl PerfStatus {
-    pub fn vram_fraction(&self) -> f32 {
-        if self.vram_total_gb > 0.0 {
-            (self.vram_used_gb / self.vram_total_gb).clamp(0.0, 1.0)
-        } else {
-            0.0
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -183,16 +70,8 @@ impl Telemetry {
         (age < self.len).then(|| self.ring[(self.head + LOW_WINDOW - 1 - age) % LOW_WINDOW])
     }
 
-    pub fn spark(&self, out: &mut [f32; SPARK_FRAMES]) -> usize {
-        let n = self.len.min(SPARK_FRAMES);
-        for (i, slot) in out.iter_mut().take(n).enumerate() {
-            *slot = self.recent(n - 1 - i).map_or(0.0, |s| s.frame_ms);
-        }
-        n
-    }
-
     pub fn stats(&self) -> PerfStats {
-        let n = self.len.min(SPARK_FRAMES);
+        let n = self.len.min(RATE_FRAMES);
         if n == 0 {
             return PerfStats::default();
         }
@@ -282,9 +161,7 @@ mod tests {
             gpu_ms: None,
             ..sample(10.0)
         });
-        let mut spark = [0.0; SPARK_FRAMES];
-        assert_eq!(t.spark(&mut spark), 1);
-        assert_eq!(spark[0], 10.0);
+        assert_eq!(t.stats().frame_ms, 10.0);
         assert_eq!(t.stats().gpu_ms, None);
 
         t.push_frame_sample(sample(20.0));
@@ -307,17 +184,14 @@ mod tests {
     }
 
     #[test]
-    fn the_ring_wraps_and_the_spark_is_oldest_first() {
+    fn the_ring_wraps_and_keeps_the_newest() {
         let mut t = Telemetry::new();
         for i in 0..(LOW_WINDOW + 10) {
             t.push_frame_sample(sample(i as f32 + 1.0));
         }
         assert_eq!(t.len(), LOW_WINDOW);
-        let mut out = [0.0; SPARK_FRAMES];
-        assert_eq!(t.spark(&mut out), SPARK_FRAMES);
         let newest = (LOW_WINDOW + 10) as f32;
-        assert_eq!(out[SPARK_FRAMES - 1], newest);
-        assert_eq!(out[0], newest - (SPARK_FRAMES as f32 - 1.0));
+        assert_eq!(t.recent(RATE_FRAMES - 1).unwrap().frame_ms, newest - (RATE_FRAMES as f32 - 1.0));
         assert_eq!(t.recent(0).unwrap().frame_ms, newest);
     }
 

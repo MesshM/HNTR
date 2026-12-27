@@ -5,20 +5,18 @@ use larp_ui::text::TextSystem;
 use crate::achievements::{AchievementNotice, AchievementSettingsView, AchievementsSnapshot};
 use crate::bundle::BundleNotice;
 use crate::host::{DisplayInfo, HostError, OverlayHost, ScreenshotNotice, ToastKind};
-use crate::input::{InputEvent, InputKind, Key, PadButton, PadFamily};
+use crate::input::{InputEvent, InputKind, PadButton, PadFamily};
 use crate::line::Line;
 use crate::settings::{SettingId, Settings, When, value};
 use crate::shell::{OverlayShell, node};
-use crate::telemetry::{FgHealth, FrameSample, PerfStatus};
+use crate::telemetry::FrameSample;
 use crate::truth::PipelineBase;
 use larp_settings_core::pipeline::{PipelineIntent, SystemCaps};
 
-pub const NAMES: [&str; 5] = [
+pub const NAMES: [&str; 3] = [
     "01_hint_toast_4k.png",
-    "02_hud_compact_4k.png",
-    "03_hud_expanded_4k.png",
-    "04_quicksheet_conflict_4k.png",
-    "05_quicksheet_fixed_restart_4k.png",
+    "02_quicksheet_conflict_4k.png",
+    "03_quicksheet_fixed_restart_4k.png",
 ];
 
 #[derive(Clone, Debug, Default)]
@@ -231,21 +229,6 @@ pub fn display_4k() -> DisplayInfo {
     }
 }
 
-pub fn perf_status() -> PerfStatus {
-    PerfStatus {
-        fg: FgHealth::Active,
-        fg_factor: 2,
-        fg_name: "FSR",
-        upscaler: "FSR",
-        rt: true,
-        hdr: true,
-        vram_used_gb: 9.8,
-        vram_total_gb: 31.4,
-        ram_used_gb: 18.4,
-        ..PerfStatus::default()
-    }
-}
-
 pub fn gameplay_samples() -> [FrameSample; 600] {
     let mut seed = 0x9e37_79b9u32;
     let mut out = std::array::from_fn(|i| {
@@ -288,8 +271,7 @@ struct Driver {
 
 impl Driver {
     fn new(boot: Settings) -> Self {
-        let mut shell = OverlayShell::new(boot, display_4k(), 0.0);
-        shell.set_perf_status(perf_status());
+        let shell = OverlayShell::new(boot, display_4k(), 0.0);
         Self {
             shell,
             host: RecordingHost::default(),
@@ -320,13 +302,6 @@ impl Driver {
     fn send(&mut self, kind: InputKind) {
         self.shell
             .handle(InputEvent { t: self.t, kind }, &mut self.host);
-    }
-
-    fn key(&mut self, key: Key) {
-        self.send(InputKind::Key { key, down: true });
-        self.wait(0.05);
-        self.send(InputKind::Key { key, down: false });
-        self.wait(0.05);
     }
 
     fn pad_down(&mut self, button: PadButton, down: bool) {
@@ -364,23 +339,13 @@ pub fn fix_button_center(hits: &HitMap) -> Option<(f32, f32)> {
 pub fn states(spec: OutputSpec) -> Result<Vec<(&'static str, OverlayShell)>, PacketError> {
     let mut out = Vec::with_capacity(NAMES.len());
 
-    let mut a = Driver::new(Settings::defaults().with(SettingId::PerfHud, value::HUD_OFF));
+    let mut a = Driver::new(Settings::defaults());
     a.wait(1.2);
-    out.push((NAMES[0], a.shell.clone()));
-
-    a.feed_until(10.0);
-    a.key(Key::F9);
-    a.wait(0.9);
-    out.push((NAMES[1], a.shell.clone()));
-
-    a.key(Key::F9);
-    a.wait(0.9);
-    out.push((NAMES[2], a.shell.clone()));
+    out.push((NAMES[0], a.shell));
 
     let boot = Settings::defaults()
         .with(SettingId::Upscaler, value::UPSCALER_OFF)
         .with(SettingId::FrameGen, value::FG_2X)
-        .with(SettingId::PerfHud, value::HUD_COMPACT)
         .with(SettingId::BootHint, value::OFF);
     let mut b = Driver::new(boot);
     b.feed_until(8.0);
@@ -391,7 +356,7 @@ pub fn states(spec: OutputSpec) -> Result<Vec<(&'static str, OverlayShell)>, Pac
     }
     b.pad(PadButton::DpadRight);
     b.wait(1.0);
-    out.push((NAMES[3], b.shell.clone()));
+    out.push((NAMES[1], b.shell.clone()));
 
     let mut packet = FramePacket::with_capacity();
     let mut text = TextSystem::new();
@@ -408,7 +373,7 @@ pub fn states(spec: OutputSpec) -> Result<Vec<(&'static str, OverlayShell)>, Pac
         });
     }
     b.wait(0.3);
-    out.push((NAMES[4], b.shell));
+    out.push((NAMES[2], b.shell));
     Ok(out)
 }
 
@@ -439,28 +404,24 @@ pub fn closed_frame(spec: OutputSpec, text: &mut TextSystem) -> Result<FramePack
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::ToastKind;
-    use crate::shell::{HudMode, SheetState, ToastState};
+    use crate::shell::{SheetState, ToastState};
 
     const SPEC: OutputSpec = OutputSpec::new(3840, 2160, 1);
 
     #[test]
-    fn the_showcase_is_driven_into_the_five_promised_states() {
+    fn the_showcase_is_driven_into_the_promised_states() {
         let s = states(SPEC).unwrap();
         let names: Vec<_> = s.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, NAMES);
         let (_, hint) = &s[0];
         assert!(hint.hint_visible());
-        assert_eq!(hint.hud_mode(), HudMode::Off);
-        assert_eq!(s[1].1.hud_mode(), HudMode::Compact);
-        assert_eq!(s[2].1.hud_mode(), HudMode::Expanded);
         let stats = s[1].1.telemetry().stats();
         assert_eq!(
             format!("{:.0} FPS · {:.1} ms", stats.fps, stats.frame_ms),
             "76 FPS · 13.1 ms"
         );
         assert!(stats.jitter_ms < 1.0);
-        let conflict = &s[3].1;
+        let conflict = &s[1].1;
         assert_eq!(conflict.sheet_state(), SheetState::Open);
         assert_eq!(conflict.truth().count(), 1);
         assert_eq!(conflict.pending_restart().count(), 0);
@@ -469,88 +430,13 @@ mod tests {
             conflict.settings().get(SettingId::RtQuality),
             value::RT_CRISP
         );
-        let fixed = &s[4].1;
+        let fixed = &s[2].1;
         assert!(fixed.truth().is_empty());
         assert_eq!(fixed.pending_restart().count(), 0);
         assert!(!fixed.restart_banner_visible());
         assert!(fixed.undo_available());
         assert_eq!(fixed.toast_state(), ToastState::Visible);
         assert!(fixed.view().flash[SettingId::FrameGen.index()] > 0.2);
-    }
-
-    fn overlaps(a: [i32; 4], b: [i32; 4]) -> bool {
-        a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
-    }
-
-    fn toast_and_hud_pairs(packet: &FramePacket) -> (usize, usize, Vec<String>) {
-        use larp_ui::primitives::{SLOT_CORNER, SLOT_TOP};
-        let glass = packet.glass();
-        let tops: Vec<_> = glass.iter().filter(|g| g.slot == SLOT_TOP).collect();
-        let huds: Vec<_> = glass.iter().filter(|g| g.slot == SLOT_CORNER).collect();
-        let mut hits = Vec::new();
-        for top in &tops {
-            for hud in &huds {
-                if overlaps(top.rect, hud.rect) {
-                    hits.push(format!("{:?} over {:?}", top.rect, hud.rect));
-                }
-            }
-        }
-        (tops.len(), huds.len(), hits)
-    }
-
-    #[test]
-    fn toasts_stack_clear_of_the_hud_in_every_state() {
-        use larp_ui::blur::ui_scale;
-        use larp_ui::views::Painter;
-        let mut text = TextSystem::new();
-        for (name, packet) in frames(SPEC, &mut text).unwrap() {
-            let (_, _, hits) = toast_and_hud_pairs(&packet);
-            assert!(hits.is_empty(), "{name}: {hits:?}");
-        }
-        let fixed = states(SPEC).unwrap().remove(4).1;
-        let mut packet = FramePacket::with_capacity();
-        text.set_scale(ui_scale(SPEC.width, SPEC.height));
-        let mut sampled = 0;
-        for (hud, morph) in [("compact", 0.0f32), ("expanded", 1.0)] {
-            for level in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
-                for toast in [ToastKind::AutoFixed, ToastKind::BootHint] {
-                    let mut v = fixed.view();
-                    v.hud_vis = 1.0;
-                    v.hud_morph = morph;
-                    v.notice_kind = ToastKind::AutoFixed;
-                    v.notice = if toast == ToastKind::AutoFixed {
-                        level
-                    } else {
-                        0.0
-                    };
-                    v.hint = if toast == ToastKind::BootHint {
-                        level
-                    } else {
-                        0.0
-                    };
-                    packet.reset(SPEC, 1);
-                    let mut p = Painter::new(&mut packet, &mut text);
-                    crate::paint::overlay(&mut p, &v);
-                    assert!(p.error().is_none());
-                    packet.finish();
-                    use larp_ui::primitives::{SLOT_CORNER, SLOT_MIDDLE};
-                    let glass = packet.glass();
-                    let corner = glass.iter().find(|g| g.slot == SLOT_CORNER).unwrap();
-                    let margin = (crate::paint::HUD_MARGIN * ui_scale(SPEC.width, SPEC.height)) as i32;
-                    assert_eq!(corner.rect[1], margin);
-                    assert!(glass.iter().any(|g| g.slot == SLOT_MIDDLE));
-                    assert!(glass.iter().filter(|g| g.slot == SLOT_MIDDLE).all(|g| !overlaps(corner.rect, g.rect)));
-                    let (tops, huds, hits) = toast_and_hud_pairs(&packet);
-                    assert!(huds >= 1, "{hud} {level} {toast:?}");
-                    assert!(hits.is_empty(), "{hud} t={level} {toast:?}: {hits:?}");
-                    if level > 0.0 {
-                        assert!(tops >= 1, "{hud} {level} {toast:?}");
-                        sampled += 1;
-                    }
-                }
-            }
-        }
-        assert_eq!(sampled, 16);
     }
 
     #[test]

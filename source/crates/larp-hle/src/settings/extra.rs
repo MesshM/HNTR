@@ -97,15 +97,6 @@ pub(super) const STARTS: &[Start] = &[
         first: Some("LARP_PANEL_SCALE"),
     },
     Start {
-        key: "perf_overlay_style",
-        store: Store::Menu,
-        values: &[
-            ("modern", "look.perf_style.modern"),
-            ("classic", "look.perf_style.classic"),
-        ],
-        first: Some("LARP_PERF_OVERLAY_STYLE"),
-    },
-    Start {
         key: "panel_corner",
         store: Store::Menu,
         values: &[
@@ -126,16 +117,9 @@ pub(super) const STARTS: &[Start] = &[
     Start {
         key: "panel_opacity",
         store: Store::Menu,
-        values: &[("50", "50%"), ("0", "0%"), ("25", "25%"), ("75", "75%"), ("100", "100%")],
+        values: &[("80", "80%"), ("40", "40%"), ("50", "50%"), ("60", "60%"), ("70", "70%"), ("90", "90%"), ("100", "100%")],
         first: Some("LARP_PANEL_OPACITY"),
     },
-    Start {
-        key: "panel_color",
-        store: Store::Menu,
-        values: &[("black", "look.color.black"), ("plum", "look.color.plum"), ("graphite", "look.color.graphite"), ("navy", "look.color.navy"), ("petrol", "look.color.petrol"), ("forest", "look.color.forest"), ("wine", "look.color.wine"), ("violet", "look.color.violet"), ("brown", "look.color.brown"), ("midnight", "look.color.midnight")],
-        first: Some("LARP_PANEL_COLOR"),
-    },
-    Start { key: "panel_small_detail", store: Store::Menu, values: ON_OFF, first: Some("LARP_PANEL_SMALL_DETAIL") },
     Start {
         key: "display_mode",
         store: Store::Menu,
@@ -501,11 +485,6 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) -> std::io::Result<()> {
         // At once: the panels read it at their next painting.
         larp_gpu::overlay::panels::set(o.key, value);
         println!("settings       menu: {} -> {}", o.key, name(o.values[to].1));
-        return Ok(());
-    }
-    if o.key == "perf_overlay_style" {
-        larp_gpu::overlay::perf::set_style(larp_gpu::overlay::perf::Style::from_setting(value));
-        println!("settings       menu: perf_overlay_style -> {}", name(o.values[to].1));
         return Ok(());
     }
     if o.key == "shader_toast" {

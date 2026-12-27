@@ -685,13 +685,13 @@ fn bug_bundle_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     keys
 }
 
-/// The performance panel's key, F9 (`larp_gpu::overlay::perf`): each
+/// The FPS counter's key, F9 (`larp_gpu::overlay::perf`): each
 /// press shows the next size or hides the panel.
 /// The title is not given the key.
 fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
     const F9: u8 = 0x78;
     let held = keys.iter().any(|k| k.virtual_key == F9);
-    larp_gpu::overlay::perf::key(held, held && overlay::shift_held(&keys));
+    larp_gpu::overlay::perf::key(held);
     keys.retain(|k| k.virtual_key != F9);
     keys
 }

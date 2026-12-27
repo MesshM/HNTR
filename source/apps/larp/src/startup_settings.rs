@@ -1,4 +1,4 @@
-pub(crate) const MENU_VARS: [(&str, &str, fn(&str) -> Option<&'static str>); 14] = [
+pub(crate) const MENU_VARS: [(&str, &str, fn(&str) -> Option<&'static str>); 11] = [
     ("controls", "LARP_CONTROLS", |v| match v {
         "mnk" => Some("mnk"),
         "pad" => Some("pad"),
@@ -29,11 +29,6 @@ pub(crate) const MENU_VARS: [(&str, &str, fn(&str) -> Option<&'static str>); 14]
         "windowed" => Some("windowed"),
         _ => None,
     }),
-    ("perf_overlay_style", "LARP_PERF_OVERLAY_STYLE", |v| match v {
-        "classic" | "v063" | "v0.6.3" | "legacy" => Some("classic"),
-        "modern" => Some("modern"),
-        _ => None,
-    }),
     ("panel_corner", "LARP_PANEL_CORNER", |v| match v {
         "top-left" | "top_left" => Some("top-left"),
         "top-center" | "top_center" => Some("top-center"),
@@ -48,13 +43,15 @@ pub(crate) const MENU_VARS: [(&str, &str, fn(&str) -> Option<&'static str>); 14]
         _ => None,
     }),
     ("panel_opacity", "LARP_PANEL_OPACITY", |v| match v {
-        "0" => Some("0"),
-        "25" => Some("25"),
+        "0" | "25" | "40" => Some("40"),
+        "50" => Some("50"),
+        "60" => Some("60"),
+        "70" => Some("70"),
         "75" => Some("75"),
+        "90" => Some("90"),
         "100" => Some("100"),
         _ => None,
     }),
-    ("panel_small_detail", "LARP_PANEL_SMALL_DETAIL", |v| (v == "0").then_some("0")),
     ("panel_scale", "LARP_PANEL_SCALE", |v| match v {
         "50" => Some("50"),
         "60" => Some("60"),
@@ -66,18 +63,6 @@ pub(crate) const MENU_VARS: [(&str, &str, fn(&str) -> Option<&'static str>); 14]
         "130" => Some("130"),
         "140" => Some("140"),
         "150" => Some("150"),
-        _ => None,
-    }),
-    ("panel_color", "LARP_PANEL_COLOR", |v| match v {
-        "plum" => Some("plum"),
-        "graphite" => Some("graphite"),
-        "navy" => Some("navy"),
-        "petrol" => Some("petrol"),
-        "forest" => Some("forest"),
-        "wine" => Some("wine"),
-        "violet" => Some("violet"),
-        "brown" => Some("brown"),
-        "midnight" => Some("midnight"),
         _ => None,
     }),
 ];

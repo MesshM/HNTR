@@ -1,6 +1,6 @@
 use larp_ui::blur::ui_scale;
 use larp_ui::hits::{HitMap, MAX_HITS, Part};
-use larp_ui::primitives::{FramePacket, MAX_OUTPUT_DIM, OutputSpec, PacketError, Stamp};
+use larp_ui::primitives::{FramePacket, MAX_OUTPUT_DIM, OutputSpec, PacketError, Rect, Stamp};
 use larp_ui::text::TextSystem;
 use larp_ui::theme::{SPRING_FOCUS, SPRING_SHEET, SPRING_SNAP, SPRING_TOAST};
 use larp_ui::views::Painter;
@@ -21,7 +21,7 @@ use crate::restart::{PendingSet, RestartTracker};
 use crate::settings::{
     Control, IdSet, Rows, SETTING_COUNT, SettingId, Settings, Tab, When, row_disabled_reason, value,
 };
-use crate::telemetry::{FrameSample, PerfStatus, SPARK_FRAMES, Telemetry};
+use crate::telemetry::{FrameSample, Telemetry};
 use crate::truth::{Feature, PipelineBase, Truth};
 
 pub const HINT_SECONDS: f64 = 4.0;
@@ -313,16 +313,14 @@ pub struct OverlayShell {
     restart: RestartTracker,
     input: InputController,
     telemetry: Telemetry,
-    status: PerfStatus,
+    counter: Option<[u32; 4]>,
+    sheet_px: u32,
     display: DisplayInfo,
     pause: GamePauseState,
     now: f64,
     sheet_open: bool,
     exit_confirm: bool,
     sheet: Anim,
-    hud_hidden: bool,
-    hud_vis: Anim,
-    hud_morph: Anim,
     view_mode: ViewMode,
     mode: Anim,
     tab: Tab,
@@ -376,24 +374,20 @@ struct Presented {
 
 impl OverlayShell {
     pub fn new(boot: Settings, display: DisplayInfo, t: f64) -> Self {
-        let hud = HudMode::from_value(boot.get(SettingId::PerfHud));
-        let on = |b: bool| if b { 1.0 } else { 0.0 };
         Self {
             settings: boot,
             effective: SettingId::ALL.map(|id| id.spec().when),
             restart: RestartTracker::new(boot),
             input: InputController::new(),
             telemetry: Telemetry::new(),
-            status: PerfStatus::default(),
+            counter: None,
+            sheet_px: 0,
             display,
             pause: GamePauseState::Playing,
             now: t,
             sheet_open: false,
             exit_confirm: false,
             sheet: Anim::unit(0.0, SPRING_SHEET, t),
-            hud_hidden: false,
-            hud_vis: Anim::unit(on(hud != HudMode::Off), SPRING_SHEET, t),
-            hud_morph: Anim::unit(on(hud == HudMode::Expanded), SPRING_SHEET, t),
             view_mode: ViewMode::Simple,
             mode: Anim::unit(0.0, SPRING_SNAP, t),
             tab: Tab::Graphics,
@@ -609,10 +603,6 @@ impl OverlayShell {
         &self.hits[self.latest_hits]
     }
 
-    pub fn perf_status(&self) -> &PerfStatus {
-        &self.status
-    }
-
     pub fn telemetry(&self) -> &Telemetry {
         &self.telemetry
     }
@@ -625,8 +615,14 @@ impl OverlayShell {
         self.telemetry.push_frame_sample(sample);
     }
 
-    pub fn set_perf_status(&mut self, status: PerfStatus) {
-        self.status = status;
+    /// Where the F9 counter shows, in the output's pixels (x, y, width, height).
+    pub fn set_counter(&mut self, at: Option<[u32; 4]>) {
+        self.counter = at;
+    }
+
+    /// The output's columns the open sheet took when last built.
+    pub fn sheet_px(&self) -> u32 {
+        self.sheet_px
     }
 
     pub fn display_info(&self) -> DisplayInfo {
@@ -806,7 +802,6 @@ impl OverlayShell {
             }
         }
         self.settings = held;
-        self.sync_hud(t);
     }
 
     fn is_locked(&self, id: SettingId) -> bool {
@@ -942,28 +937,9 @@ impl OverlayShell {
         self.set_focus(i, t, true);
     }
 
-    pub fn set_hud_mode(&mut self, mode: u16, t: f64) {
+    pub fn set_hud_mode(&mut self, mode: u16) {
         self.settings.set(SettingId::PerfHud, mode);
         self.restart.mark_applied(SettingId::PerfHud, mode);
-        self.sync_hud(t);
-    }
-
-    pub fn set_perf_overlay_style(&mut self, style: u16) {
-        self.settings.set(SettingId::PerfOverlayStyle, style);
-        self.restart
-            .mark_applied(SettingId::PerfOverlayStyle, style);
-    }
-
-    fn sync_hud(&mut self, t: f64) {
-        let mode = self.hud_mode();
-        let visible = self.hud_vis.value(t) > 0.0 || self.hud_vis.target() > 0.0;
-        let instant = self.reduce_motion();
-        self.hud_vis
-            .set(if mode == HudMode::Off { 0.0 } else { 1.0 }, t, instant);
-        if mode != HudMode::Off {
-            let morph = if mode == HudMode::Expanded { 1.0 } else { 0.0 };
-            self.hud_morph.set(morph, t, instant || !visible);
-        }
     }
 
     fn notify(&mut self, kind: ToastKind, seconds: f64, t: f64, host: &mut dyn OverlayHost) {
@@ -1028,7 +1004,6 @@ impl OverlayShell {
         }
         if live {
             match id {
-                SettingId::PerfHud => self.sync_hud(t),
                 SettingId::BootHint if v == value::OFF => self.hint.dismiss(t),
                 SettingId::Achievements => {
                     self.achievements.settings.enabled = v == value::ON;
@@ -1588,7 +1563,6 @@ impl OverlayShell {
         }
         !self.sheet_open
             && self.sheet.resting_at(0.0, t)
-            && (self.hud_hidden || self.hud_vis.resting_at(0.0, t))
             && !self.hint.active(t)
             && !toasting
     }
@@ -1600,22 +1574,6 @@ impl OverlayShell {
         } else {
             0.0
         }
-    }
-
-    pub fn hud_visible(&self) -> bool {
-        self.hud_visibility() > crate::paint::VISIBLE
-    }
-
-    fn hud_visibility(&self) -> f32 {
-        if self.hud_hidden || self.prewarm_only {
-            0.0
-        } else {
-            self.hud_vis.value(self.now).clamp(0.0, 1.0)
-        }
-    }
-
-    pub fn set_hud_hidden(&mut self, hidden: bool) {
-        self.hud_hidden = hidden;
     }
 
     pub fn set_prewarm(&mut self, report: PrewarmReport, t: f64) {
@@ -1645,13 +1603,6 @@ impl OverlayShell {
         let t = self.now;
         let pending = self.pending_restart();
         let show_sheet = !self.prewarm_only && !self.input.peeking(t);
-        let mut spark = [0.0; SPARK_FRAMES];
-        let spark_n = if self.settings.get(SettingId::PerfOverlayStyle) == value::PERF_STYLE_CLASSIC
-        {
-            self.telemetry.spark(&mut spark)
-        } else {
-            0
-        };
         View {
             t,
             reduce_motion: self.reduce_motion(),
@@ -1684,12 +1635,8 @@ impl OverlayShell {
             searching: self.typing,
             pending,
             banner: self.restart_banner_visible(),
-            spark,
-            spark_n,
-            hud_vis: self.hud_visibility(),
-            hud_morph: self.hud_morph.value(t),
+            counter: None,
             stats: self.telemetry.stats(),
-            status: self.status,
             hint: if self.prewarm_only { 0.0 } else { self.hint.level(t) },
             notice: self.notice.level(t),
             notice_kind: self.notice.kind,
@@ -1721,10 +1668,17 @@ impl OverlayShell {
         }
         packet.reset(spec, revision);
         let mut error = None;
+        self.sheet_px = 0;
         if !self.is_idle() {
-            text.set_scale(ui_scale(spec.width, spec.height));
-            let view = self.view();
+            let scale = ui_scale(spec.width, spec.height);
+            text.set_scale(scale);
+            let mut view = self.view();
+            view.counter = self.counter.map(|at| {
+                let [x, y, w, h] = at.map(|px| px as f32 / scale);
+                Rect::new(x, y, w, h)
+            });
             let mut p = Painter::new(packet, text);
+            self.sheet_px = (view.sheet_visible_w(p.full_w()) * scale).round() as u32;
             paint::overlay_with_achievements(&mut p, &view, Some(&self.achievements));
             error = p
                 .error()
@@ -2189,13 +2143,7 @@ mod tests {
         r.advance(0.3);
         assert_ne!(r.build(), 0);
         assert!(!r.packet.glass().is_empty());
-        r.key(Key::F9);
-        r.advance(0.3);
-        r.build();
         r.key(Key::Escape);
-        r.key(Key::F9);
-        r.key(Key::F9);
-        assert_eq!(r.shell.hud_mode(), HudMode::Off);
         r.advance(0.05);
         assert!(!r.shell.is_idle());
         r.advance(3.0);
@@ -2235,10 +2183,12 @@ mod tests {
     }
 
     #[test]
-    fn fresh_settings_show_the_compact_hud() {
-        let mut r = Rig::new(Settings::defaults());
+    fn the_counter_is_on_by_default_and_leaves_the_overlay_idle() {
+        let boot = Settings::defaults().with(SettingId::BootHint, value::OFF);
+        let mut r = Rig::new(boot);
         assert_eq!(r.shell.hud_mode(), HudMode::Compact);
-        assert_ne!(r.build() & larp_ui::primitives::SLOT_CORNER, 0);
+        assert!(r.shell.is_idle(), "the counter is drawn elsewhere");
+        assert_eq!(r.build(), 0);
     }
 
     #[test]
@@ -2345,20 +2295,14 @@ mod tests {
         assert_eq!(alone, [both[0]], "the notice takes the top row once the hint is gone");
     }
 
-    fn assert_toasts_never_touch(hud: u16, style: u16, spec: OutputSpec, notice_at: f64, notice_seconds: f64, achievement: bool) {
+    fn assert_toasts_never_touch(counter: Option<[u32; 4]>, spec: OutputSpec, notice_at: f64, notice_seconds: f64, achievement: bool) {
         use crate::achievements::{AchievementTier, AchievementToastPosition};
         use crate::line::Line;
-        use larp_ui::primitives::{SLOT_CORNER, SLOT_TOP};
+        use larp_ui::primitives::SLOT_TOP;
 
         const TICK: f64 = 1.0 / 120.0;
-        let settings = Settings::defaults()
-            .with(SettingId::PerfHud, hud)
-            .with(SettingId::PerfOverlayStyle, style);
-        let mut r = Rig::with_spec(settings, spec);
-        r.shell.set_perf_status(PerfStatus {
-            hud_corner: crate::telemetry::HudCorner::TopCenter,
-            ..PerfStatus::default()
-        });
+        let mut r = Rig::with_spec(Settings::defaults(), spec);
+        r.shell.set_counter(counter);
         r.shell.set_pause_state(GamePauseState::Loading, 0.0);
         r.advance(1.0);
         let hint_at = r.t + 1.0;
@@ -2389,13 +2333,13 @@ mod tests {
                 }
             }
             r.build();
-            let at = format!("hud {hud} style {style} notice {notice_at} at {:.4} s", r.t - hint_at);
+            let at = format!("counter {counter:?} notice {notice_at} at {:.4} s", r.t - hint_at);
             let rects = |slot: u32| -> Vec<[i32; 4]> {
                 r.packet.glass().iter().filter(|g| g.slot == slot).map(|g| g.rect).collect()
             };
             let toasts = rects(SLOT_TOP);
-            let panels = rects(SLOT_CORNER);
-            assert_eq!(panels.is_empty(), hud == value::HUD_OFF, "{at}");
+            let panels: Vec<[i32; 4]> =
+                counter.iter().map(|&[x, y, w, h]| [x, y, x + w, y + h].map(|v| v as i32)).collect();
             together[toasts.len()] += 1;
             for (i, a) in toasts.iter().enumerate() {
                 assert!(a[1] > 0, "{at}: {a:?} reaches the top edge");
@@ -2412,18 +2356,18 @@ mod tests {
 
     #[test]
     fn overlapping_toasts_never_touch_on_any_frame_of_their_entrance_or_exit() {
-        for (hud, style) in [
-            (value::HUD_OFF, value::PERF_STYLE_MODERN),
-            (value::HUD_COMPACT, value::PERF_STYLE_MODERN),
-            (value::HUD_EXPANDED, value::PERF_STYLE_MODERN),
-            (value::HUD_COMPACT, value::PERF_STYLE_CLASSIC),
-            (value::HUD_EXPANDED, value::PERF_STYLE_CLASSIC),
-        ] {
-            assert_toasts_never_touch(hud, style, SPEC, 1.5, 1.0, false);
-            assert_toasts_never_touch(hud, style, SPEC, 3.95, 2.0, false);
-            assert_toasts_never_touch(hud, style, SPEC, -0.5, 2.0, false);
-            assert_toasts_never_touch(hud, style, SPEC, 0.0, 2.0, true);
-            assert_toasts_never_touch(hud, style, SPEC_4K, 1.5, 4.0, true);
+        // The counter's sizes in the middle of the top, the only corner a toast meets.
+        let at = |spec: OutputSpec, height: u32| {
+            let width = spec.width * 14 / 100;
+            Some([(spec.width - width) / 2, 16, width, spec.height * height / 100])
+        };
+        for height in [None, Some(16), Some(60)] {
+            let on = |spec| height.and_then(|h| at(spec, h));
+            assert_toasts_never_touch(on(SPEC), SPEC, 1.5, 1.0, false);
+            assert_toasts_never_touch(on(SPEC), SPEC, 3.95, 2.0, false);
+            assert_toasts_never_touch(on(SPEC), SPEC, -0.5, 2.0, false);
+            assert_toasts_never_touch(on(SPEC), SPEC, 0.0, 2.0, true);
+            assert_toasts_never_touch(on(SPEC_4K), SPEC_4K, 1.5, 4.0, true);
         }
     }
 
@@ -2606,18 +2550,17 @@ mod tests {
     }
 
     #[test]
-    fn space_peek_keeps_hud_and_selection_and_blocks_panel_inputs() {
+    fn space_peek_keeps_the_selection_and_blocks_panel_inputs() {
         use crate::input::SPACE;
-        use larp_ui::primitives::{SLOT_CORNER, SLOT_MIDDLE};
+        use larp_ui::primitives::SLOT_MIDDLE;
 
-        let mut r = Rig::new(Rig::quiet_boot().with(SettingId::PerfHud, value::HUD_COMPACT));
+        let mut r = Rig::quiet();
         r.key(Key::F10);
         r.key(Key::Down);
         r.advance(1.0);
         let before = r.shell.view();
         let shown = r.build();
         assert_ne!(shown & SLOT_MIDDLE, 0);
-        assert_ne!(shown & SLOT_CORNER, 0);
 
         assert_eq!(r.press(SPACE, true), Verdict::Consume);
         r.key(Key::Down);
@@ -2626,7 +2569,6 @@ mod tests {
         r.advance(1.0);
         let hidden = r.build();
         assert_eq!(hidden & SLOT_MIDDLE, 0);
-        assert_ne!(hidden & SLOT_CORNER, 0);
         assert_eq!(r.shell.sheet_state(), SheetState::Open);
         assert_eq!(r.shell.view().focus, before.focus);
         assert!(r.host.persisted.is_empty());
@@ -2962,7 +2904,6 @@ mod tests {
         assert_eq!(r.shell.hud_mode(), HudMode::Off);
         assert!(r.shell.pending_restart().contains(SettingId::PerfHud));
         r.advance(1.0);
-        assert_eq!(r.shell.view().hud_vis, 0.0);
         assert!(r.shell.is_idle());
         assert_eq!(r.build(), 0);
     }
@@ -2992,50 +2933,26 @@ mod tests {
     }
 
     #[test]
-    fn reduce_motion_snaps_hud_visibility_and_morph_without_animating() {
-        let boot = Rig::quiet_boot()
-            .with(SettingId::ReduceMotion, value::ON)
-            .with(SettingId::PerfHud, value::HUD_OFF);
-        let mut r = Rig::new(boot);
-        r.shell.set_hud_mode(value::HUD_COMPACT, 1.0);
-        let v = r.shell.view();
-        assert_eq!(v.hud_vis, 1.0);
-        assert_eq!(v.hud_morph, 0.0);
-
-        r.shell.set_hud_mode(value::HUD_EXPANDED, 1.0);
-        let v = r.shell.view();
-        assert_eq!(v.hud_vis, 1.0);
-        assert_eq!(v.hud_morph, 1.0);
-
-        r.shell.set_hud_mode(value::HUD_OFF, 1.0);
-        assert_eq!(r.shell.view().hud_vis, 0.0);
-    }
-
-    #[test]
     fn a_sheet_the_renderer_did_not_draw_never_receives_clicks() {
-        use larp_ui::primitives::{SLOT_CORNER, SLOT_MIDDLE};
-        let boot = Rig::quiet_boot().with(SettingId::PerfHud, value::HUD_COMPACT);
-        let mut r = Rig::new(boot);
+        use larp_ui::primitives::{SLOT_MIDDLE, SLOT_TOP};
+        let mut r = Rig::quiet();
         r.key(Key::F10);
         r.advance(1.0);
         let built = r.build_unpresented();
-        assert_eq!(
-            built & (SLOT_MIDDLE | SLOT_CORNER),
-            SLOT_MIDDLE | SLOT_CORNER
-        );
+        assert_ne!(built & SLOT_MIDDLE, 0);
         let shown = r.packet.stamp();
         let id = SettingId::FrameGen;
         let at = r.hit_center(node::ROW_BASE + id.index() as u32, Some(Part::StepRight));
         let before = *r.shell.settings();
         let focus = r.shell.focused();
         let calls = r.host.calls();
-        r.shell.presented(shown, SLOT_CORNER);
+        r.shell.presented(shown, SLOT_TOP);
         assert_eq!(r.click(at, shown), Verdict::Consume);
         assert_eq!(r.shell.settings(), &before);
         assert_eq!(r.shell.focused(), focus);
         assert_eq!(r.host.calls(), calls);
         assert!(r.shell.view().sheet_open);
-        r.shell.presented(shown, SLOT_MIDDLE | SLOT_CORNER);
+        r.shell.presented(shown, SLOT_MIDDLE | SLOT_TOP);
         r.click(at, shown);
         assert_eq!(r.shell.settings().get(id), before.get(id) + 1);
     }
@@ -3347,7 +3264,7 @@ mod tests {
     }
 
     fn frames(r: &mut Rig, ms: f32) {
-        for _ in 0..crate::telemetry::SPARK_FRAMES {
+        for _ in 0..crate::telemetry::RATE_FRAMES {
             r.shell.push_frame_sample(FrameSample {
                 frame_ms: ms,
                 gpu_ms: Some(ms * 0.8),

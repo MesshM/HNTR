@@ -462,11 +462,11 @@ fn the_classic_menu_forwards_the_end_of_loading_and_raises_the_storage_warning()
 }
 
 #[test]
-fn either_shift_key_modifies_f9() {
+fn either_shift_key_counts_as_shift() {
     for shift in [0x10, 0xA0, 0xA1] {
-        assert!(super::shift_held(&keys_of(&[shift, 0x78])));
+        assert!(super::shift_held(&keys_of(&[shift, 0x09])));
     }
-    assert!(!super::shift_held(&keys_of(&[0x78])));
+    assert!(!super::shift_held(&keys_of(&[0x09])));
 }
 
 #[test]

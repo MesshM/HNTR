@@ -128,7 +128,6 @@ pub enum SettingId {
     DsPs5Feel,
     Achievements,
     AimVignette,
-    PerfOverlayStyle,
     OverlayStyle,
     PerfCorner,
     ShaderToast,
@@ -172,7 +171,6 @@ pub enum SettingId {
     DsSpeakerGain,
     DsPoliceRadio,
     DsLightbar,
-    HudSpecs,
     FrameWarpWithFg,
     WaterDisturberOrder,
     LegacyAudioClamp,
@@ -277,7 +275,7 @@ pub enum SettingId {
     MotionBlurScale,
 }
 
-pub const SETTING_COUNT: usize = 192;
+pub const SETTING_COUNT: usize = 190;
 
 impl SettingId {
     pub const ALL: [SettingId; SETTING_COUNT] = [
@@ -326,7 +324,6 @@ impl SettingId {
         SettingId::DsPs5Feel,
         SettingId::Achievements,
         SettingId::AimVignette,
-        SettingId::PerfOverlayStyle,
         SettingId::OverlayStyle,
         SettingId::PerfCorner,
         SettingId::ShaderToast,
@@ -370,7 +367,6 @@ impl SettingId {
         SettingId::DsSpeakerGain,
         SettingId::DsPoliceRadio,
         SettingId::DsLightbar,
-        SettingId::HudSpecs,
         SettingId::FrameWarpWithFg,
         SettingId::WaterDisturberOrder,
         SettingId::LegacyAudioClamp,
@@ -592,8 +588,6 @@ pub mod value {
     pub const HUD_OFF: u16 = 0;
     pub const HUD_COMPACT: u16 = 1;
     pub const HUD_EXPANDED: u16 = 2;
-    pub const PERF_STYLE_MODERN: u16 = 0;
-    pub const PERF_STYLE_CLASSIC: u16 = 1;
     pub const OVERLAY_STYLE_MODERN: u16 = 0;
     pub const OVERLAY_STYLE_CLASSIC: u16 = 1;
     pub const CORNER_TOP_RIGHT: u16 = 0;
@@ -937,7 +931,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         advanced: false,
         when: When::Now,
         control: Control::Choice,
-        options: &["Off", "Compact", "Detailed"],
+        options: &["Off", "Simple", "Full"],
         default: value::HUD_COMPACT,
         blurb: [
             "Shows frame rate and frame time on screen while you play.",
@@ -1275,20 +1269,6 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         ],
     },
     SettingSpec {
-        id: SettingId::PerfOverlayStyle,
-        label: "FPS Monitor Style",
-        home: Tab::OverlayHud,
-        advanced: false,
-        when: When::Now,
-        control: Control::Choice,
-        options: &["Modern", "Classic (v0.6.3)"],
-        default: value::PERF_STYLE_MODERN,
-        blurb: [
-            "Choose the modern bar or the v0.6.3 frosted glass HUD.",
-            "Classic shows feature chips and an expanded frametime graph.",
-        ],
-    },
-    SettingSpec {
         id: SettingId::OverlayStyle,
         label: "F10 Menu Style",
         home: Tab::OverlayHud,
@@ -1312,7 +1292,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         options: &["Top Right", "Top Center", "Top Left", "Bottom Right", "Bottom Left"],
         default: value::CORNER_TOP_RIGHT,
         blurb: [
-            "Sets where the FPS monitor sits on screen.",
+            "Sets where the F9 counter sits on screen.",
             "Changes apply straight away.",
         ],
     },
@@ -1778,17 +1758,6 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         options: OFF_ON,
         default: 1,
         blurb: ["Lights the controller bar to match the game.", "Changes apply straight away."],
-    },
-    SettingSpec {
-        id: SettingId::HudSpecs,
-        label: "HUD System Specs",
-        home: Tab::OverlayHud,
-        advanced: true,
-        when: When::Now,
-        control: Control::Toggle,
-        options: OFF_ON,
-        default: 0,
-        blurb: ["Shows CPU and GPU names in the expanded HUD.", "Changes apply straight away."],
     },
     SettingSpec {
         id: SettingId::FrameWarpWithFg,
@@ -3274,7 +3243,6 @@ mod tests {
         assert_eq!(s.label(SettingId::PadFirstPerson), "Off");
         assert_eq!(s.label(SettingId::WindowMode), "Borderless");
         assert_eq!(s.label(SettingId::HdrBrightness), "1.00");
-        assert_eq!(s.label(SettingId::PerfOverlayStyle), "Modern");
         assert_eq!(s.label(SettingId::OverlayStyle), "Modern (v0.8)");
         assert_eq!(s.label(SettingId::PerfCorner), "Top Right");
         assert_eq!(s.get(SettingId::ShaderToast), value::ON);

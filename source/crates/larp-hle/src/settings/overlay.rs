@@ -155,9 +155,6 @@ fn link(id: SettingId) -> Link {
         },
         SettingId::Achievements => Link::Achievements,
         SettingId::AimVignette => Link::Kept { key: "aim_vignette", var: Some("LARP_AIM_VIGNETTE"), values: &["0", "1"], takes: Takes::Start },
-        SettingId::PerfOverlayStyle => Link::Kept {
-            key: "perf_overlay_style", var: Some("LARP_PERF_OVERLAY_STYLE"), values: &["modern", "classic"], takes: Takes::Now,
-        },
         SettingId::OverlayStyle => Link::Kept {
             key: "overlay_style", var: Some("LARP_OVERLAY_STYLE"), values: &["modern", "classic"], takes: Takes::Now,
         },
@@ -214,7 +211,6 @@ fn link(id: SettingId) -> Link {
         | SettingId::DsSpeakerGain
         | SettingId::DsPoliceRadio
         | SettingId::DsLightbar
-        | SettingId::HudSpecs
         | SettingId::FrameWarpWithFg
         | SettingId::WaterDisturberOrder
         | SettingId::LegacyAudioClamp => Link::Canon,
@@ -726,11 +722,6 @@ fn dispatch_canon_live(field: Field, id: SettingId, token: &str) -> Result<Takes
                     larp_gpu::set_no_tearing(on);
                     return Ok(Takes::Now);
                 }
-                SettingId::HudSpecs => {
-                    let on = core::parse_tolerant_bool(token).unwrap_or(false);
-                    larp_gpu::overlay::ingame::set_hud_specs_enabled(on);
-                    return Ok(Takes::Now);
-                }
                 SettingId::DsHapticsGain => {
                     let raw = (!token.is_empty() && !token.eq_ignore_ascii_case("default")).then_some(token);
                     crate::modules::gameinput::haptics::set_gain_db(raw, false);
@@ -949,15 +940,7 @@ pub(super) fn apply(s: &mut State, id: SettingId, v: u16) -> Result<Takes, HostE
                 }
                 SettingId::PerfHud => {
                     larp_gpu::overlay::ingame::set_hud_mode(v as u8);
-                    if !larp_gpu::overlay::ingame::usable()
-                        || larp_gpu::overlay::perf::classic_pinned()
-                    {
-                        larp_gpu::overlay::perf::set_size(larp_gpu::overlay::perf::Size::of(u32::from(v)));
-                    }
-                }
-                SettingId::PerfOverlayStyle => {
-                    let style = larp_gpu::overlay::perf::Style::from_choice(v as u8);
-                    larp_gpu::overlay::perf::set_style(style);
+                    larp_gpu::overlay::perf::set_size(larp_gpu::overlay::perf::Size::of(u32::from(v)));
                 }
                 SettingId::OverlayStyle => {
                     let classic = v == 1;
@@ -1216,8 +1199,8 @@ fn inherited_hud(legacy: Option<&str>) -> u16 {
     use larp_gpu::overlay::perf::Size;
     match legacy.map(Size::from_setting) {
         Some(Size::Off) => value::HUD_OFF,
-        None | Some(Size::Small) => value::HUD_COMPACT,
-        Some(Size::Medium) => value::HUD_EXPANDED,
+        None | Some(Size::Simple) => value::HUD_COMPACT,
+        Some(Size::Full) => value::HUD_EXPANDED,
     }
 }
 
@@ -1288,7 +1271,6 @@ fn env_alias<'a>(key: &str, kept: &'a str) -> &'a str {
             _ => kept,
         },
         "overlay_hud" => super::lmb_config::hud_mode(kept).unwrap_or(kept),
-        "perf_overlay_style" => super::lmb_config::perf_overlay_style_choice(kept).unwrap_or(kept),
         "overlay_style" => super::lmb_config::overlay_style_choice(kept).unwrap_or(kept),
         "panel_corner" => super::lmb_config::panel_corner_choice(kept).unwrap_or(kept),
         "display_mode" if kept.eq_ignore_ascii_case("exclusive") => "fullscreen",

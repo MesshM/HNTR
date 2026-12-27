@@ -1,5 +1,5 @@
 use larp_ui::hits::Part;
-use larp_ui::primitives::{Rect, SLOT_CORNER, SLOT_MIDDLE, SLOT_TOP, Shape};
+use larp_ui::primitives::{Rect, SLOT_MIDDLE, SLOT_TOP, Shape};
 use larp_ui::theme::{Rgba, TypeToken, ty, vd};
 use larp_ui::views::{Painter, SHEET_MAX_W, SHEET_MIN_W};
 
@@ -15,28 +15,12 @@ use crate::prewarm::{self, PrewarmLook, PrewarmView};
 use crate::restart::PendingSet;
 use crate::settings::{Control, IdSet, Rows, SETTING_COUNT, SettingId, Settings, Tab, When, row_disabled_reason, value};
 use crate::shell::{UndoRecord, ViewMode, node};
-use crate::telemetry::{
-    FgHealth, PerfStats, PerfStatus, SPARK_FRAMES, base_and_output_fps, base_and_output_low1_fps,
-};
+use crate::telemetry::PerfStats;
 use crate::truth::{Status, Truth};
 
 pub const ROW_H: f32 = 64.0;
 pub const ACH_ROW_H: f32 = 64.0;
 pub const ROWS_TOP: f32 = 192.0;
-pub const HUD_MARGIN: f32 = 4.0;
-pub const HUD_COMPACT_H: f32 = 25.0;
-const CLASSIC_HUD_MARGIN: f32 = 28.0;
-const CLASSIC_HUD_COMPACT_H: f32 = 44.0;
-const CLASSIC_HUD_EXPANDED_W: f32 = 420.0;
-const CLASSIC_HUD_EXPANDED_H: f32 = 366.0;
-const CLASSIC_SPEC_H: f32 = 24.0;
-const CLASSIC_SPEC_GAP: f32 = 6.0;
-const SPARK_MS_RANGE: f32 = 25.0;
-const VRAM_AMBER: f32 = 0.85;
-const VRAM_CORAL: f32 = 0.93;
-const HUD_DETAIL_ROW_H: f32 = 19.0;
-const HUD_RADIUS: f32 = 3.0;
-const HUD_PLATE: Rgba = Rgba::hex(0x101318).with_alpha(252);
 pub const MENU_KEYS: &str = "F10";
 pub const MENU_KEYS_WITH_CHORD: &str = "F10 / Start+Select";
 const PAD: f32 = 40.0;
@@ -164,12 +148,9 @@ pub struct View {
     pub searching: bool,
     pub pending: PendingSet,
     pub banner: bool,
-    pub hud_vis: f32,
-    pub spark: [f32; SPARK_FRAMES],
-    pub spark_n: usize,
-    pub hud_morph: f32,
+    /// The F9 counter's panel, drawn outside this crate: the toasts keep clear of it.
+    pub counter: Option<Rect>,
     pub stats: PerfStats,
-    pub status: PerfStatus,
     pub hint: f32,
     pub notice: f32,
     pub notice_kind: ToastKind,
@@ -191,7 +172,7 @@ impl View {
         if self.reduce_motion { 0.0 } else { 1.0 }
     }
 
-    fn sheet_visible_w(&self, fw: f32) -> f32 {
+    pub(crate) fn sheet_visible_w(&self, fw: f32) -> f32 {
         let lane = box_width(fw) + BOX_MARGIN;
         if self.sheet <= VISIBLE {
             0.0
@@ -241,10 +222,6 @@ pub fn overlay_with_achievements(
             sheet(p, v, achievements);
         }
     }
-    if v.hud_vis > VISIBLE {
-        p.begin_slot(SLOT_CORNER);
-        hud(p, v);
-    }
     let has_ach_toast = v.ach_toast.is_some() && v.ach_toast_level > VISIBLE;
     if v.hint > VISIBLE || v.notice > VISIBLE || has_ach_toast || banner.is_some() {
         p.begin_slot(SLOT_TOP);
@@ -252,7 +229,7 @@ pub fn overlay_with_achievements(
             prewarm::paint_banner(p, &w);
         }
         let sheet_w = v.sheet_visible_w(fw);
-        let mut lane = ToastLane::new((fw - sheet_w) * 0.5, hud_footprint(p, v));
+        let mut lane = ToastLane::new((fw - sheet_w) * 0.5, v.counter);
         if v.hint > VISIBLE {
             lane.above[0] = Some(hint_toast(p, v, lane));
         }
@@ -698,10 +675,6 @@ fn rows(p: &mut Painter, v: &View, x: f32, right: f32, scroll: f32) {
             } else {
                 (vd::TEXT_SECONDARY, "Restart")
             }
-        } else if id == SettingId::FrameGen && v.status.fg_name == "Streamline" {
-            (when_color(when), "Live · Streamline")
-        } else if id == SettingId::FrameGen && v.status.fg_name == "NGX" {
-            (when_color(when), "Live · NGX")
         } else {
             (when_color(when), when.badge())
         };
@@ -1111,37 +1084,6 @@ fn glyph_bar(p: &mut Painter, v: &View, x: f32, cy: f32) {
     }
 }
 
-pub fn rate_line_with_status(stats: &PerfStats, status: &PerfStatus) -> Line<96> {
-    use core::fmt::Write;
-    let mut line = if stats.samples == 0 {
-        Line::format(format_args!("-- FPS | -- ms"))
-    } else if let Some((base, out)) = base_and_output_fps(stats, status) {
-        Line::format(format_args!(
-            "{:.0}->{:.0} FPS ({}x) | {:.1} ms",
-            base, out, status.fg_factor, stats.frame_ms
-        ))
-    } else {
-        Line::format(format_args!(
-            "{:.0} FPS | {:.1} ms",
-            stats.fps, stats.frame_ms
-        ))
-    };
-    let (used, total) = (status.vram_used_gb, status.vram_total_gb);
-    if used.is_finite() && used >= 0.0 && total.is_finite() && total > 0.0 {
-        let whole = total.round();
-        let _ = if (total - whole).abs() < 0.05 {
-            write!(line, " | VRAM {used:.1}/{whole:.0}G")
-        } else {
-            write!(line, " | VRAM {used:.1}/{total:.1}G")
-        };
-    }
-    let ram = status.ram_used_gb;
-    if ram.is_finite() && ram > 0.0 {
-        let _ = write!(line, " | RAM {ram:.1}G");
-    }
-    line
-}
-
 fn rate_line(stats: &PerfStats) -> Line<40> {
     if stats.samples == 0 {
         Line::format(format_args!("-- FPS · -- ms"))
@@ -1150,595 +1092,6 @@ fn rate_line(stats: &PerfStats) -> Line<40> {
             "{:.0} FPS · {:.1} ms",
             stats.fps, stats.frame_ms
         ))
-    }
-}
-
-fn hud_specs_line(status: &PerfStatus) -> Option<&str> {
-    let specs = status.specs.as_str();
-    (!specs.is_empty()).then_some(specs)
-}
-
-fn hud_layout(
-    p: &mut Painter,
-    v: &View,
-    rate: &str,
-    specs: Option<&str>,
-    details: &[Line<128>],
-) -> Rect {
-    let mut base = p.measure(rate, ty::CAPTION, true);
-    if let Some(specs) = specs {
-        base = base.max(p.measure(specs, ty::CAPTION, true));
-    }
-    let detail = details.iter().fold(base, |width, line| {
-        width.max(p.measure(line.as_str(), ty::CAPTION, true))
-    });
-    let morph = v.hud_morph.clamp(0.0, 1.0);
-    let w = (lerp(base, detail, morph) + 20.0).min(p.full_w() - 2.0 * HUD_MARGIN);
-    let compact_h = HUD_COMPACT_H + if specs.is_some() { HUD_DETAIL_ROW_H } else { 0.0 };
-    let h = compact_h + details.len() as f32 * HUD_DETAIL_ROW_H * morph;
-    let sheet_w = v.sheet_visible_w(p.full_w());
-    let avail_w = (p.full_w() - sheet_w).max(w + 2.0 * HUD_MARGIN);
-    let x = if v.status.hud_corner.is_center() {
-        ((avail_w - w) * 0.5).max(HUD_MARGIN)
-    } else if v.status.hud_corner.is_right() {
-        (avail_w - HUD_MARGIN - w).max(HUD_MARGIN)
-    } else {
-        HUD_MARGIN
-    };
-    let y = if v.status.hud_corner.is_bottom() {
-        (p.full_h() - HUD_MARGIN - h).max(HUD_MARGIN)
-    } else {
-        HUD_MARGIN
-    };
-    Rect::new(x, y, w, h)
-}
-
-fn timing_line(gpu_ms: Option<f32>, cpu_ms: f32) -> Option<Line<128>> {
-    let gpu = gpu_ms.filter(|ms| ms.is_finite() && *ms >= 0.0);
-    let cpu = (cpu_ms.is_finite() && cpu_ms > 0.0).then_some(cpu_ms);
-    match (gpu, cpu) {
-        (Some(g), Some(c)) => Some(Line::format(format_args!("GPU  {g:.1} ms  |  CPU  {c:.1} ms"))),
-        (Some(g), None) => Some(Line::format(format_args!("GPU  {g:.1} ms"))),
-        (None, Some(c)) => Some(Line::format(format_args!("CPU  {c:.1} ms"))),
-        (None, None) => None,
-    }
-}
-
-fn hud_details(v: &View) -> ([Line<128>; 4], usize) {
-    let status = &v.status;
-    let low_line = if let Some((base, out)) = base_and_output_low1_fps(&v.stats, status) {
-        Line::format(format_args!("1% low  {base:.0}->{out:.0} FPS"))
-    } else if v.stats.low1_fps.is_finite() && v.stats.low1_fps > 0.0 {
-        Line::format(format_args!("1% low  {:.0} FPS", v.stats.low1_fps))
-    } else {
-        Line::format(format_args!("1% low  --"))
-    };
-    let (fg, _) = fg_line(status);
-    let upscaler = if status.upscaler.is_empty() { "Native" } else { status.upscaler };
-    let mut rows = [Line::new(); 4];
-    let mut len = 0;
-    rows[len] = low_line;
-    len += 1;
-    if let Some(timing) = timing_line(v.stats.gpu_ms, v.stats.cpu_ms) {
-        rows[len] = timing;
-        len += 1;
-    }
-    rows[len] = Line::format(format_args!("{upscaler}  |  {}", fg.as_str()));
-    len += 1;
-    let commit = status.commit_gb;
-    if commit.is_finite() && commit > 0.0 {
-        rows[len] = Line::format(format_args!("Commit  {commit:.1} GB"));
-        len += 1;
-    }
-    (rows, len)
-}
-
-fn chip(p: &mut Painter, x: f32, y: f32, label: &str, fill: Option<Rgba>) -> f32 {
-    let w = p.measure(label, ty::OVERLINE, false) + 20.0;
-    let r = Rect::new(x, y, w, 24.0);
-    match fill {
-        Some(c) => p.rect(r, c, vd::RADIUS_PILL),
-        None => p.gradient(r, vd::SUNSET_STOPS, vd::SUNSET_ANGLE_DEG, vd::RADIUS_PILL),
-    }
-    p.text(
-        label,
-        x + 10.0,
-        y + 17.0,
-        ty::OVERLINE,
-        vd::ON_ACCENT,
-        false,
-    );
-    w
-}
-
-struct Chips {
-    fg: Line<24>,
-    items: [(&'static str, Option<Rgba>); 3],
-    len: usize,
-}
-
-fn chips(s: &PerfStatus) -> Chips {
-    let name = if s.fg_name.is_empty() {
-        "FG"
-    } else {
-        s.fg_name
-    };
-    let fg = if s.fg == FgHealth::Off {
-        Line::new()
-    } else {
-        Line::format(format_args!("{name} {}×", s.fg_factor))
-    };
-    let mut out = Chips {
-        fg,
-        items: [("", None); 3],
-        len: 0,
-    };
-    let mut push = |label: &'static str, c: Rgba| {
-        out.items[out.len] = (label, Some(c));
-        out.len += 1;
-    };
-    if !s.upscaler.is_empty() {
-        push(s.upscaler, vd::ACCENT_CYAN);
-    }
-    if s.rt {
-        push("RT", vd::STATUS_EXPERIMENTAL);
-    }
-    if s.hdr {
-        push("HDR", vd::STATUS_INFO);
-    }
-    out
-}
-
-fn chips_width(p: &mut Painter, c: &Chips) -> f32 {
-    let mut w = 0.0;
-    if !c.fg.as_str().is_empty() {
-        w += p.measure(c.fg.as_str(), ty::OVERLINE, false) + 26.0;
-    }
-    for (label, _) in &c.items[..c.len] {
-        w += p.measure(label, ty::OVERLINE, false) + 26.0;
-    }
-    (w - 6.0).max(0.0)
-}
-
-fn draw_chips(p: &mut Painter, c: &Chips, x: f32, y: f32) {
-    let mut cx = x;
-    if !c.fg.as_str().is_empty() {
-        cx += chip(p, cx, y, c.fg.as_str(), None) + 6.0;
-    }
-    for (label, fill) in &c.items[..c.len] {
-        cx += chip(p, cx, y, label, *fill) + 6.0;
-    }
-}
-
-fn health_color(fps: f32) -> Rgba {
-    if fps >= 58.0 {
-        vd::STATUS_SUCCESS
-    } else if fps >= 40.0 {
-        vd::STATUS_WARNING
-    } else {
-        vd::ACCENT_CORAL
-    }
-}
-
-fn is_classic_hud(v: &View) -> bool {
-    v.settings.get(SettingId::PerfOverlayStyle) == value::PERF_STYLE_CLASSIC
-}
-
-fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
-    Rect::new(
-        lerp(a.x, b.x, t),
-        lerp(a.y, b.y, t),
-        lerp(a.w, b.w, t),
-        lerp(a.h, b.h, t),
-    )
-}
-
-fn classic_rate_line(v: &View) -> Line<64> {
-    if let Some((raw, presented)) = base_and_output_fps(&v.stats, &v.status) {
-        Line::format(format_args!(
-            "{raw:.0}->{presented:.0} FPS · {:.1} ms",
-            v.stats.frame_ms
-        ))
-    } else {
-        Line::format(format_args!("{}", rate_line(&v.stats).as_str()))
-    }
-}
-
-fn classic_fps(v: &View) -> Line<32> {
-    if let Some((raw, presented)) = base_and_output_fps(&v.stats, &v.status) {
-        Line::format(format_args!("{raw:.0}->{presented:.0}"))
-    } else if v.stats.samples == 0 {
-        Line::format(format_args!("--"))
-    } else {
-        Line::format(format_args!("{:.0}", v.stats.fps))
-    }
-}
-
-fn classic_hud_frames(p: &mut Painter, v: &View) -> (Rect, Rect) {
-    let margin = CLASSIC_HUD_MARGIN;
-    let corner = v.status.hud_corner;
-    let available = p.full_w() - v.sheet_visible_w(p.full_w());
-    let width_limit = (available - 2.0 * margin).max(1.0);
-    let full_h = p.full_h();
-    let bottom = corner.is_bottom();
-    let drop = (1.0 - v.hud_vis) * if bottom { 14.0 } else { -14.0 } * v.motion();
-    let frame = |w: f32, h: f32| {
-        let w = w.min(width_limit);
-        let x = if corner.is_center() {
-            ((available - w) * 0.5).max(margin)
-        } else if corner.is_right() {
-            (available - margin - w).max(margin)
-        } else {
-            margin
-        };
-        let y = if bottom {
-            (full_h - margin - h).max(margin)
-        } else {
-            margin
-        };
-        Rect::new(x, y + drop, w, h)
-    };
-    let rate = classic_rate_line(v);
-    let rate_w = p.measure(rate.as_str(), ty::LABEL, true);
-    let cw = chips_width(p, &chips(&v.status));
-    let compact_w = 18.0 + 8.0 + 10.0 + rate_w + if cw > 0.0 { 16.0 + cw } else { 0.0 } + 12.0;
-    (
-        frame(compact_w, CLASSIC_HUD_COMPACT_H),
-        frame(CLASSIC_HUD_EXPANDED_W, CLASSIC_HUD_EXPANDED_H),
-    )
-}
-
-fn classic_specs_rect(v: &View, hud: Rect) -> Rect {
-    let y = if v.status.hud_corner.is_bottom() {
-        hud.y - CLASSIC_SPEC_GAP - CLASSIC_SPEC_H
-    } else {
-        hud.bottom() + CLASSIC_SPEC_GAP
-    };
-    Rect::new(hud.x, y, hud.w, CLASSIC_SPEC_H)
-}
-
-fn classic_hud_footprint(p: &mut Painter, v: &View) -> Rect {
-    let (compact, expanded) = classic_hud_frames(p, v);
-    let hud = lerp_rect(compact, expanded, v.hud_morph.clamp(0.0, 1.0));
-    if hud_specs_line(&v.status).is_some() {
-        let specs = classic_specs_rect(v, hud);
-        Rect::new(
-            hud.x,
-            hud.y.min(specs.y),
-            hud.w,
-            hud.h + CLASSIC_SPEC_GAP + CLASSIC_SPEC_H,
-        )
-    } else {
-        hud
-    }
-}
-
-fn classic_hud(p: &mut Painter, v: &View) {
-    let vis = v.hud_vis;
-    let morph = v.hud_morph.clamp(0.0, 1.0);
-    let c = chips(&v.status);
-    let rate = classic_rate_line(v);
-    let (compact, expanded) = classic_hud_frames(p, v);
-    let r = lerp_rect(compact, expanded, morph);
-    let radius = lerp(CLASSIC_HUD_COMPACT_H * 0.5, vd::RADIUS_L, morph);
-    p.set_opacity(vis);
-    p.glass(r, vd::GLASS_TINT_FULL, [radius; 4], vd::SHEEN_MAX);
-    sheen_line(
-        p,
-        Rect::new(r.x + radius, r.y, (r.w - radius * 2.0).max(0.0), 1.0),
-        0.35,
-    );
-    p.push_clip(r);
-    let compact_alpha = (1.0 - morph * 2.5).clamp(0.0, 1.0) * vis;
-    if compact_alpha > VISIBLE {
-        p.set_opacity(compact_alpha);
-        let cy = compact.y + CLASSIC_HUD_COMPACT_H * 0.5;
-        let x = compact.x + 18.0;
-        p.rect(
-            Rect::new(x, cy - 4.0, 8.0, 8.0),
-            health_color(v.stats.fps),
-            vd::RADIUS_PILL,
-        );
-        let rate_w = p.text(
-            rate.as_str(),
-            x + 18.0,
-            cy + 6.0,
-            ty::LABEL,
-            vd::TEXT_PRIMARY,
-            true,
-        );
-        draw_chips(p, &c, x + 18.0 + rate_w + 16.0, cy - 12.0);
-    }
-    let expanded_alpha = ((morph - 0.35) / 0.65).clamp(0.0, 1.0) * vis;
-    if expanded_alpha > VISIBLE {
-        p.set_opacity(expanded_alpha);
-        classic_expanded_hud(
-            p,
-            v,
-            Rect::new(r.x, r.y, expanded.w, CLASSIC_HUD_EXPANDED_H),
-            &c,
-        );
-    }
-    p.pop_clip();
-    if let Some(specs) = hud_specs_line(&v.status) {
-        let specs_rect = classic_specs_rect(v, r);
-        p.set_opacity(vis);
-        p.glass(specs_rect, vd::GLASS_TINT_FULL, [12.0; 4], vd::SHEEN_MAX);
-        p.push_clip(specs_rect);
-        p.text(
-            specs,
-            specs_rect.x + 12.0,
-            specs_rect.y + 17.0,
-            ty::CAPTION,
-            vd::TEXT_PRIMARY,
-            true,
-        );
-        p.pop_clip();
-    }
-    p.set_opacity(1.0);
-}
-
-fn frame_time(ms: Option<f32>) -> Line<16> {
-    match ms {
-        Some(ms) => Line::format(format_args!("{ms:.1} ms")),
-        None => Line::format(format_args!("-")),
-    }
-}
-
-fn classic_expanded_hud(p: &mut Painter, v: &View, r: Rect, c: &Chips) {
-    let x = r.x + 20.0;
-    let inner = r.w - 40.0;
-    let s = &v.stats;
-    let fps = classic_fps(v);
-    let fw = p.text(
-        fps.as_str(),
-        x,
-        r.y + 44.0,
-        ty::TITLE_L,
-        vd::TEXT_PRIMARY,
-        true,
-    );
-    p.text(
-        "FPS",
-        x + fw + 6.0,
-        r.y + 44.0,
-        ty::OVERLINE,
-        vd::TEXT_SECONDARY,
-        false,
-    );
-    let ms: Line<16> = Line::format(format_args!("{:.1} ms", s.frame_ms));
-    p.text_right(
-        ms.as_str(),
-        x + inner,
-        r.y + 44.0,
-        ty::LABEL,
-        vd::TEXT_SECONDARY,
-        true,
-    );
-    draw_chips(p, c, x, r.y + 58.0);
-
-    let g = Rect::new(x, r.y + 94.0, inner, 96.0);
-    sparkline(p, v, g);
-
-    let low = if s.low1_fps > 0.0 {
-        Line::format(format_args!("{:.0} fps", s.low1_fps))
-    } else {
-        Line::format(format_args!("-"))
-    };
-    let cols = [
-        ("GPU", frame_time(s.gpu_ms)),
-        ("CPU", frame_time((s.cpu_ms > 0.0).then_some(s.cpu_ms))),
-        ("1% LOW", low),
-    ];
-    let col_w = inner / 3.0;
-    for (i, (label, text)) in cols.iter().enumerate() {
-        let cx = x + col_w * i as f32;
-        p.text(
-            label,
-            cx,
-            r.y + 216.0,
-            ty::OVERLINE,
-            vd::TEXT_SECONDARY,
-            false,
-        );
-        p.text(
-            text.as_str(),
-            cx,
-            r.y + 240.0,
-            ty::LABEL,
-            vd::TEXT_PRIMARY,
-            true,
-        );
-    }
-
-    let st = &v.status;
-    let vy = r.y + 272.0;
-    p.text("VRAM", x, vy, ty::OVERLINE, vd::TEXT_SECONDARY, false);
-    let vram: Line<32> = Line::format(format_args!(
-        "{:.1} / {:.1} GB",
-        st.vram_used_gb, st.vram_total_gb
-    ));
-    p.text_right(
-        vram.as_str(),
-        x + inner,
-        vy,
-        ty::CAPTION,
-        vd::TEXT_PRIMARY,
-        true,
-    );
-    let frac = st.vram_fraction();
-    let bar = Rect::new(x, vy + 9.0, inner, 6.0);
-    p.rect(bar, vd::SURFACE_HOVER, vd::RADIUS_PILL);
-    let fill = if frac > VRAM_CORAL {
-        vd::ACCENT_CORAL
-    } else if frac > VRAM_AMBER {
-        vd::STATUS_WARNING
-    } else {
-        vd::STATUS_INFO
-    };
-    p.rect(
-        Rect::new(bar.x, bar.y, bar.w * frac, bar.h),
-        fill,
-        vd::RADIUS_PILL,
-    );
-
-    if st.commit_gb.is_finite() && st.commit_gb > 0.0 {
-        let memory: Line<64> = if st.ram_used_gb.is_finite() && st.ram_used_gb > 0.0 {
-            Line::format(format_args!("RAM {:.1} GB  |  Commit {:.1} GB", st.ram_used_gb, st.commit_gb))
-        } else {
-            Line::format(format_args!("Commit {:.1} GB", st.commit_gb))
-        };
-        p.text(memory.as_str(), x, r.y + 315.0, ty::CAPTION, vd::TEXT_SECONDARY, false);
-    }
-    let (line, warn) = fg_line(st);
-    let fy = r.y + 344.0;
-    let dot = if warn {
-        vd::STATUS_WARNING
-    } else if st.fg == FgHealth::Off {
-        vd::TEXT_TERTIARY
-    } else {
-        vd::STATUS_SUCCESS
-    };
-    p.rect(Rect::new(x, fy - 9.0, 8.0, 8.0), dot, vd::RADIUS_PILL);
-    let color = if warn {
-        vd::STATUS_WARNING
-    } else {
-        vd::TEXT_SECONDARY
-    };
-    p.text(line.as_str(), x + 16.0, fy, ty::CAPTION, color, false);
-}
-
-fn spark_range(frame_ms: f32) -> f32 {
-    if frame_ms > 20.0 {
-        SPARK_MS_RANGE.max((frame_ms * 1.4).ceil())
-    } else {
-        SPARK_MS_RANGE
-    }
-}
-
-fn sparkline(p: &mut Painter, v: &View, g: Rect) {
-    p.rect(g, faded(vd::SURFACE_VOID, 0.55), vd::RADIUS_S);
-    let plot = g.inset(8.0, 8.0);
-    let range = spark_range(v.stats.frame_ms);
-    let to_y = |ms: f32| plot.bottom() - (ms.clamp(0.0, range) / range) * plot.h;
-    for (ms, label) in [(16.6f32, "16.6"), (8.3, "8.3")] {
-        let y = to_y(ms);
-        p.rect(
-            Rect::new(plot.x + 34.0, y, plot.w - 34.0, 1.0),
-            faded(vd::BORDER_CONTROL, 0.55),
-            0.0,
-        );
-        p.text(
-            label,
-            plot.x,
-            y + 5.0,
-            ty::OVERLINE,
-            vd::TEXT_SECONDARY,
-            true,
-        );
-    }
-    let n = v.spark_n.min(SPARK_FRAMES);
-    if n < 2 {
-        return;
-    }
-    let data = &v.spark[..n];
-    let spike_ms = (v.stats.frame_ms * 1.35).max(16.6);
-    let x0 = plot.x + 38.0;
-    let step = (plot.right() - x0) / (SPARK_FRAMES - 1) as f32;
-    let start = SPARK_FRAMES - n;
-    let at = |i: usize| [x0 + (start + i) as f32 * step, to_y(data[i])];
-    for i in 0..n - 1 {
-        let spike = data[i].max(data[i + 1]) > spike_ms;
-        let color = if spike {
-            vd::ACCENT_CORAL
-        } else {
-            vd::ACCENT_CYAN
-        };
-        p.segment(at(i), at(i + 1), if spike { 2.5 } else { 2.0 }, color);
-    }
-    for (i, &ms) in data.iter().enumerate() {
-        if ms > spike_ms {
-            let [px, py] = at(i);
-            p.rect(
-                Rect::new(px - 4.0, py - 4.0, 8.0, 8.0),
-                vd::ACCENT_CORAL,
-                vd::RADIUS_PILL,
-            );
-        }
-    }
-}
-
-fn hud_footprint(p: &mut Painter, v: &View) -> Option<Rect> {
-    if v.hud_vis <= VISIBLE {
-        return None;
-    }
-    if is_classic_hud(v) {
-        return Some(classic_hud_footprint(p, v));
-    }
-    let rate = rate_line_with_status(&v.stats, &v.status);
-    let specs = hud_specs_line(&v.status);
-    let (details, len) = hud_details(v);
-    Some(hud_layout(p, v, rate.as_str(), specs, &details[..len]))
-}
-
-fn hud(p: &mut Painter, v: &View) {
-    if is_classic_hud(v) {
-        classic_hud(p, v);
-        return;
-    }
-    let rate = rate_line_with_status(&v.stats, &v.status);
-    let specs = hud_specs_line(&v.status);
-    let (details, len) = hud_details(v);
-    let details = &details[..len];
-    let r = hud_layout(p, v, rate.as_str(), specs, details);
-    p.set_opacity(v.hud_vis);
-    p.glass(r, HUD_PLATE, [HUD_RADIUS; 4], 0.0);
-    p.border(r, vd::BORDER_CONTROL, 1.0, HUD_RADIUS, None);
-    p.push_clip(r);
-    let baseline = r.y + 17.0;
-    p.text(rate.as_str(), r.x + 10.0, baseline, ty::CAPTION, WHITE, true);
-    let mut row = 1usize;
-    if let Some(specs) = specs {
-        let y = baseline + HUD_DETAIL_ROW_H * row as f32;
-        if y <= r.bottom() - 3.0 {
-            p.text(specs, r.x + 10.0, y, ty::CAPTION, vd::TEXT_PRIMARY, true);
-        }
-        row += 1;
-    }
-    for line in details {
-        let y = baseline + HUD_DETAIL_ROW_H * row as f32;
-        if y > r.bottom() - 3.0 {
-            break;
-        }
-        p.text(line.as_str(), r.x + 10.0, y, ty::CAPTION, vd::TEXT_PRIMARY, true);
-        row += 1;
-    }
-    p.pop_clip();
-    p.set_opacity(1.0);
-}
-
-pub fn fg_line(st: &PerfStatus) -> (Line<96>, bool) {
-    let name = if st.fg_name.is_empty() { "FG" } else { st.fg_name };
-    match st.fg {
-        FgHealth::Off => (
-            Line::format(format_args!("Frame generation off")),
-            false,
-        ),
-        FgHealth::Active => (
-            Line::format(format_args!("{name} {}×", st.fg_factor)),
-            false,
-        ),
-        FgHealth::Paused => (
-            Line::format(format_args!(
-                "{name} {}× paused",
-                st.fg_factor
-            )),
-            true,
-        ),
-        FgHealth::Fallback => (
-            Line::format(format_args!("{name} fell back to 1×")),
-            true,
-        ),
     }
 }
 
@@ -2645,15 +1998,6 @@ fn paint_achievement_row(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::telemetry::FgHealth;
-
-    #[test]
-    fn expanded_hud_omits_unknown_gpu_and_formats_known_timings() {
-        assert_eq!(timing_line(Some(7.5), 3.2).as_ref().map(Line::as_str), Some("GPU  7.5 ms  |  CPU  3.2 ms"));
-        assert_eq!(timing_line(None, 3.2).as_ref().map(Line::as_str), Some("CPU  3.2 ms"));
-        assert_eq!(timing_line(Some(7.5), 0.0).as_ref().map(Line::as_str), Some("GPU  7.5 ms"));
-        assert!(timing_line(None, 0.0).is_none());
-    }
 
     #[test]
     fn a_saved_choice_reports_the_actual_apply_timing() {
@@ -2686,33 +2030,6 @@ mod tests {
             restart_banner_lines(1).0.as_str(),
             "1 setting needs a game restart to apply"
         );
-    }
-
-    #[test]
-    fn the_fg_health_line_reads_naturally_and_warns_on_trouble() {
-        let st = PerfStatus {
-            fg: FgHealth::Active,
-            fg_factor: 2,
-            fg_name: "FSR",
-            ..PerfStatus::default()
-        };
-        let (l, warn) = fg_line(&st);
-        assert_eq!(l.as_str(), "FSR 2×");
-        assert!(!warn);
-        for fg in [FgHealth::Paused, FgHealth::Fallback] {
-            assert!(fg_line(&PerfStatus { fg, ..st }).1);
-        }
-        assert!(!fg_line(&PerfStatus { fg: FgHealth::Off, ..st }).1);
-        for (fg_name, label) in [("FSR", "FSR"), ("XeSS", "XeSS"), ("", "FG")] {
-            for fg in [FgHealth::Off, FgHealth::Active, FgHealth::Paused, FgHealth::Fallback] {
-                let status = PerfStatus { fg_name, fg, ..st };
-                let line = fg_line(&status).0;
-                if fg != FgHealth::Off {
-                    assert!(line.as_str().starts_with(label));
-                }
-                assert!(!line.as_str().contains("Smooth") && !line.as_str().contains("Uneven"), "{}", line.as_str());
-            }
-        }
     }
 
     fn linear(c: u8) -> f64 {
@@ -2785,121 +2102,13 @@ mod tests {
     #[test]
     fn the_gameplay_pill_reads_over_a_thousand_nit_sky() {
         use crate::prewarm::{HEADING_INK, PERCENT_INK, PILL_PLATE};
-        assert!(PILL_PLATE.a >= HUD_PLATE.a);
+        assert!(PILL_PLATE.a >= 252);
         for paper in [80.0, 150.0, 203.0, 300.0] {
             let sky = [1000.0 / paper; 3];
             let plate = blend_linear(PILL_PLATE, sky);
             for fg in [HEADING_INK, PERCENT_INK] {
                 let ratio = contrast(blend_linear(fg, plate), plate);
                 assert!(ratio >= 4.5, "{fg:?} at {paper} nit paper white: {ratio:.2}");
-            }
-        }
-    }
-
-    #[test]
-    fn hud_paper_white_reads_over_a_thousand_nit_sky() {
-        for paper in [80.0, 150.0, 203.0, 300.0] {
-            let sky = [1000.0 / paper; 3];
-            let plate = blend_linear(HUD_PLATE, sky);
-            assert!(contrast(to_linear(WHITE), plate) >= 4.5, "WHITE at {paper} nits");
-            assert!(
-                contrast(to_linear(vd::TEXT_PRIMARY), plate) >= 4.5,
-                "TEXT_PRIMARY detail rows must meet 4.5:1 at {paper} nits"
-            );
-        }
-    }
-
-    #[test]
-    fn detailed_hud_has_no_duplicate_vram_omits_dead_gpu_splits_fg_low1_and_honors_corners_and_specs() {
-        use crate::settings::value;
-        use crate::shell::OverlayShell;
-        use crate::showcase::display_4k;
-        use crate::telemetry::HudCorner;
-        use larp_ui::primitives::{FramePacket, OutputSpec};
-        use larp_ui::text::TextSystem;
-
-        let boot = Settings::defaults().with(SettingId::PerfHud, value::HUD_EXPANDED);
-        let mut v = OverlayShell::new(boot, display_4k(), 0.0).view();
-        v.hud_vis = 1.0;
-        v.hud_morph = 1.0;
-        v.stats = PerfStats {
-            samples: 60,
-            fps: 240.0,
-            frame_ms: 4.16,
-            gpu_ms: None,
-            cpu_ms: 3.4,
-            low1_fps: 200.0,
-            jitter_ms: 0.2,
-        };
-        v.status = PerfStatus {
-            fg: FgHealth::Active,
-            fg_factor: 4,
-            fg_name: "FSR",
-            upscaler: "FSR",
-            vram_used_gb: 0.0,
-            vram_total_gb: 0.0,
-            ram_used_gb: 18.4,
-            commit_gb: 28.6,
-            specs: Line::format(format_args!("RX 9060 XT | v0.7.0 | 3840x2160")),
-            ..PerfStatus::default()
-        };
-
-        let rate = rate_line_with_status(&v.stats, &v.status);
-        assert!(!rate.as_str().contains("VRAM"), "zero VRAM budget must not print: {}", rate.as_str());
-        let (details, len) = hud_details(&v);
-        let lines: Vec<&str> = details[..len].iter().map(Line::as_str).collect();
-        assert_eq!(lines[0], "1% low  50->200 FPS");
-        assert_eq!(lines.last(), Some(&"Commit  28.6 GB"));
-        assert_eq!(lines[1], "CPU  3.4 ms");
-        assert!(lines[2].starts_with("FSR  |  FSR 4"), "got: {}", lines[2]);
-        assert!(lines.iter().all(|l| !l.contains("VRAM")), "no duplicate VRAM in details: {lines:?}");
-        assert!(lines.iter().all(|l| !l.contains("GPU  -")), "no dead GPU - in details: {lines:?}");
-
-        // Without FG active, 1% low is a single FPS number.
-        v.status.fg = FgHealth::Off;
-        v.status.fg_factor = 1;
-        v.stats.gpu_ms = Some(6.2);
-        let (details_no_fg, len_no_fg) = hud_details(&v);
-        assert_eq!(details_no_fg[0].as_str(), "1% low  200 FPS");
-        assert_eq!(details_no_fg[1].as_str(), "GPU  6.2 ms  |  CPU  3.4 ms");
-        assert_eq!(len_no_fg, 4);
-
-        // Compact mode with hud_specs enabled reserves room for the specs strip instead of clipping it.
-        let mut packet = FramePacket::with_capacity();
-        let mut text = TextSystem::new();
-        packet.reset(OutputSpec::new(1920, 1080, 1), 1);
-        let mut p = Painter::new(&mut packet, &mut text);
-        v.hud_morph = 0.0;
-        let compact_with_specs = hud_footprint(&mut p, &v).expect("visible");
-        assert_eq!(compact_with_specs.h, HUD_COMPACT_H + HUD_DETAIL_ROW_H);
-
-        // Default corner is TopRight; all five anchors position cleanly inside screen bounds.
-        assert_eq!(HudCorner::default(), HudCorner::TopRight);
-        for corner in [
-            HudCorner::TopLeft,
-            HudCorner::TopCenter,
-            HudCorner::TopRight,
-            HudCorner::BottomLeft,
-            HudCorner::BottomRight,
-        ] {
-            v.status.hud_corner = corner;
-            v.hud_morph = 1.0;
-            let r = hud_footprint(&mut p, &v).expect("visible");
-            if corner.is_center() {
-                let expected_x = ((p.full_w() - r.w) * 0.5).max(HUD_MARGIN);
-                assert!((r.x - expected_x).abs() < 0.01, "{corner:?}: {r:?}");
-            } else if corner.is_right() {
-                assert!((r.right() - (p.full_w() - HUD_MARGIN)).abs() < 0.01, "{corner:?}: {r:?}");
-            } else {
-                assert!((r.x - HUD_MARGIN).abs() < 0.01, "{corner:?}: {r:?}");
-            }
-            if corner.is_bottom() {
-                assert!((r.bottom() - (p.full_h() - HUD_MARGIN)).abs() < 0.01, "{corner:?}: {r:?}");
-                let lane = ToastLane::new(r.x + r.w * 0.5, Some(r));
-                let toast = toast_rect(lane, 300.0, 1.0, 1.0);
-                assert_eq!(toast.y, TOAST_TOP, "{corner:?}: bottom HUD must not push top toast down");
-            } else {
-                assert!((r.y - HUD_MARGIN).abs() < 0.01, "{corner:?}: {r:?}");
             }
         }
     }
@@ -3067,30 +2276,8 @@ mod tests {
     }
 
     #[test]
-    fn f9_hud_shows_base_to_output_fps_split_specs_strip_and_local_bug_toast() {
+    fn the_bug_bundle_toast_names_the_file_and_says_it_stays_here() {
         use crate::bundle::BundleNotice;
-        use crate::line::Line;
-        use crate::telemetry::{FgHealth, PerfStats, PerfStatus};
-
-        let mut status = PerfStatus::default();
-        status.fg = FgHealth::Active;
-        status.fg_factor = 4;
-        status.fg_name = "FSR";
-        status.specs = Line::format(format_args!("RX 9060 XT | drv 26.12.1 | v0.7.0 | 3840x2160 | FSR + MVFG 4x"));
-
-        let stats = PerfStats {
-            samples: 60,
-            fps: 240.0,
-            low1_fps: 200.0,
-            frame_ms: 4.16,
-            cpu_ms: 3.0,
-            gpu_ms: Some(3.5),
-            jitter_ms: 0.2,
-        };
-        let line = rate_line_with_status(&stats, &status);
-        assert_eq!(line.as_str(), "60->240 FPS (4x) | 4.2 ms");
-        assert_eq!(rate_line_with_status(&stats, &PerfStatus::default()).as_str(), "240 FPS | 4.2 ms");
-        assert!(status.specs.as_str().contains("MVFG 4x"), "got: {}", status.specs.as_str());
 
         let msg = notice_message(
             ToastKind::Bundle(BundleNotice::saved("bug-repro-20261216.zip")),
@@ -3103,233 +2290,23 @@ mod tests {
     }
 
     #[test]
-    fn classic_hud_renders_the_glass_pill_and_card_with_both_fps_readings() {
-        use crate::shell::OverlayShell;
-        use crate::showcase::display_4k;
-        use crate::telemetry::HudCorner;
-        use larp_ui::primitives::{FramePacket, Kind, OutputSpec, pack_radius};
-        use larp_ui::text::TextSystem;
-
-        let settings =
-            Settings::defaults().with(SettingId::PerfOverlayStyle, value::PERF_STYLE_CLASSIC);
-        let mut v = OverlayShell::new(settings, display_4k(), 0.0).view();
-        v.hud_vis = 1.0;
-        v.hud_morph = 0.0;
-        v.stats = mini_stats(96.0, 10.4);
-        v.status = PerfStatus {
-            fg: FgHealth::Active,
-            fg_factor: 2,
-            fg_name: "FSR",
-            upscaler: "XeSS",
-            rt: true,
-            hdr: true,
-            vram_used_gb: 15.0,
-            vram_total_gb: 16.0,
-            ..PerfStatus::default()
-        };
-        v.spark = [10.4; SPARK_FRAMES];
-        v.spark[SPARK_FRAMES - 3] = 21.0;
-        v.spark_n = SPARK_FRAMES;
-        assert_eq!(classic_rate_line(&v).as_str(), "48->96 FPS · 10.4 ms");
-        assert_eq!(classic_fps(&v).as_str(), "48->96");
-
-        let mut packet = FramePacket::with_capacity();
-        let mut text = TextSystem::new();
-        for corner in [
-            HudCorner::TopLeft,
-            HudCorner::TopCenter,
-            HudCorner::TopRight,
-            HudCorner::BottomLeft,
-            HudCorner::BottomRight,
-        ] {
-            v.status.hud_corner = corner;
-            v.sheet = 1.0;
-            packet.reset(OutputSpec::new(1920, 1080, 1), 1);
-            let mut p = Painter::new(&mut packet, &mut text);
-            let pill = hud_footprint(&mut p, &v).unwrap();
-            assert_eq!(pill.h, CLASSIC_HUD_COMPACT_H);
-            assert!(pill.right() <= p.full_w() - v.sheet_visible_w(p.full_w()));
-            let rate = classic_rate_line(&v);
-            let chip_w = chips_width(&mut p, &chips(&v.status));
-            assert!(pill.w >= p.measure(rate.as_str(), ty::LABEL, true) + chip_w + 63.0);
-            p.begin_slot(SLOT_CORNER);
-            hud(&mut p, &v);
-            assert_eq!(p.error(), None);
-            assert!(
-                packet
-                    .quads()
-                    .iter()
-                    .any(|q| q.kind() == Kind::Glass && q.radii == [pack_radius(22.0); 4])
-            );
-            for color in [
-                vd::STATUS_SUCCESS,
-                vd::ACCENT_CYAN,
-                vd::STATUS_EXPERIMENTAL,
-                vd::STATUS_INFO,
-            ] {
-                assert!(packet.quads().iter().any(|q| q.color[0] == color.pack()));
-            }
-        }
-        v.hud_morph = 1.0;
-        packet.reset(OutputSpec::new(1920, 1080, 1), 2);
-        let mut p = Painter::new(&mut packet, &mut text);
-        let card = hud_footprint(&mut p, &v).unwrap();
-        assert_eq!((card.w, card.h), (420.0, 366.0));
-        assert!(p.measure(classic_fps(&v).as_str(), ty::TITLE_L, true) < card.w - 150.0);
-        p.begin_slot(SLOT_CORNER);
-        hud(&mut p, &v);
-        assert_eq!(p.error(), None);
-        assert!(packet.quads().iter().any(|q| q.kind() == Kind::Glass));
-        for color in [vd::ACCENT_CYAN, vd::ACCENT_CORAL] {
-            assert!(
-                packet
-                    .quads()
-                    .iter()
-                    .any(|q| q.kind() == Kind::SparklineSeg && q.color[0] == color.pack())
-            );
-        }
-        assert!(spark_range(35.0) > 35.0);
-
-        v.status.fg = FgHealth::Off;
-        v.stats = mini_stats(60.0, 16.7);
-        assert_eq!(classic_rate_line(&v).as_str(), "60 FPS · 16.7 ms");
-        assert_eq!(classic_fps(&v).as_str(), "60");
-    }
-
-    fn mini_status(vram_used_gb: f32, vram_total_gb: f32, ram_used_gb: f32) -> PerfStatus {
-        PerfStatus { vram_used_gb, vram_total_gb, ram_used_gb, ..PerfStatus::default() }
-    }
-
-    fn mini_stats(fps: f32, frame_ms: f32) -> PerfStats {
-        PerfStats { samples: 60, fps, frame_ms, ..PerfStats::default() }
-    }
-
-    #[test]
-    fn the_mini_pill_appends_compact_vram_and_ram_to_the_rate() {
-        let generated = PerfStatus { fg: FgHealth::Active, fg_factor: 2, ..mini_status(14.2, 32.0, 18.4) };
-        assert_eq!(
-            rate_line_with_status(&mini_stats(131.0, 7.6), &generated).as_str(),
-            "66->131 FPS (2x) | 7.6 ms | VRAM 14.2/32G | RAM 18.4G"
-        );
-        assert_eq!(
-            rate_line_with_status(&mini_stats(65.0, 15.4), &mini_status(8.4, 11.8, 12.0)).as_str(),
-            "65 FPS | 15.4 ms | VRAM 8.4/11.8G | RAM 12.0G"
-        );
-        assert_eq!(
-            rate_line_with_status(&PerfStats::default(), &mini_status(14.2, 32.0, 18.4)).as_str(),
-            "-- FPS | -- ms | VRAM 14.2/32G | RAM 18.4G"
-        );
-        for (total, shown) in [
-            (32.0, "32G"),
-            (31.96, "32G"),
-            (24.04, "24G"),
-            (16.0, "16G"),
-            (0.97, "1G"),
-            (31.4, "31.4G"),
-            (23.94, "23.9G"),
-            (11.8, "11.8G"),
-            (0.5, "0.5G"),
-        ] {
-            let line = rate_line_with_status(&mini_stats(65.0, 15.4), &mini_status(0.0, total, 0.0));
-            assert_eq!(line.as_str(), format!("65 FPS | 15.4 ms | VRAM 0.0/{shown}"), "{total}");
-        }
-    }
-
-    #[test]
-    fn the_mini_pill_leaves_out_vram_and_ram_it_has_no_reading_for() {
-        let stats = mini_stats(65.0, 15.4);
-        let bare = "65 FPS | 15.4 ms";
-        assert_eq!(rate_line_with_status(&stats, &PerfStatus::default()).as_str(), bare);
-        for total in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            assert_eq!(rate_line_with_status(&stats, &mini_status(14.2, total, 0.0)).as_str(), bare, "total {total}");
-            assert_eq!(
-                rate_line_with_status(&stats, &mini_status(14.2, total, 18.4)).as_str(),
-                "65 FPS | 15.4 ms | RAM 18.4G",
-                "total {total}"
-            );
-        }
-        for used in [-0.1, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            assert_eq!(rate_line_with_status(&stats, &mini_status(used, 32.0, 0.0)).as_str(), bare, "used {used}");
-        }
-        for ram in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            assert_eq!(
-                rate_line_with_status(&stats, &mini_status(14.2, 32.0, ram)).as_str(),
-                "65 FPS | 15.4 ms | VRAM 14.2/32G",
-                "ram {ram}"
-            );
-            assert_eq!(rate_line_with_status(&stats, &mini_status(14.2, 0.0, ram)).as_str(), bare, "ram {ram}");
-        }
-    }
-
-    #[test]
-    fn the_mini_pill_holds_its_widest_line_unclipped_at_1080p_1440p_and_4k() {
-        use crate::host::DisplayInfo;
-        use crate::settings::value;
-        use crate::shell::OverlayShell;
-        use crate::showcase::display_4k;
-        use larp_ui::primitives::{FramePacket, OutputSpec};
-        use larp_ui::text::TextSystem;
-
-        let widest = "240->960 FPS (4x) | 104.2 ms | VRAM 123.4/127.5G | RAM 255.9G";
-        let status = PerfStatus { fg: FgHealth::Active, fg_factor: 4, ..mini_status(123.4, 127.5, 255.9) };
-        let stats = mini_stats(960.0, 104.2);
-        assert_eq!(rate_line_with_status(&stats, &status).as_str(), widest);
-        let launch = "66->131 FPS (2x) | 7.6 ms | VRAM 14.2/32G | RAM 18.4G";
-        let mut packet = FramePacket::with_capacity();
-        let mut text = TextSystem::new();
-        for (width, height) in [(1920, 1080), (2560, 1440), (3840, 2160)] {
-            let display = DisplayInfo { width, height, ..display_4k() };
-            let boot = Settings::defaults().with(SettingId::PerfHud, value::HUD_COMPACT);
-            let mut v = OverlayShell::new(boot, display, 0.0).view();
-            v.hud_vis = 1.0;
-            v.hud_morph = 0.0;
-            v.stats = stats;
-            v.status = status;
-            packet.reset(OutputSpec::new(width, height, 1), 1);
-            let mut p = Painter::new(&mut packet, &mut text);
-            let line = p.measure(widest, ty::CAPTION, true);
-            assert!(line > p.measure(launch, ty::CAPTION, true), "{width}x{height}");
-            let r = hud_footprint(&mut p, &v).expect("a shown pill has a footprint");
-            assert_eq!(r.w, line + 20.0, "{width}x{height}: the pill is narrower than its line and padding");
-            assert_eq!(r.h, HUD_COMPACT_H, "{width}x{height}: the line wrapped");
-            assert!((r.right() - (p.full_w() - HUD_MARGIN)).abs() < 0.01 && r.y == HUD_MARGIN, "{width}x{height}: {r:?}");
-            assert!(r.right() <= p.full_w() - HUD_MARGIN, "{width}x{height}: {} of {}", r.right(), p.full_w());
-            overlay(&mut p, &v);
-            assert!(p.error().is_none(), "{width}x{height}");
-        }
-    }
-
-    #[test]
-    fn top_center_hud_and_shader_toast_toggle_behave_as_configured() {
+    fn the_shader_toast_toggle_silences_the_banner_and_never_the_boot_screen() {
         use crate::host::DisplayInfo;
         use crate::prewarm::{PrewarmLook, PrewarmView};
         use crate::settings::value;
         use crate::shell::OverlayShell;
         use crate::showcase::display_4k;
-        use crate::telemetry::HudCorner;
         use larp_ui::primitives::{FramePacket, OutputSpec};
         use larp_ui::text::TextSystem;
 
         let display = DisplayInfo { width: 1920, height: 1080, ..display_4k() };
         let boot_cfg = Settings::defaults()
-            .with(SettingId::PerfHud, value::HUD_COMPACT)
             .with(SettingId::ShaderToast, value::OFF);
         let mut v = OverlayShell::new(boot_cfg, display, 0.0).view();
-        v.hud_vis = 1.0;
-        v.hud_morph = 0.0;
-        v.stats = mini_stats(90.0, 11.1);
-        v.status = PerfStatus { hud_corner: HudCorner::TopCenter, ..PerfStatus::default() };
         let mut packet = FramePacket::with_capacity();
         let mut text = TextSystem::new();
-        packet.reset(OutputSpec::new(1920, 1080, 1), 1);
-        let mut p = Painter::new(&mut packet, &mut text);
-        let r = hud_footprint(&mut p, &v).expect("top-center hud has a footprint");
-        let center = r.x + r.w * 0.5;
-        assert!((center - p.full_w() * 0.5).abs() < 0.5, "expected centered x, got {r:?}");
-        assert_eq!(r.y, HUD_MARGIN);
 
         // With ShaderToast = OFF, gameplay Banner is suppressed (SLOT_TOP stays clear), while Boot screen still renders.
-        v.hud_vis = 0.0;
         v.hint = 0.0;
         v.notice = 0.0;
         v.sheet = 0.0;

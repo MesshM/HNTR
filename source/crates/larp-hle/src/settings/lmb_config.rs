@@ -1468,14 +1468,6 @@ static MENU_BOOL_KEYS: &[(&str, &str, &str, bool)] = &[
     ("ui", "shader_toast", "shader_toast", true),
 ];
 
-pub(super) fn perf_overlay_style_choice(raw: &str) -> Option<&'static str> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "" | "default" | "modern" | "0" => Some("modern"),
-        "classic" | "v063" | "v0.6.3" | "legacy" | "1" => Some("classic"),
-        _ => None,
-    }
-}
-
 pub(super) fn overlay_style_choice(raw: &str) -> Option<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "" | "default" | "modern" | "quick" | "new" | "v0.8" | "0" => Some("modern"),
@@ -1710,12 +1702,6 @@ pub fn read_menu_values(doc: &LmbDocument) -> BTreeMap<String, String> {
     {
         out.insert("overlay_pad_chord".to_owned(), legacy);
     }
-    if let Some(b) = doc.get_bool("ui", "hud_specs") {
-        out.insert("hud_specs".to_owned(), if b { "1" } else { "0" }.to_owned());
-    }
-    if let Some(style) = doc.get_str("ui", "perf_overlay_style").as_deref().and_then(perf_overlay_style_choice) {
-        out.insert("perf_overlay_style".to_owned(), style.to_owned());
-    }
     if let Some(style) = doc.get_str("ui", "overlay_style").as_deref().and_then(overlay_style_choice) {
         out.insert("overlay_style".to_owned(), style.to_owned());
     }
@@ -1727,9 +1713,6 @@ pub fn read_menu_values(doc: &LmbDocument) -> BTreeMap<String, String> {
     }
     if let Some(v) = doc.get_i64("ui", "panel_scale") {
         out.insert("panel_scale".to_owned(), v.to_string());
-    }
-    if let Some(v) = doc.get_str("ui", "panel_color") {
-        out.insert("panel_color".to_owned(), v);
     }
     if let Some(b) = doc.get_bool("ui", "advisor") {
         out.insert("advisor".to_owned(), if b { "1" } else { "0" }.to_owned());
@@ -1744,7 +1727,6 @@ pub fn read_menu_values(doc: &LmbDocument) -> BTreeMap<String, String> {
     }
     for extra_ui_key in [
         "overlay_hint",
-        "panel_small_detail",
         "see",
         "style",
         "text",
@@ -1825,11 +1807,6 @@ pub fn set_menu_value(doc: &mut LmbDocument, key: &str, to: Option<&str>) {
             doc.set("ui", "perf_overlay", LmbValue::Str(value.to_owned()));
             doc.remove("ui", "overlay_hud");
         }
-        "hud_specs" => doc.set("ui", "hud_specs", LmbValue::Bool(to.and_then(parse_tolerant_bool).unwrap_or(false))),
-        "perf_overlay_style" => {
-            let style = to.and_then(perf_overlay_style_choice).unwrap_or("modern");
-            doc.set("ui", "perf_overlay_style", LmbValue::Str(style.to_owned()));
-        }
         "overlay_style" => {
             let style = to.and_then(overlay_style_choice).unwrap_or("modern");
             doc.set("ui", "overlay_style", LmbValue::Str(style.to_owned()));
@@ -1839,14 +1816,13 @@ pub fn set_menu_value(doc: &mut LmbDocument, key: &str, to: Option<&str>) {
             doc.set("ui", "panel_corner", LmbValue::Str(corner.to_owned()));
         }
         "panel_opacity" => {
-            let n = to.and_then(|s| s.parse::<i64>().ok()).unwrap_or(75);
+            let n = to.and_then(|s| s.parse::<i64>().ok()).unwrap_or(80);
             doc.set("ui", "panel_opacity", LmbValue::Int(n));
         }
         "panel_scale" => {
             let n = to.and_then(|s| s.parse::<i64>().ok()).unwrap_or(100);
             doc.set("ui", "panel_scale", LmbValue::Int(n));
         }
-        "panel_color" => doc.set("ui", "panel_color", LmbValue::Str(to.unwrap_or("graphite").to_owned())),
         "advisor" => doc.set("ui", "advisor", LmbValue::Bool(to.and_then(parse_tolerant_bool).unwrap_or(true))),
         "overlay_reduce_motion" => {
             doc.set("ui", "reduce_motion", LmbValue::Bool(to.and_then(parse_tolerant_bool).unwrap_or(false)));
@@ -2299,14 +2275,6 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
             push("LARP_OVERLAY_PAD_CHORD", chord.clone());
         }
     }
-    if let Some(b) = doc.get_bool("ui", "hud_specs") {
-        if b {
-            push("LARP_HUD_SPECS", "1".to_owned());
-        }
-    }
-    if let Some(style) = doc.get_str("ui", "perf_overlay_style").as_deref().and_then(perf_overlay_style_choice) {
-        push("LARP_PERF_OVERLAY_STYLE", style.to_owned());
-    }
     if let Some(style) = doc.get_str("ui", "overlay_style").as_deref().and_then(overlay_style_choice) {
         push("LARP_OVERLAY_STYLE", style.to_owned());
     }
@@ -2317,22 +2285,13 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
         push("LARP_PANEL_CORNER", pc.to_owned());
     }
     if let Some(op) = doc.get_i64("ui", "panel_opacity") {
-        if matches!(op, 0 | 25 | 50 | 75 | 100) {
+        if (0..=100).contains(&op) {
             push("LARP_PANEL_OPACITY", op.to_string());
         }
     }
     if let Some(sc) = doc.get_i64("ui", "panel_scale") {
         if (50..=150).contains(&sc) {
             push("LARP_PANEL_SCALE", sc.to_string());
-        }
-    }
-    if let Some(col) = doc.get_str("ui", "panel_color") {
-        let t = col.trim().to_ascii_lowercase();
-        if matches!(
-            t.as_str(),
-            "graphite" | "navy" | "plum" | "petrol" | "forest" | "wine" | "violet" | "brown" | "midnight"
-        ) {
-            push("LARP_PANEL_COLOR", t);
         }
     }
     if doc.get_bool("ui", "advisor") == Some(false) {
@@ -2579,14 +2538,14 @@ mod tests {
         slot.dirty = true;
         slot.generation = 1;
         writer.state.lock().unwrap().insert(path.clone(), slot);
-        std::fs::write(&path, "[graphics]\nvignette = false\n[ui]\nhud_specs = true\n").unwrap();
+        std::fs::write(&path, "[graphics]\nvignette = false\n[ui]\nreduce_motion = true\n").unwrap();
 
         flush_slot_under_io_lock_with(&writer, &path, write_atomic_bytes).unwrap();
 
         let disk = LmbDocument::parse(&std::fs::read_to_string(&path).unwrap());
         assert_eq!(disk.get_i64("display", "hdr_peak_nits"), Some(900));
         assert_eq!(disk.get_bool("graphics", "vignette"), Some(false));
-        assert_eq!(disk.get_bool("ui", "hud_specs"), Some(true));
+        assert_eq!(disk.get_bool("ui", "reduce_motion"), Some(true));
         let state = writer.state.lock().unwrap();
         let slot = state.get(&path).unwrap();
         assert!(!slot.dirty);
@@ -2602,7 +2561,7 @@ mod tests {
         let path = dir.join("lmb.toml");
         std::fs::write(&path, "[graphics]\nvignette = true\n").unwrap();
         update_async(&path, |doc| doc.set("display", "hdr_peak_nits", LmbValue::Int(900))).unwrap();
-        std::fs::write(&path, "[graphics]\nvignette = false\n[ui]\nhud_specs = true\n").unwrap();
+        std::fs::write(&path, "[graphics]\nvignette = false\n[ui]\nreduce_motion = true\n").unwrap();
 
         update_atomic(&path, |doc| doc.set("display", "hdr_paper_white_nits", LmbValue::Int(240))).unwrap();
 
@@ -2610,7 +2569,7 @@ mod tests {
         assert_eq!(disk.get_i64("display", "hdr_peak_nits"), Some(900));
         assert_eq!(disk.get_i64("display", "hdr_paper_white_nits"), Some(240));
         assert_eq!(disk.get_bool("graphics", "vignette"), Some(false));
-        assert_eq!(disk.get_bool("ui", "hud_specs"), Some(true));
+        assert_eq!(disk.get_bool("ui", "reduce_motion"), Some(true));
         flush_lmb_writes_sync().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2761,7 +2720,7 @@ vignette = true
              addon_content_pack = true\n\
              extra_ids = [\"9EXTRA\"]\n\
              [ui]\n\
-             hud_specs = true\n\
+             shader_toast = true\n\
              [overrides]\n\
              LARP_CUSTOM_PIN = \"42\"\n\
              LARP_CLEAR_ME = \"\"\n",
@@ -2784,7 +2743,7 @@ vignette = true
         for gone in ["LARP_DLSS_PRESET", "LARP_MFG_UNLOCKER", "LARP_REFLEX"] {
             assert_eq!(menu_map.get(gone), None, "{gone}");
         }
-        assert_eq!(menu_map.get("LARP_HUD_SPECS"), Some(&"1"));
+        assert_eq!(menu_map.get("LARP_SHADER_TOAST"), Some(&"1"));
         assert_eq!(menu_map.get("LARP_HDR"), Some(&"1"));
         assert_eq!(menu_map.get("LARP_HDR_PEAK_NITS"), Some(&"1400"));
         assert!(!menu_map.values().any(|value| value.contains("9EXTRA")), "{menu_map:?}");
@@ -3579,7 +3538,7 @@ vignette = true
     }
 
     #[test]
-    fn perf_overlay_style_corner_and_shader_toast_round_trip() {
+    fn counter_corner_and_shader_toast_round_trip() {
         let var_of = |toml: &str, name: &str| {
             let doc = LmbDocument::parse(toml);
             let plan = build_startup_plan(&doc, false);
@@ -3589,18 +3548,6 @@ vignette = true
                 .find(|(k, _)| *k == name)
                 .map(|(_, v)| v.clone())
         };
-        assert_eq!(
-            var_of("[ui]\nperf_overlay_style = \"v063\"\n", "LARP_PERF_OVERLAY_STYLE"),
-            Some("classic".to_owned())
-        );
-        assert_eq!(
-            var_of("[ui]\nperf_overlay_style = \"legacy\"\n", "LARP_PERF_OVERLAY_STYLE"),
-            Some("classic".to_owned())
-        );
-        assert_eq!(
-            var_of("[ui]\nperf_overlay_style = \"modern\"\n", "LARP_PERF_OVERLAY_STYLE"),
-            Some("modern".to_owned())
-        );
         assert_eq!(
             var_of("[ui]\npanel_corner = \"top_center\"\n", "LARP_PANEL_CORNER"),
             Some("top-center".to_owned())
@@ -3618,11 +3565,9 @@ vignette = true
             Some("1".to_owned())
         );
         let mut doc = LmbDocument::parse("");
-        set_menu_value(&mut doc, "perf_overlay_style", Some("classic"));
         set_menu_value(&mut doc, "panel_corner", Some("top-center"));
         set_menu_value(&mut doc, "shader_toast", Some("0"));
         let vals = read_menu_values(&doc);
-        assert_eq!(vals.get("perf_overlay_style").map(String::as_str), Some("classic"));
         assert_eq!(vals.get("panel_corner").map(String::as_str), Some("top-center"));
         assert_eq!(vals.get("shader_toast").map(String::as_str), Some("0"));
     }
