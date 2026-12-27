@@ -3,8 +3,8 @@
 //!
 //! With `graphics.ray_regeneration`, also the opaque reflections' denoiser, which three calls of the
 //! title's make: the spatial filter, the temporal one and the blur. AMD's takes their place
-//! ([`larp_gpu::denoiser`]) where the first is called, and only a frame it took leaves the other two
-//! out. Any other runs the title's three, over a history cleared of what AMD's left in it. Glass and
+//! ([`larp_gpu::denoiser`]) where the first is called, and only a frame it has recorded by then leaves
+//! the title's out. Any other runs the title's three, over a history cleared of what AMD's left in it. Glass and
 //! water call the same functions from elsewhere or as other layers, and keep them. Off, no call is changed.
 //! Register alongside the native mode table with reflection_cut::install(base).
 use anyhow::{Result, ensure};
@@ -380,7 +380,9 @@ unsafe fn denoise(ctx: usize, [current, previous]: [usize; 2]) -> Result<(), &'s
     }
 }
 
-/// Takes what AMD's denoiser left out of the title's histories, before its own reads them.
+/// Takes what AMD's denoiser left out of the title's histories, before its own reads them. An error means
+/// that it is still there, and it is tried again at the next frame: until then the title's filters go on
+/// from light of the same rays, in the same units, that AMD's denoised.
 unsafe fn clear(ctx: usize, [current, previous]: [usize; 2]) -> Result<(), &'static str> {
     unsafe {
         let size = view_extent(current).ok_or("the history has no extent")?;

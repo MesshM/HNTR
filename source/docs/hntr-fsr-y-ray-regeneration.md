@@ -26,7 +26,10 @@ No había nada demostrado que mejorase la imagen, así que el comportamiento de 
 
 Sustituye los tres pasos del filtro de reflejos opacos del juego: espacial (`0x3596520`), temporal (`0x4d6570`) y desenfoque (`0x4d5d90`). Son los mismos que sustituía LarpMoreBetter 0.9.1, y se comprueban byte a byte antes de tocarlos. Agua y cristal no cambian.
 
-- Solo se omiten los pasos del juego en los cuadros que AMD ha aceptado. Al volver al filtro del juego se limpia antes su historial.
+- El cuadro se graba en la misma llamada del juego, así que se sabe si AMD lo ha aceptado antes de omitir nada. Si algo falla, ese mismo cuadro pasa por los tres filtros del juego.
+- Al volver al filtro del juego se limpia antes su historial. Si no se puede limpiar, se vuelve a intentar en el cuadro siguiente; mientras, el juego sigue desde la luz de esos mismos rayos ya filtrada por AMD.
+- Los rayos usan ruido blanco, distinto en cada cuadro, y muestreo sin sesgo solo mientras AMD filtra. Se decide con el cuadro anterior, porque los rayos se trazan antes: al cambiar de filtro hay un único cuadro con el ruido del otro. Las sombras del sol conservan su ruido.
+- En un corte de cámara no se usa nada del historial, tampoco para los píxeles sin rayo.
 - Activarlo traza los reflejos a resolución completa y sin descartar superficies rugosas. **Eso cuesta FPS**, además del propio denoiser. AMD publica 2,57 ms a 1080p en una RX 9070 XT para esta señal.
 - La luz que da el juego ya viene sin el color de la superficie: no hay que dividir ni multiplicar nada. Es una deducción del código; se confirma mirando metales de color.
 - El umbral de desoclusión es 0,02 en vez del 0,01 de AMD. Con 0,01, una carretera a 30 m/s salía más de un tercio demasiado clara en la prueba.
@@ -46,4 +49,4 @@ Copiar `Kits/FidelityFX/signedbin/amd_fidelityfx_denoiser_dx12.dll` de la etique
 
 ## Pruebas en la tarjeta
 
-`cargo test -p larp-gpu --lib --features larp-formats/bcpack -- --ignored NOMBRE`, con `LARP_FSR_PATH` en la carpeta de las DLL y `D3D12Core.dll` en `deps\D3D12`. El ejecutable de pruebas pide la versión 621 de D3D12: si la DLL es la 620, no hay dispositivo. `LARP_TEST_DEBUG_LAYER=1` activa la capa de depuración.
+`cargo test -p larp-gpu --lib --features larp-formats/bcpack -- --ignored NOMBRE`, con `LARP_FSR_PATH` en la carpeta de las DLL y `D3D12Core.dll` en `deps\D3D12`. El ejecutable de pruebas pide la versión 621 de D3D12: si la DLL es la 620, no hay dispositivo. `LARP_TEST_DEBUG_LAYER=1` activa la capa de depuración. Las de Ray Regeneration piden además `LARP_RAY_REGENERATION=1`, y `a_frame_is_denoised_whole_or_left_to_the_title_on_the_card` se pasa con `LARP_DEFER_LISTS=0` y `=1`.

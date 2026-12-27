@@ -4,6 +4,8 @@ use crate::framegen::Camera;
 
 type Change = Box<dyn Fn(&mut Dispatch)>;
 thread_local! {
+    /// The runtime refuses every frame.
+    pub(super) static REFUSES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// What a test does to a dispatch before the runtime has it.
     pub(super) static CHANGED: std::cell::RefCell<Change> = std::cell::RefCell::new(Box::new(|_| {}));
 }
@@ -221,7 +223,7 @@ fn denoised(card: &Card, scene: &Scene, side: f32, change: Change) -> [[f64; 2];
         let earlier = (frame != 0).then(|| camera(frame - 1));
         let cameras = Cameras { now: camera(frame), earlier, jitter: [0.0; 2] };
         let heap = Heap::new(&card.device).unwrap();
-        card.run(|cmd| unsafe { denoiser.record(cmd, &heap, &scene.inputs(), &cameras, u64::from(frame)) }).unwrap();
+        card.run(|cmd| unsafe { denoiser.record(&mut held(&denoiser.running), cmd, &heap, &scene.inputs(), &cameras) }).unwrap();
     }
     CHANGED.set(Box::new(|_| {}));
     [before, scene.error(card, FRAMES - 1)]
@@ -294,23 +296,8 @@ fn without_amd_s_file_the_title_goes_on_denoising() {
     let _ = std::fs::remove_dir(&folder);
 }
 
-#[test]
-fn frames_are_recorded_in_the_order_they_were_given_out() {
-    let order = Arc::new(Order::default());
-    let [first, second, third] = [order.turn(), order.turn(), order.turn()];
-    assert!(first.comes(Duration::ZERO));
-    assert!(!third.comes(Duration::from_millis(1)), "not before the two ahead of it");
-    let (said, heard) = std::sync::mpsc::channel();
-    let waits = std::thread::spawn(move || {
-        said.send(()).unwrap();
-        third.comes(Duration::from_secs(20))
-    });
-    heard.recv().unwrap();
-    // One that is never recorded lets the next by as well, whichever goes first.
-    drop(second);
-    drop(first);
-    assert!(waits.join().unwrap());
-    assert!(order.turn().comes(Duration::ZERO));
+pub(crate) fn refuse(on: bool) {
+    REFUSES.set(on);
 }
 
 #[test]
@@ -344,7 +331,7 @@ fn amd_s_debug_view_on_the_card() {
             scene.fill(&card, frame);
             let cameras = Cameras { now: camera(frame), earlier: (frame != 0).then(|| camera(frame - 1)), jitter: [0.0; 2] };
             let heap = Heap::new(&card.device).unwrap();
-            card.run(|cmd| unsafe { denoiser.record(cmd, &heap, &scene.inputs(), &cameras, u64::from(frame)) }).unwrap();
+            card.run(|cmd| unsafe { denoiser.record(&mut held(&denoiser.running), cmd, &heap, &scene.inputs(), &cameras) }).unwrap();
         }
         let texels = card.read(denoiser.textures.debug.as_ref().unwrap(), WRITE);
         std::fs::write(std::path::Path::new(&out).join(format!("{name}.raw")), texels).unwrap();
