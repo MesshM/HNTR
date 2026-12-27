@@ -900,6 +900,8 @@ fn made_for(size: [u32; 2]) -> Option<Arc<Denoiser>> {
         };
         let mut making = held(&MAKING);
         *making = match made {
+            // Given up meanwhile: no list has named it.
+            Ok(_) if BROKEN.load(Relaxed) => Making::Nothing,
             Ok(denoiser) => Making::Made(Arc::new(denoiser)),
             Err(why) => {
                 give_up(format_args!("{why}"));

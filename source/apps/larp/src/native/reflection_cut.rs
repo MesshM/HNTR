@@ -464,6 +464,8 @@ unsafe extern "system" fn spatial() {
             }
         }
     }
+    // The title's own denoises this frame: the next one of ours follows none.
+    denoiser::forget();
     unsafe { call(SPATIAL) };
 }
 
