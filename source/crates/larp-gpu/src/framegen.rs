@@ -1800,6 +1800,33 @@ static PENDING_RETIRE: AtomicBool = AtomicBool::new(false);
 /// Told when [`Presenting::waiting`] gains a picture.
 static WAITING: Condvar = Condvar::new();
 static PACER_WAKE: OnceLock<usize> = OnceLock::new();
+/// Told after the pacer shows a picture that waited.
+static SHOWN: Condvar = Condvar::new();
+
+/// The longest a frame is held back for the one before it to be shown.
+const AHEAD_LIMIT: Duration = Duration::from_millis(100);
+
+/// `LARP_FG_REAL_AHEAD=1|2`: how many of the title's frames may be on the
+/// presenting side at once, the new one counted. 2, or unset, is as ever (the
+/// ring of [`SLOTS`]); with 1 a frame waits until the pictures of the one
+/// before it have been shown.
+fn real_ahead() -> Option<u32> {
+    static ASKED: OnceLock<Option<u32>> = OnceLock::new();
+    *ASKED.get_or_init(|| {
+        let asked = crate::host::one_or_two(std::env::var("LARP_FG_REAL_AHEAD").ok().as_deref());
+        if let Some(frames) = asked {
+            tracing::info!(frames, "frame generation: real frames ahead asked for (LARP_FG_REAL_AHEAD)");
+        }
+        asked
+    })
+}
+
+/// Waits, with `state` let go, while `waiting` says pictures are still to be
+/// shown, for at most `limit`.
+fn wait_shown<T>(state: &Mutex<T>, shown: &Condvar, limit: Duration, waiting: impl Fn(&T) -> bool) {
+    let guard = held(state);
+    let _ = shown.wait_timeout_while(guard, limit, |s| waiting(s));
+}
 
 const DEFAULT_FG_SPIN_US: u64 = 750;
 const MAX_FG_SPIN_US: u64 = 3000;
@@ -2328,6 +2355,7 @@ impl Presenting {
     fn drop_waiting(&mut self) {
         DROPPED.fetch_add(self.waiting.len() as u64, Relaxed);
         self.waiting.clear();
+        SHOWN.notify_all();
     }
 
     fn queue_batch(&mut self, slot: usize, generated: u32) {
@@ -2521,7 +2549,8 @@ impl Presenting {
                 self.warp_read = self.shown_sent;
             }
         }
-        self.present(host, on_present_queue, staged.map(|s| (buffer, s)));
+        let generated = matches!(shown, Shown::Generated(_));
+        self.present(host, on_present_queue, staged.map(|s| (buffer, s)), generated);
     }
 
     fn restore_warp(&mut self, slot: usize, warp: Option<WarpBatch>) {
@@ -2535,6 +2564,7 @@ impl Presenting {
         host: &Host,
         on_present_queue: bool,
         staged: Option<(ID3D12Resource, ID3D12Resource)>,
+        generated: bool,
     ) -> bool {
         let _zone = larp_tracy::zone!("frame generation: swap chain Present");
         let (sync_interval, flags) = paced_present_sync_and_flags(crate::host::present_sync_and_flags(false));
@@ -2555,9 +2585,11 @@ impl Presenting {
             }
             // SAFETY: current buffer was written on PresentQueue (either directly or via copy_to_back).
             let hr = turn.present_swap_chain(|| unsafe {
+                crate::antilag::frame_type(generated);
                 self.swap_chain.Present(sync_interval, flags)
             });
             crate::host::presented(hr);
+            crate::host::latency_owed(hr);
             crate::overlay::ingame::frame_presented_with(1);
             turn.presented();
             PRESENTED.fetch_add(1, Relaxed);
@@ -2565,8 +2597,12 @@ impl Presenting {
         }
         // SAFETY: the swap chain is owned by GRAPHICS and the current buffer was written there;
         // `with_present` serializes Present calls without stalling graphics queue submissions (#100).
-        let hr = host.with_present(|| unsafe { self.swap_chain.Present(sync_interval, flags) });
+        let hr = host.with_present(|| unsafe {
+            crate::antilag::frame_type(generated);
+            self.swap_chain.Present(sync_interval, flags)
+        });
         crate::host::presented(hr);
+        crate::host::latency_owed(hr);
         crate::overlay::ingame::frame_presented_with(1);
         PRESENTED.fetch_add(1, Relaxed);
         true
@@ -3226,6 +3262,10 @@ fn present_frame(
     if target.1 == 0 && generated_each() == 0 && !native_armed() && !warp_wanted {
         clean_idle_inputs();
         return false;
+    }
+    if real_ahead() == Some(1) {
+        let _zone = larp_tracy::zone!("frame generation: wait for the frame before");
+        wait_shown(&PRESENTING, &SHOWN, AHEAD_LIMIT, |p| p.as_ref().is_some_and(|p| !p.waiting.is_empty()));
     }
     let mut presenting = held(&PRESENTING);
     let _zone = larp_tracy::zone!("frame generation: present");
@@ -4079,6 +4119,7 @@ fn pacer() {
                     let _zone = larp_tracy::zone!("frame generation: show a waiting picture");
                     p.show(host, w.slot, w.shown);
                     p.cadence = Cadence { due: Some(at), shown: Some(Instant::now()) };
+                    SHOWN.notify_all();
                 }
                 presenting
             }
@@ -5653,4 +5694,36 @@ fn input_copies_read_exact_shader_layouts_in_list_and_recorded_ahead() {
         assert_eq!(titles.each_ref().map(|title| title.1.layout_of(0)), [Some(LAYOUT_COPY_DEST); 2]);
     }
     callback.iter().for_each(Callback::assert_clean);
+}
+
+#[cfg(test)]
+mod ahead_tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_waits_for_the_one_before_to_be_shown() {
+        let state = Mutex::new(2u32);
+        let shown = Condvar::new();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..2 {
+                    *held(&state) -= 1;
+                    shown.notify_all();
+                }
+            });
+            wait_shown(&state, &shown, Duration::from_secs(10), |left| *left != 0);
+        });
+        assert_eq!(*held(&state), 0);
+    }
+
+    #[test]
+    fn the_wait_is_bounded_and_nothing_waiting_costs_none() {
+        let shown = Condvar::new();
+        let started = Instant::now();
+        wait_shown(&Mutex::new(1u32), &shown, Duration::from_millis(20), |left| *left != 0);
+        assert!(started.elapsed() >= Duration::from_millis(20));
+        let started = Instant::now();
+        wait_shown(&Mutex::new(0u32), &shown, Duration::from_secs(10), |left| *left != 0);
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
 }

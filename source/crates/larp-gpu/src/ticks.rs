@@ -68,6 +68,8 @@ pub fn tick_begin() {
     } else {
         say_unpaced_boot();
     }
+    // Waits here, when on, so the tick reads its input later.
+    crate::antilag::tick_start();
     larp_core::phase::tick_begin(0);
 }
 

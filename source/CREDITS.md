@@ -59,3 +59,7 @@ See [`LICENSE`](LICENSE) for the `GPL-3.0-or-later` license text and [`packaging
 ## Lanzador de HNTR
 
 El diseño de `launcher-hntr` (estilos, iconos, fondo y tipografía Outfit, con licencia OFL en `launcher-hntr/src/fonts`) viene del lanzador de Vodka Continued, de skuza y colaboradores, con licencia GPL-3.0-or-later.
+
+## AMD Anti-Lag 2
+
+`crates/larp-gpu/src/antilag.rs` viene del mismo archivo de Vodka Continued, de skuza y colaboradores (GPL-3.0-or-later), que a su vez lo tomó de larpcity y de `eikkapine/jaxe`. Las llamadas y estructuras siguen la cabecera `ffx_antilag2_dx12.h` de AMD ([AntiLag2-SDK](https://github.com/GPUOpen-LibrariesAndSDKs/AntiLag2-SDK), licencia MIT, Copyright (c) 2024 Advanced Micro Devices, Inc.).

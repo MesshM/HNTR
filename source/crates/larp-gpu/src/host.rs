@@ -22854,6 +22854,54 @@ const BUFFERS: u32 = 2;
 /// (matching AMER v5.2.5).
 const NATIVE_FG_BUFFERS: u32 = 3;
 
+/// A variable that takes 1 or 2; anything else is as unset.
+pub(crate) fn one_or_two(raw: Option<&str>) -> Option<u32> {
+    match raw.map(str::trim) {
+        Some("1") => Some(1),
+        Some("2") => Some(2),
+        _ => None,
+    }
+}
+
+/// `LARP_MAX_FRAME_LATENCY=1|2`: the swap chain's maximum frame latency, in
+/// place of the one that follows from its buffers. With it, frame generation's
+/// presents are waited for too (`repay_latency`), which without it they never
+/// are.
+fn asked_latency() -> Option<u32> {
+    static ASKED: OnceLock<Option<u32>> = OnceLock::new();
+    *ASKED.get_or_init(|| {
+        let asked = one_or_two(std::env::var("LARP_MAX_FRAME_LATENCY").ok().as_deref());
+        if let Some(frames) = asked {
+            tracing::info!(frames, "swap chain: maximum frame latency asked for (LARP_MAX_FRAME_LATENCY)");
+        }
+        asked
+    })
+}
+
+/// Frame generation's presents not yet waited for on the latency object.
+static LATENCY_OWED: AtomicU32 = AtomicU32::new(0);
+
+/// Notes one of frame generation's presents. The thread that made it does not
+/// wait: the second present of a frame must not block; the next frame does.
+pub(crate) fn latency_owed(result: windows::core::HRESULT) {
+    // Only a plain success is sure to hand the latency object a count back.
+    if asked_latency().is_some() && result.0 == 0 {
+        LATENCY_OWED.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Frames in a row whose wait for the presents owed failed.
+static LATENCY_FAILED: AtomicU32 = AtomicU32::new(0);
+/// How many such frames retire the latency object. One is a hitch; presents
+/// that never hand their count back would cost a time-out every frame.
+const LATENCY_GIVE_UP: u32 = 3;
+
+/// Waits once for each present owed, so that at most the maximum latency are
+/// still queued; returns how many are still owed when a wait fails.
+fn repay_latency(owed: u32, mut wait: impl FnMut() -> bool) -> u32 {
+    (0..owed).find(|_| !wait()).map_or(0, |paid| owed - paid)
+}
+
 fn native_buffer_count(frame_generation: bool, frame_warp: bool, asked: u32) -> u32 {
     if frame_generation || frame_warp {
         NATIVE_FG_BUFFERS
@@ -25647,6 +25695,25 @@ impl Host {
             };
         }
         let p = presenter.as_mut()?;
+        // The presents frame generation made since the last frame (only
+        // counted with LARP_MAX_FRAME_LATENCY), waited for before this one.
+        let owed = LATENCY_OWED.swap(0, Ordering::Relaxed);
+        if owed != 0
+            && let Some(wait) = &p.latency
+        {
+            // SAFETY: the live latency object of our swap chain.
+            let unpaid = repay_latency(owed, || unsafe { WaitForSingleObject(wait.0, 100) } == windows::Win32::Foundation::WAIT_OBJECT_0);
+            if unpaid == 0 {
+                LATENCY_FAILED.store(0, Ordering::Relaxed);
+            } else {
+                // Carried to the next frame.
+                LATENCY_OWED.fetch_add(unpaid, Ordering::Relaxed);
+                if LATENCY_FAILED.fetch_add(1, Ordering::Relaxed) + 1 >= LATENCY_GIVE_UP {
+                    p.latency = None;
+                    tracing::warn!("swap-chain latency wait failed or timed out after generated frames; no longer waited for");
+                }
+            }
+        }
         if (p.width, p.height, p.format) != (width, height, format) {
             self.resize_presenter(p, width, height, format, frame)?;
         }
@@ -26022,7 +26089,12 @@ impl Host {
                     });
                     if copied {
                         larp_core::flight::note_present_call();
-                        let hr = turn.present_swap_chain(|| p.swap_chain.Present(sync_interval, flags));
+                        let hr = turn.present_swap_chain(|| {
+                            if !xefg {
+                                crate::antilag::frame_type(false);
+                            }
+                            p.swap_chain.Present(sync_interval, flags)
+                        });
                         presented(hr);
                         turn.presented();
                     } else {
@@ -26031,7 +26103,12 @@ impl Host {
                     }
                 } else {
                     larp_core::flight::note_present_call();
-                    let hr = self.with_present(|| p.swap_chain.Present(sync_interval, flags));
+                    let hr = self.with_present(|| {
+                        if !xefg {
+                            crate::antilag::frame_type(false);
+                        }
+                        p.swap_chain.Present(sync_interval, flags)
+                    });
                     presented(hr);
                 }
                 crate::overlay::ingame::plain_presented(xefg);
@@ -26154,7 +26231,10 @@ impl Host {
                 if native_desc.Flags != desc.Flags {
                     // Keep both buffers available on a double-buffered native chain.
                     let count = native_desc.BufferCount;
-                    let maximum = if count == 2 { 2 } else { count.saturating_sub(1).max(1) };
+                    let maximum = asked_latency().unwrap_or(if count == 2 { 2 } else { count.saturating_sub(1).max(1) });
+                    // A new latency object starts with nothing owed.
+                    LATENCY_OWED.store(0, Ordering::Relaxed);
+                    LATENCY_FAILED.store(0, Ordering::Relaxed);
                     if chain.SetMaximumFrameLatency(maximum).is_ok() {
                         let handle = chain.GetFrameLatencyWaitableObject();
                         if !handle.is_invalid() {
@@ -32583,5 +32663,43 @@ mod real_compute_queue_host_tests {
         assert_ne!(compute_read & D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, D3D12_RESOURCE_STATE_COMMON);
         assert_eq!(compute_read & D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
         assert_eq!(compute_read & D3D12_RESOURCE_STATE_INDEX_BUFFER, D3D12_RESOURCE_STATE_COMMON);
+    }
+}
+
+#[cfg(test)]
+mod latency_tests {
+    use super::{one_or_two, repay_latency};
+
+    #[test]
+    fn only_one_and_two_are_taken() {
+        assert_eq!(one_or_two(Some("1")), Some(1));
+        assert_eq!(one_or_two(Some(" 2 ")), Some(2));
+        for raw in [None, Some(""), Some("0"), Some("3"), Some("on")] {
+            assert_eq!(one_or_two(raw), None, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn each_present_owed_is_waited_for_once_and_what_is_unpaid_is_told() {
+        let mut waits = 0;
+        assert_eq!(repay_latency(0, || unreachable!()), 0);
+        assert_eq!(
+            repay_latency(2, || {
+                waits += 1;
+                true
+            }),
+            0
+        );
+        assert_eq!(waits, 2);
+        waits = 0;
+        // The second wait fails: it and the third are still owed.
+        assert_eq!(
+            repay_latency(3, || {
+                waits += 1;
+                waits == 1
+            }),
+            2
+        );
+        assert_eq!(waits, 2);
     }
 }

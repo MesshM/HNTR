@@ -121,6 +121,9 @@ fn link(id: SettingId) -> Link {
             values: &["", "on"],
             takes: Takes::Start,
         },
+        SettingId::AntiLag2 => {
+            Link::Kept { key: "anti_lag_2", var: Some("LARP_ANTI_LAG_2"), values: &["0", "1"], takes: Takes::Now }
+        }
         SettingId::HdrPaperWhite => Link::Opt {
             key: "hdr_game_nits",
             picks: &["80", "100", "120", "150", "180", "200", "203", "220", "250", "300", "350", "400", "450", "500"],
@@ -968,6 +971,7 @@ pub(super) fn apply(s: &mut State, id: SettingId, v: u16) -> Result<Takes, HostE
                 SettingId::DsTriggers => crate::modules::gameinput::set_adaptive_triggers(v == value::ON),
                 SettingId::DsHaptics => crate::modules::gameinput::set_haptics(v == value::ON),
                 SettingId::DepthOfField => super::set_dof_enabled(v == value::ON),
+                SettingId::AntiLag2 => larp_gpu::antilag::set(v == value::ON),
                 SettingId::RainFix => super::set_rain_fix_enabled(v == value::ON),
                 SettingId::TouchpadMap => crate::modules::gameinput::set_touchpad_map(v == value::ON),
                 SettingId::PadFirstPerson => crate::modules::gameinput::set_pad_first_person(v as u8),
@@ -1235,7 +1239,7 @@ fn env_alias<'a>(key: &str, kept: &'a str) -> &'a str {
         RT_ULTRA if kept.eq_ignore_ascii_case("off") => "",
         "ds_triggers" | "ds_haptics" if kept.eq_ignore_ascii_case("auto") => "1",
         "ds_ps5_feel" => crate::modules::gameinput::ps5_feel_choice(kept),
-        "vsync" | "rt_gi_ultra" | "vignette" | "aim_vignette" | "heatwave" | "weather_fix" | "rain_fix" | "ds_touchpad_map" | "ds_triggers" | "ds_haptics" | "shader_toast" => {
+        "vsync" | "rt_gi_ultra" | "vignette" | "aim_vignette" | "heatwave" | "weather_fix" | "rain_fix" | "ds_touchpad_map" | "ds_triggers" | "ds_haptics" | "shader_toast" | "anti_lag_2" => {
             match super::lmb_config::parse_tolerant_bool(kept) {
                 Some(true) => "1",
                 Some(false) => "0",

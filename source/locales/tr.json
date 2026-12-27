@@ -98,6 +98,8 @@
         "look.share.import.value": "Dosya seç...",
         "look.start.advisor.about": "Başlangıçta danışman kontrolleri (gölgelendirici yığını, bellek hızı) günlükte.",
         "look.start.advisor.label": "Başlangıç tavsiyeleri",
+        "look.start.anti_lag_2.about": "Sürücü, oyun girdinizi okumadan önce bekler; görüntü daha çabuk tepki verir. Yalnızca AMD ekran kartları. Hemen uygulanır.",
+        "look.start.anti_lag_2.label": "AMD Anti-Lag 2",
         "look.start.card_budget.about": "Sistemdekinden düşükse katmanın esas aldığı kart belleği.",
         "look.start.card_budget.label": "VRAM sınırı",
         "look.start.controls.about": "Katmanın kullandığı giriş aygıtları: Otomatik (oyun kolu ile klavye/fare birlikte), yalnızca Klavye ve Fare veya yalnızca Oyun Kolu. Sonraki başlatmada geçerli olur.",

@@ -101,6 +101,8 @@
         "look.share.import.value": "选择文件...",
         "look.start.advisor.about": "启动时顾问的检查（着色器堆、内存速度）写入日志。",
         "look.start.advisor.label": "启动提示",
+        "look.start.anti_lag_2.about": "驱动会在游戏读取输入前稍作等待，使画面更快响应操作。仅限 AMD 显卡。立即生效。",
+        "look.start.anti_lag_2.label": "AMD Anti-Lag 2",
         "look.start.card_budget.about": "层所依据的显卡内存（低于系统报告值时）。",
         "look.start.card_budget.label": "显存上限",
         "look.start.controls.about": "兼容层使用的输入设备：自动（手柄与键鼠同时可用）、仅键盘和鼠标，或仅手柄。下次启动生效。",

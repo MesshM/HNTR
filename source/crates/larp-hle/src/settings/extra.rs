@@ -49,6 +49,7 @@ pub(super) const STARTS: &[Start] = &[
         values: &[("1", "1"), ("0.25", "0.25"), ("0.5", "0.5"), ("0.75", "0.75"), ("1.25", "1.25"), ("1.5", "1.5"), ("2", "2"), ("3", "3")],
         first: Some("LARP_MOUSE_SENS"),
     },
+    Start { key: "anti_lag_2", store: Store::Menu, values: OFF_ON, first: Some("LARP_ANTI_LAG_2") },
     Start { key: "invert_y", store: Store::Controls, values: OFF_ON, first: Some("LARP_MOUSE_INVERT_Y") },
     Start { key: "wheel_invert", store: Store::Controls, values: OFF_ON, first: Some("LARP_WHEEL_SCROLL_INVERT") },
     Start {
@@ -281,6 +282,9 @@ pub(super) fn current(s: &State, i: usize) -> usize {
     if o.key == "rain_fix" {
         return usize::from(!super::rain_fix_enabled());
     }
+    if o.key == "anti_lag_2" {
+        return usize::from(larp_gpu::antilag::wanted());
+    }
     if o.store == Store::Controls {
         use crate::modules::gameinput::mouse;
         return match o.key {
@@ -333,7 +337,7 @@ pub(super) fn variable(o: &Start) -> Option<&'static str> {
 pub(super) fn live(o: &Start) -> bool {
     o.store == Store::Controls
         || o.key.starts_with("panel_")
-        || matches!(o.key, "mixed_input" | "depth_of_field" | "rain_fix" | "display_mode")
+        || matches!(o.key, "mixed_input" | "depth_of_field" | "rain_fix" | "display_mode" | "anti_lag_2")
 }
 
 pub(super) fn kept(o: &Start) -> bool {
@@ -447,6 +451,12 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) -> std::io::Result<()> {
         store::set_value(s, o.key, (to != default_of(o)).then_some(value));
         super::set_rain_fix_enabled(on);
         println!("settings       menu: rain_fix -> {}", name(o.values[to].1));
+        return Ok(());
+    }
+    if o.key == "anti_lag_2" {
+        store::set_value(s, o.key, (to != default_of(o)).then_some(value));
+        larp_gpu::antilag::set(value == "1");
+        println!("settings       menu: anti_lag_2 -> {}", name(o.values[to].1));
         return Ok(());
     }
     match o.store {

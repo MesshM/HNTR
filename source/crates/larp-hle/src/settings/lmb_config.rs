@@ -1462,6 +1462,7 @@ static MENU_BOOL_KEYS: &[(&str, &str, &str, bool)] = &[
     ("graphics", "weather_fix", "weather_fix", true),
     ("graphics", "rain_fix", "rain_fix", true),
     ("graphics", "rt_gi_ultra", "rt_gi_ultra", false),
+    ("graphics", "anti_lag_2", "anti_lag_2", false),
     ("controls", "ds_touchpad_map", "ds_touchpad_map", true),
     ("controls", "ds_haptics", "ds_haptics", true),
     ("ui", "pad_chord", "overlay_pad_chord", true),
@@ -2104,6 +2105,9 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     }
     if doc.get_bool("graphics", "rt_distant_full").unwrap_or(false) {
         push("LARP_RT_DISTANT_FULL", "1".to_owned());
+    }
+    if let Some(on) = doc.get_bool("graphics", "anti_lag_2") {
+        push("LARP_ANTI_LAG_2", if on { "1" } else { "0" }.to_owned());
     }
     if let Some(dof) = doc.get_bool("graphics", "depth_of_field") {
         push("LARP_DOF", if dof { "1" } else { "0" }.to_owned());

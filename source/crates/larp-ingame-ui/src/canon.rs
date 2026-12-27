@@ -20,6 +20,7 @@ pub(crate) const fn of(id: SettingId) -> Option<&'static Canon> {
         SettingId::BootHint => Some(&Canon { section: "ui", key: "boot_hint", tokens: &["off", "on"] }),
         SettingId::PadChord => Some(&Canon { section: "ui", key: "pad_chord", tokens: &["off", "on"] }),
         SettingId::FrameWarp => Some(&Canon { section: "graphics", key: "latency_mode", tokens: &["off", "frame_warp"] }),
+        SettingId::AntiLag2 => Some(&Canon { section: "graphics", key: "anti_lag_2", tokens: &["off", "on"] }),
         SettingId::HdrPaperWhite => Some(&Canon { section: "display", key: "hdr_paper_white", tokens: &["80", "100", "120", "150", "180", "200", "203", "220", "250", "300", "350", "400", "450", "500"] }),
         SettingId::KbmEnabled => Some(&Canon { section: "controls", key: "kbm_enabled", tokens: &["off", "on"] }),
         SettingId::KeyboardDriving => Some(&Canon { section: "controls", key: "keyboard_driving", tokens: &["off", "on"] }),

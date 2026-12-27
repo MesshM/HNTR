@@ -97,6 +97,8 @@
         "look.share.import.value": "Escolher arquivo...",
         "look.start.advisor.about": "As verificações do advisor na inicialização (shader heap, velocidade da memória) no log.",
         "look.start.advisor.label": "Avisos na inicialização",
+        "look.start.anti_lag_2.about": "O driver espera antes de o jogo ler o controle, para a tela responder mais rápido. Somente placas AMD. Vale na hora.",
+        "look.start.anti_lag_2.label": "AMD Anti-Lag 2",
         "look.start.card_budget.about": "A memória da placa que a camada considera, quando é menor que a do sistema.",
         "look.start.card_budget.label": "Limite de VRAM",
         "look.start.controls.about": "Quais dispositivos a camada usa: Auto (controle e teclado/mouse juntos), somente teclado e mouse, ou somente controle. Vale na próxima inicialização.",
