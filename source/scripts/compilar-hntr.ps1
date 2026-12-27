@@ -108,7 +108,12 @@ if ($p.ExitCode) { throw "La preparación falló ($($p.ExitCode))." }
     if (Test-Path -LiteralPath "$copia\cache\shaders") {
         try { Copy-Item -Path "$copia\cache\shaders\*" $shaders -Force } catch { $sinVolver += 'shaders' }
     }
-    if ($sinVolver) { throw "Falló: $fallo. No se pudo restaurar: $($sinVolver -join ', '). La copia está en $copia" }
+    # Fuera de build, para que la próxima compilación no la borre.
+    if ($sinVolver) {
+        $guardada = Join-Path $Destino "copia-sin-restaurar-$(Get-Date -Format yyyyMMdd-HHmmss)"
+        try { Move-Item -LiteralPath $copia $guardada; $copia = $guardada } catch { }
+        throw "Falló: $fallo. No se pudo restaurar: $($sinVolver -join ', '). La copia está en $copia"
+    }
     throw "Se ha restaurado la versión anterior. Falló: $fallo"
 }
 if (-not $Conservar) { Remove-Item -LiteralPath $build -Recurse -Force }
