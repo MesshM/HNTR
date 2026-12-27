@@ -3125,9 +3125,9 @@ extern "system" fn profiled_ingame_tick(state: usize) -> usize {
     crate::tupdate_trace::tick(|| ingame_ticking(state))
 }
 
-pub fn reflex(blake3_hex: &str, base: usize, trace_jobs: bool, known: bool) {
+pub fn frame_ticks(blake3_hex: &str, base: usize, trace_jobs: bool, known: bool) {
     let hooks = larp_game::hooks::hooks(blake3_hex);
-    const NO_TICK: &str = "Reflex's markers have no simulation and its sleep is not called";
+    const NO_TICK: &str = "the simulation markers and the frame limiter are not called";
     const NO_POST: &str = "no present carries its tick's frame number, and a change of upscaler waits for the next start";
     if larp_core::phase::enabled() || larp_core::flight::enabled() {
         install_phase_probe(base);
@@ -3150,7 +3150,7 @@ pub fn reflex(blake3_hex: &str, base: usize, trace_jobs: bool, known: bool) {
         // `base`, and no title code runs yet.
         match unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, replacement, original) } {
             Ok(()) => {
-                tracing::debug!("hook: {name} at title+{:#x} (Reflex)", f.rva);
+                tracing::debug!("hook: {name} at title+{:#x} (frame ticks)", f.rva);
                 if std::ptr::eq(original, &POST_FRAME_TOKEN) {
                     larp_hle::upscaling::render_thread_hooked();
                 }
@@ -4036,7 +4036,7 @@ pub fn upscaler_mode(base: usize, mode: &larp_game::hooks::UpscalerMode) -> bool
             f.rva
         ),
         Err(e) => {
-            println!("dlss           not used: frame_upscaler_fsr_render_size at title+{:#x} not placed: {e}", f.rva);
+            println!("upscaler       not used: frame_upscaler_fsr_render_size at title+{:#x} not placed: {e}", f.rva);
             larp_hle::upscaling::not_used("a hook of the title's upscaler was not placed");
             return false;
         }
@@ -4048,7 +4048,7 @@ pub fn upscaler_mode(base: usize, mode: &larp_game::hooks::UpscalerMode) -> bool
     match unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, entry, &PICK_MODE) } {
         Ok(()) => {
             tracing::debug!(
-                "hook: frame_upscaler_pick_mode at title+{:#x} (LARP_UPSCALER): the FidelityFX path, answered by DLSS or FSR",
+                "hook: frame_upscaler_pick_mode at title+{:#x} (LARP_UPSCALER): the FidelityFX path, answered by the chosen upscaler",
                 f.rva
             );
             // The frame reset last: a change of the settings while the
@@ -4074,7 +4074,7 @@ pub fn upscaler_mode(base: usize, mode: &larp_game::hooks::UpscalerMode) -> bool
             true
         }
         Err(e) => {
-            println!("dlss           not used: frame_upscaler_pick_mode at title+{:#x} not placed: {e}", f.rva);
+            println!("upscaler       not used: frame_upscaler_pick_mode at title+{:#x} not placed: {e}", f.rva);
             larp_hle::upscaling::not_used("a hook of the title's upscaler was not placed");
             false
         }

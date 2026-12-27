@@ -516,7 +516,7 @@ pub fn run(
             .map_or_else(|| temp.with_file_name("tupdate-jobs.tsv"), std::path::PathBuf::from),
         capture_ped: crate::spawn_spot::ped_detour_allowed(&deferred_mods),
     };
-    let trace_jobs = v2.initialize(&image, &hal, options, || dlss(&rva_hash_hex, &image))?;
+    let trace_jobs = v2.initialize(&image, &hal, options, || upscalers(&rva_hash_hex, &image))?;
     crate::spawn_spot::start_route(image.base());
     crate::hooks::start_empty_wake_gate();
     crate::hooks::start_ready_wake_cap();
@@ -675,16 +675,16 @@ unsafe extern "system" fn sampler_key_bias(key: *mut u8) {
     }
 }
 
-fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<bool> {
+fn upscalers(hash: &str, image: &larp_loader::LoadedImage) -> Result<bool> {
     use larp_hle::upscaling;
     let mode = larp_game::hooks::hooks(hash).and_then(|h| h.upscaler_mode);
     upscaling::keep_own_until_asked();
     let not_used = |why: &str| {
-        println!("dlss           not used: {why}");
+        println!("upscaler       not used: {why}");
         upscaling::not_used(why);
     };
     let Some(mode) = mode else {
-        println!("dlss           not used: no hooks for this build (the upscaler's pick)");
+        println!("upscaler       not used: no hooks for this build (the upscaler's pick)");
         upscaling::not_used("no hooks for this build (the upscaler's pick)");
         return Ok(false);
     };
@@ -692,27 +692,23 @@ fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<bool> {
     let mut ready = false;
     let (amd, ditto) = (larp_hle::ffx::Library::Amd, larp_hle::ffx::Library::Ditto);
     for (upscaler, name, prepared) in [
-        (upscaling::DLSS, "DLSS", upscaling::prepare()),
         (upscaling::FSR, "FSR", larp_hle::fsr::prepare(amd)),
         (upscaling::DITTO, "DittoSR", larp_hle::fsr::prepare(ditto)),
         (upscaling::XESS, "XeSS", larp_hle::xess::prepare()),
     ] {
         match prepared {
             Ok(line) => {
-                println!("dlss           {name}: {line}");
+                println!("upscaler       {name}: {line}");
                 ready = true;
             }
             Err(why) => {
-                println!("dlss           {name} not there: {why}");
+                println!("upscaler       {name} not there: {why}");
                 upscaling::missing(upscaler, &why);
-                if upscaler == upscaling::DLSS {
-                    upscaling::missing(upscaling::DLSS_RR, &why);
-                }
             }
         }
     }
     if !ready {
-        not_used("neither DLSS, FSR nor DittoSR is there");
+        not_used("neither FSR, XeSS nor DittoSR is there");
         return Ok(false);
     }
     let f = &mode.mip_bias;
@@ -747,10 +743,9 @@ fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<bool> {
     }
     // Frame generation goes by the upscaler dispatch's inputs.
     crate::hooks::camera_source(hash, image.base());
-    // Each generator's answer: NGX's where DLSS's prepare made it
-    // ready, AMD's where its runtime loads (`larp_hle::ffx::prepare`).
+    // Each generator's answer: ready where its runtime loads (`larp_hle::ffx::prepare`).
     for line in larp_hle::framegen::prepare() {
-        println!("dlss           {line}");
+        println!("upscaler       {line}");
     }
     Ok(true)
 }

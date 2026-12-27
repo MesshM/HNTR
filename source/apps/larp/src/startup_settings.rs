@@ -1,4 +1,4 @@
-pub(crate) const MENU_VARS: [(&str, &str, fn(&str) -> Option<&'static str>); 16] = [
+pub(crate) const MENU_VARS: [(&str, &str, fn(&str) -> Option<&'static str>); 14] = [
     ("controls", "LARP_CONTROLS", |v| match v {
         "mnk" => Some("mnk"),
         "pad" => Some("pad"),
@@ -16,12 +16,6 @@ pub(crate) const MENU_VARS: [(&str, &str, fn(&str) -> Option<&'static str>); 16]
         "1" => Some("1"),
         _ => None,
     }),
-    ("mfg_unlocker", "LARP_MFG_UNLOCKER", |v| match v {
-        "1" => Some("1"),
-        "0" => Some("0"),
-        _ => None,
-    }),
-    ("fg_backend", "LARP_FG_BACKEND", |v| (v == "streamline").then_some("streamline")),
     ("perf_overlay", "LARP_PERF_OVERLAY", |v| match v {
         "mini" => Some("mini"),
         "1" | "medium" => Some("medium"),
@@ -92,7 +86,7 @@ fn saved_switch(value: &str) -> Option<&'static str> {
     match value { "0" => Some("0"), "1" => Some("1"), _ => None }
 }
 
-const SHEET_VARS: [(&str, &str, fn(&str) -> Option<&'static str>); 10] = [
+const SHEET_VARS: [(&str, &str, fn(&str) -> Option<&'static str>); 8] = [
     ("fg_camera", "LARP_FG_CAMERA", |v| match v {
         "projection" => Some("projection"),
         "real" | "synced" | "gpu" | "auto" | "default" => Some("real"),
@@ -109,38 +103,21 @@ const SHEET_VARS: [(&str, &str, fn(&str) -> Option<&'static str>); 10] = [
         "auto" => Some("auto"),
         _ => None,
     }),
-    ("dlss_preset", "LARP_DLSS_PRESET", |v| {
-        larp_hle::settings::lmb_config::dlss_preset_choice(v).filter(|p| !p.is_empty())
-    }),
     ("frame_warp", "LARP_FRAME_WARP", |v| (v == "on").then_some("on")),
-    ("dlss_nr", "LARP_DLSS_NR", |v| (v == "1").then_some("1")),
 ];
 
 /// The start options chosen in the settings menu (its own file beside the
 /// title's settings file, `larp_hle::settings`): each variable the
 /// environment does not set is set from it, each budget the command line
 /// does not give is taken from it. Run before startup probes, mods and the title.
-const PT_VARS: [&str; 5] = [
-    "LARP_PT_LITE", "LARP_PT_ENABLE_GI", "LARP_PT_ENABLE_GUIDE_FILL",
-    "LARP_PT_ENABLE_SUN", "LARP_PT_GI_BOUNCE_STRENGTH",
-];
-
-const PIPELINE_VARS: [&str; 16] = [
+const PIPELINE_VARS: [&str; 8] = [
     "LARP_UPSCALER",
-    "LARP_DLSS_RR",
     "LARP_FG_BACKEND",
     "LARP_FRAME_GENERATOR",
     "LARP_XESS_FG",
     "LARP_FRAME_GENERATION",
-    "LARP_MFG_UNLOCKER",
-    "LARP_SM86_FG",
-    "LARP_SM86_FG_ENGINE",
-    "LARP_SM86_FG_HUD",
-    "LARP_REFLEX",
     "LARP_FRAME_WARP",
     "LARP_FRAME_WARP_WITH_FG",
-    "LARP_DLSS_NR",
-    "LARP_DLSS_NR_BUILD",
     "LARP_HDR",
 ];
 
@@ -204,23 +181,14 @@ fn apply_pipeline(
     if bench && !enforce_pipeline {
         return;
     }
-    let nr_override = boot::nr_override_dir();
-    let env = boot::pipeline_env(&effective, &exe_dir, nr_override.as_deref());
-    for key in PT_VARS {
-        if !overridden.contains(key) && boot::pipeline_value(key).is_some() {
-            unsafe { std::env::remove_var(key) };
-        }
-    }
-    for (var, value) in env.into_iter().chain(boot::path_tracing_env(&canonical, &effective)) {
+    let env = boot::pipeline_env(&effective);
+    for (var, value) in env {
         if overridden.contains(var) {
             continue;
         }
         unsafe { std::env::set_var(var, &value) };
         larp_hle::settings::set_by_menu(var);
         boot::note_pipeline_var(var);
-        if PT_VARS.contains(&var) {
-            larp_gpu::pt::note_profile_var(var);
-        }
         println!("settings       pipeline: {var}={value}");
     }
 }
@@ -240,7 +208,6 @@ fn menu_choices_with_probe(
     if let Some(lmb_path) = larp_hle::settings::lmb_config::active_path() {
         let inherited: std::collections::BTreeSet<String> = PIPELINE_VARS
             .iter()
-            .chain(PT_VARS.iter().filter(|var| larp_hle::settings::boot::pipeline_value(var).is_none()))
             .filter(|var| std::env::var_os(var).is_some())
             .map(|var| (*var).to_owned())
             .collect();
@@ -382,5 +349,5 @@ fn menu_choices_with_probe(
 }
 
 fn menu_sets(key: &str, in_env: bool, bench: bool) -> bool {
-    !in_env && !(bench && matches!(key, "perf_overlay" | "hdr" | "rt_ultra" | "dlss_preset" | "frame_warp" | "dlss_nr" | "vsync" | "vignette" | "ds_haptics" | "rt_gi_ultra"))
+    !in_env && !(bench && matches!(key, "perf_overlay" | "hdr" | "rt_ultra" | "frame_warp" | "vsync" | "vignette" | "ds_haptics" | "rt_gi_ultra"))
 }

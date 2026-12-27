@@ -37,7 +37,6 @@ mod mesh_producer;
 #[path = "native/mips.rs"]
 mod mips;
 mod mods;
-pub mod nvprofile;
 mod pc_binds;
 mod phone_exposure;
 #[path = "native/pieces.rs"]
@@ -576,20 +575,9 @@ fn collect_host_runtime_meta() -> larp_gpu::bug_bundle::HostRuntimeMeta {
         Some((g, d)) => (Some(g), d),
         None => (None, None),
     };
-    let driver_outdated = driver_version
-        .as_deref()
-        .and_then(advisor::parse_nvidia_driver_version)
-        .is_some_and(advisor::is_nvidia_driver_outdated);
-    #[cfg(windows)]
-    let nv_heap_mb = nvprofile::running_heap_mb().flatten();
-    #[cfg(not(windows))]
-    let nv_heap_mb = None;
     larp_gpu::bug_bundle::HostRuntimeMeta {
         winmm_proxy: mods::winmm_proxy_loaded(),
-        mfg_loaded: mods::mfg_loaded(),
         gpu_name,
         driver_version,
-        driver_outdated,
-        nv_heap_mb,
     }
 }

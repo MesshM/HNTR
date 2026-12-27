@@ -96,7 +96,7 @@ pub fn set_spawn_spot_provider(provider: fn() -> Option<(String, Option<String>)
     let _ = SPAWN_SPOT_PROVIDER.set(provider);
 }
 
-/// Registers host runtime metadata (winmm proxy, mfg, NVIDIA driver, nv_heap MB) from `apps/larp`.
+/// Registers host runtime metadata (winmm proxy, GPU, driver) from `apps/larp`.
 pub fn set_runtime_meta_provider(provider: fn() -> HostRuntimeMeta) {
     let _ = RUNTIME_META_PROVIDER.set(provider);
 }
@@ -1222,13 +1222,6 @@ fn detect_summary_anomalies(
             "MISSING_SHADER_REPLACE: dir_exists={} loaded={}",
             sr.dir_exists,
             sr.loaded.len()
-        ));
-    }
-
-    if host_meta.driver_outdated {
-        out.push(format!(
-            "OUTDATED_DRIVER: NVIDIA driver {} (< 621.01)",
-            host_meta.driver_version.as_deref().unwrap_or("unknown")
         ));
     }
 
@@ -4064,11 +4057,8 @@ mod tests {
         };
         let host_meta = HostRuntimeMeta {
             winmm_proxy: false,
-            mfg_loaded: false,
             gpu_name: Some("RTX 5090".into()),
             driver_version: Some("617.42".into()),
-            driver_outdated: true,
-            nv_heap_mb: Some(1024),
         };
         collect_priority(
             &mut packer,
@@ -4096,7 +4086,6 @@ mod tests {
         assert!(!fg_text.to_ascii_lowercase().contains("quintessa"), "frame_graph not scrubbed: {fg_text}");
 
         let anomalies = detect_summary_anomalies(None, &mp.anomalies, &host_meta, &[]);
-        assert!(anomalies.iter().any(|a| a.contains("OUTDATED_DRIVER")), "expected outdated driver anomaly: {anomalies:?}");
 
         let text = summary_v2(
             1_765_826_700,
@@ -4112,7 +4101,6 @@ mod tests {
         );
         assert!(text.contains("Repro warp: LARP_SPAWN_SPOT=1.0,2.0,3.0,0.5,-0.1,0x0"));
         assert!(text.contains("Auto-Detected Anomalies"));
-        assert!(text.contains("OUTDATED_DRIVER"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

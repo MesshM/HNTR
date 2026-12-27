@@ -1008,9 +1008,6 @@ pub(super) fn apply(s: &mut State, id: SettingId, v: u16) -> Result<Takes, HostE
                         tracing::warn!(why, "Ultra ray-traced GI not switched");
                         HostError::Rejected
                     })?;
-                    if !on {
-                        leave_path_tracing(s)?;
-                    }
                 }
                 SettingId::HeatHaze => {
                     larp_gpu::pipeline::set_heatwave_enabled(*kept == "1");
@@ -1053,7 +1050,6 @@ pub(super) fn apply(s: &mut State, id: SettingId, v: u16) -> Result<Takes, HostE
             }
             _ => Err(HostError::Rejected),
         },
-        Link::Latency => apply_latency(s, v),
         Link::Canon => {
             let (canon, field) = canon_of(id)?;
             let _edit = canon_edit(id, v)?;
@@ -1202,7 +1198,6 @@ pub(super) fn shown(s: &State, id: SettingId) -> Option<u16> {
                     let text = if key == "fg_backend" { text.trim() } else { env_alias(key, text.trim()) };
                     kept_index(key, values, text).and_then(index)
                 }
-                None if id == SettingId::SharpenMode => Some(sharpen_index(larp_gpu::sharpen::mode())),
                 None if id == SettingId::ControlPreset => Some(profile_index(crate::modules::gameinput::mouse::profile())),
                 None => Some(id.spec().default),
             }
@@ -1548,12 +1543,6 @@ fn stage_lmb_persist(
             return Ok(Some(PendingLmbEdit::MenuValue { key, value: to }));
         }
         Link::KbmEnabled | Link::KeyboardDriving | Link::Start { .. } | Link::Session => return Ok(None),
-            let upscaler = opt(s, UPSCALER)?;
-            s.file.set(UPSCALER, DLSS_RR, s.opts[upscaler].def.page);
-            let crisp = runs_crisp(s);
-            let mode = if v == value::PT_FULL { "full" } else { "lite" };
-            return Ok(Some(PendingLmbEdit::PathTracing { mode, crisp }));
-        }
         Link::Canon => return canon_edit(id, v).map(Some),
         Link::Template => return template_edit(s, v).map(Some),
         Link::Achievements => {
@@ -1860,8 +1849,7 @@ pub(super) fn custom_label(s: &State, id: SettingId) -> Option<larp_ingame_ui::l
             let fps = canon_doc(s).get("display", "background_fps").and_then(|v| match v { core::LmbValue::Int(n) => Some(*n), _ => None })?;
             Some(Line::format(format_args!("{fps} FPS")))
         }
-        SettingId::DsTriggerStrength
-        | SettingId::DlssNrSkin => {
+        SettingId::DsTriggerStrength => {
             let (canon, _) = canon_of(id).ok()?;
             let pct = canon_doc(s).get(canon.section, canon.key).and_then(|v| match v { core::LmbValue::Int(n) => Some(*n), _ => None })?;
             Some(Line::format(format_args!("{pct}%")))

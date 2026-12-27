@@ -180,7 +180,7 @@ pub(super) fn apply_pick(s: &mut State, o: usize, to: Pick) -> When {
             }
             QUEUED.store(true, Ordering::Release);
         }
-        When::Start(_) => super::await_start(def, to),
+        When::Start(_) => {},
     }
     if def.key == SYNC_INTERVAL && !matches!(when, When::Start(_)) {
         larp_gpu::set_sync_interval(live_sync_interval(to.map(|i| def.choices[i].value)));
@@ -249,7 +249,7 @@ pub(super) fn apply_continuous(s: &mut State, o: usize, value: f64) -> When {
             opt.queued = Some(exact_pick);
             QUEUED.store(true, Ordering::Release);
         }
-        When::Start(_) => super::await_start(def, exact_pick),
+        When::Start(_) => {},
     }
     when
 }

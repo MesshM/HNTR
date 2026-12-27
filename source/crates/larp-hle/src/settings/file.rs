@@ -122,17 +122,15 @@ impl File {
 
     pub(super) fn text(&self) -> String {
         let mut saved = File { lines: self.lines.clone() };
-        let streamline = self.generator().is_some_and(super::legacy_skodar);
         for line in &mut saved.lines {
-            if entry(line).is_some_and(|(k, v)| k == "frame_generator" && super::legacy_skodar(v)) {
+            let Some((key, value)) = entry(line) else { continue };
+            let Some(def) = SETTINGS.iter().find(|s| s.key == key) else { continue };
+            if super::legacy_nvidia(def.target, value) {
                 *line = match inline_comment(line) {
-                    Some(comment) => format!("frame_generator = dlss {comment}"),
-                    None => "frame_generator = dlss".to_owned(),
+                    Some(comment) => format!("{} = fsr {comment}", def.key),
+                    None => format!("{} = fsr", def.key),
                 };
             }
-        }
-        if streamline {
-            saved.set("streamline", "on", Page::Picture);
         }
         let mut text = saved.lines.join("\n");
         text.push('\n');
@@ -267,26 +265,26 @@ mod tests {
     }
 
     #[test]
-    fn legacy_generator_round_trips_as_dlss_and_streamline() {
-        for alias in ["skodar", "SKODAR", "5"] {
-            let file = File::parse(&format!("[picture]\nframe_generator = {alias} ; keep\nstreamline = off\n"));
+    fn legacy_nvidia_values_are_saved_as_fsr() {
+        for alias in ["skodar", "SKODAR", "dlss", "5", "1"] {
+            let file = File::parse(&format!("[picture]\nupscaler = {alias}\nframe_generator = {alias} ; keep\nvram_limit = off\n"));
             let text = file.text();
-            assert_eq!(text, "[picture]\nframe_generator = dlss ; keep\nstreamline = on\n");
+            assert_eq!(text, "[picture]\nupscaler = fsr\nframe_generator = fsr ; keep\nvram_limit = off\n");
             assert_eq!(File::parse(&text).text(), text);
         }
     }
 
     #[test]
     fn a_value_changed_from_the_menu_keeps_its_lines_comment() {
-        let mut file = File::parse("[picture]\nupscaler = fsr ; best on my card\nreflex = on # boost stutters\nsharpening = 0.5\n");
-        file.set("upscaler", "dlss", Page::Picture);
+        let mut file = File::parse("[picture]\nupscaler = xess ; best on my card\nreflex = on # boost stutters\nsharpening = 0.5\n");
+        file.set("upscaler", "fsr", Page::Picture);
         file.set("reflex", "off", Page::Picture);
         file.set("sharpening", "0.2", Page::Picture);
         assert_eq!(
             file.text(),
-            "[picture]\nupscaler = dlss ; best on my card\nreflex = off # boost stutters\nsharpening = 0.2\n"
+            "[picture]\nupscaler = fsr ; best on my card\nreflex = off # boost stutters\nsharpening = 0.2\n"
         );
         let entries: Vec<(&str, &str)> = file.entries().map(|e| (e.key, e.value)).collect();
-        assert_eq!(entries, [("upscaler", "dlss"), ("reflex", "off"), ("sharpening", "0.2")]);
+        assert_eq!(entries, [("upscaler", "fsr"), ("reflex", "off"), ("sharpening", "0.2")]);
     }
 }

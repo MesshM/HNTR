@@ -1204,7 +1204,6 @@ impl Ingame {
             upscaler,
             rt: crate::bvh::hooked(),
             hdr,
-            reflex_cap_fps: 0,
             vram_used_gb,
             vram_total_gb,
             ram_used_gb: bytes_to_gib(RESIDENT_BYTES.load(Relaxed)),

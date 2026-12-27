@@ -182,14 +182,9 @@ impl WarpTicket {
 
 type BeginWarp = fn(&str, bool, Duration) -> Result<WarpTicket, String>;
 static WARP: OnceLock<BeginWarp> = OnceLock::new();
-static REFLECTION_COUNTERS: OnceLock<fn(bool) -> serde_json::Value> = OnceLock::new();
 
 pub fn install_warp(begin: BeginWarp) {
     let _ = WARP.set(begin);
-}
-
-pub fn install_reflection_counters(snapshot: fn(bool) -> serde_json::Value) {
-    let _ = REFLECTION_COUNTERS.set(snapshot);
 }
 
 
@@ -829,7 +824,6 @@ pub(super) struct ResetExpectations {
     expect_pt_switch: bool,
     expect_bvh_tier: bool,
     expect_reflection_rate: bool,
-    expect_pane_rates: bool,
     warp: Option<WarpTicket>,
     warp_requested: bool,
     warp_timeout: Duration,
@@ -840,7 +834,6 @@ impl ResetExpectations {
         (!self.expect_pt_switch || !larp_gpu::pt::switch_pending())
             && (!self.expect_bvh_tier || super::bvh_tier_settled())
             && (!self.expect_reflection_rate || !crate::rtultra::reflection_rate_pending())
-            && (!self.expect_pane_rates || !(0..crate::rtultra::PANES).any(crate::rtultra::pane_rate_pending))
     }
 }
 
@@ -871,8 +864,7 @@ fn batch_requires_state(batch: &ParsedBatch) -> bool {
             let norm = normalize_registry_value(def, &entry.requested);
             def.accepts(&norm) && def.when != CoreWhen::Restart
         }
-        ResolvedKey::Diag(diag) => diag == DiagKey::PtGiOnly,
-        ResolvedKey::RawBlock(_) | ResolvedKey::Preset | ResolvedKey::Unknown | ResolvedKey::Ambiguous => false,
+        ResolvedKey::Diag(_) | ResolvedKey::RawBlock(_) | ResolvedKey::Preset | ResolvedKey::Unknown | ResolvedKey::Ambiguous => false,
     })
 }
 
@@ -1250,22 +1242,6 @@ fn apply_counters(key: &str, raw: &str) -> SettingResult {
         _ => return SettingResult::bad(key, raw, "expected dump, reset, or dump_reset"),
     };
     let mut data = larp_gpu::diag_counters::snapshot(reset);
-    let mut reflection = REFLECTION_COUNTERS.get().map_or_else(|| json!({
-        "layers": [
-            {"entered": 0, "resolved": 0, "top_refusals": []},
-            {"entered": 0, "resolved": 0, "top_refusals": []},
-            {"entered": 0, "resolved": 0, "top_refusals": []}
-        ]
-    }), |snapshot| snapshot(reset));
-    for layer in 0..3 {
-        for key in ["gpu_resolves", "guarded_pixels", "hashed_prepass_fallbacks"] {
-            reflection["layers"][layer][key] = data["rr_frontdoor"]["layers"][layer][key].clone();
-        }
-        for key in ["entered", "resolved", "top_refusals"] {
-            data["rr_frontdoor"]["layers"][layer][key] = reflection["layers"][layer][key].clone();
-        }
-    }
-    data["reflection_cut"] = reflection;
     let mut result = SettingResult::ok(key, raw, ApplyStatus::Now, Some(mode.clone()));
     result.detail = Some(if mode == "reset" { json!({"reset": true}) } else {
         data["reset"] = Value::Bool(reset);
@@ -1796,15 +1772,6 @@ fn apply_live_or_reset_setting(
                 "6x" => 5,
                 _ => return SettingResult::bad(key, raw, format!("invalid fg_multiplier: {raw:?}")),
             };
-            if generated > 0
-                && (super::frame_generation_needs_streamline_restart()
-                    || super::frame_generator_awaits_restart())
-            {
-                let cur = overlay::opt(s, "frame_generation")
-                    .ok()
-                    .and_then(|o| overlay::effective(&s.opts[o]).map(str::to_owned));
-                return SettingResult::start(key, raw, cur);
-            }
             match apply_opt_setting(s, def, "frame_generation", Some(&lower), persist) {
                 Ok((ApplyStatus::Start, eff)) => SettingResult::start(key, raw, eff),
                 Ok((_, eff)) => {
@@ -2496,9 +2463,6 @@ fn apply_live_or_reset_setting(
                 return SettingResult::bad(key, raw, why);
             }
             overlay::keep(s, "rt_gi_ultra", if on { "1" } else { "0" });
-            if !on && let Err(err) = leave_path_tracing(s, persist) {
-                return SettingResult::bad(key, raw, err);
-            }
             if persist
                 && let Err(err) =
                     persist_canonical_entry(Some(s), def.section, def.key, Some(LmbValue::Bool(on)))

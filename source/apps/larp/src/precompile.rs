@@ -70,8 +70,6 @@ pub(crate) struct Args {
     threads: Option<u32>,
     #[arg(long, value_enum, default_value_t = Tier::Full, help = "Every recipe, or only compute, culling, shadow and drawn ones")]
     tier: Tier,
-    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=1), help = "1 turns off the NVIDIA driver's own disk cache in each worker (0 warms DXCache)")]
-    disable_dxcache: u8,
     #[arg(long, help = "Consider only the first N recipes of the chosen tier")]
     limit: Option<usize>,
     #[arg(
@@ -452,7 +450,6 @@ pub(crate) fn decode_manifest(bytes: &[u8]) -> Option<Vec<u32>> {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Line {
     Scope(PathBuf),
-    DiskCache(String),
     Start(u32),
     Done(u32, bool),
     Shaders(u64, u64),
@@ -464,7 +461,6 @@ pub(crate) fn parse_line(line: &str) -> Option<Line> {
     let (word, value) = rest.split_once(' ')?;
     match word {
         "scope" => Some(Line::Scope(PathBuf::from(value))),
-        "dxcache" => Some(Line::DiskCache(value.to_owned())),
         "start" => value.parse().ok().map(Line::Start),
         "done" => {
             let (ordinal, made) = value.split_once(' ')?;
@@ -488,16 +484,11 @@ fn worker(args: &Args, manifest: &Path, pipelines: &Path) -> Result<()> {
         pipelines,
         shard: args.shard_tag.as_deref().context("--shard-tag is required")?,
         threads: args.threads.unwrap_or(1) as usize,
-        disable_disk_cache: args.disable_dxcache == 1,
     };
     let report = |event: precompile::Event<'_>| match event {
         precompile::Event::Scope { scope, .. } => {
             println!("{LINE_PREFIX}scope {}", scope.display())
         }
-        precompile::Event::DiskCache(Ok(status)) => {
-            println!("{LINE_PREFIX}dxcache status {status}")
-        }
-        precompile::Event::DiskCache(Err(e)) => println!("{LINE_PREFIX}dxcache unavailable: {e}"),
         precompile::Event::Start(ordinal) => println!("{LINE_PREFIX}start {ordinal}"),
         precompile::Event::Done(ordinal, made) => {
             println!("{LINE_PREFIX}done {ordinal} {}", u8::from(made))
@@ -530,11 +521,9 @@ struct Supervisor<'a> {
     pipelines: &'a Path,
     shaders: &'a Path,
     threads: usize,
-    disable_dxcache: u8,
     spawns: AtomicU32,
     counters: Counters,
     scopes: Mutex<BTreeSet<PathBuf>>,
-    disk_cache: Mutex<Option<String>>,
 }
 
 struct ShardOutcome {
@@ -619,11 +608,9 @@ fn parent(args: &Args, effective_settings: Option<&Path>, pipelines: &Path, shad
         pipelines,
         shaders,
         threads,
-        disable_dxcache: args.disable_dxcache,
         spawns: AtomicU32::new(1),
         counters: Counters::default(),
         scopes: Mutex::new(BTreeSet::new()),
-        disk_cache: Mutex::new(None),
     };
     let compiling = Instant::now();
     let finished = AtomicBool::new(false);
@@ -729,14 +716,6 @@ fn parent(args: &Args, effective_settings: Option<&Path>, pipelines: &Path, shad
     }
 
     let counters = &context.counters;
-    if let Some(disk_cache) = context
-        .disk_cache
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_deref()
-    {
-        println!("precompile: NVIDIA disk cache switch: {disk_cache}");
-    }
     println!(
         "precompile: {} root signatures added, {} worker restarts",
         roots_added,
@@ -1067,7 +1046,6 @@ fn worker_args(
     manifest: &Path,
     shard: &str,
     threads: usize,
-    disable_dxcache: u8,
 ) -> Vec<std::ffi::OsString> {
     let mut out = vec![
         std::ffi::OsString::from("precompile"),
@@ -1085,8 +1063,6 @@ fn worker_args(
         std::ffi::OsString::from(shard),
         std::ffi::OsString::from("--threads"),
         std::ffi::OsString::from(threads.to_string()),
-        std::ffi::OsString::from("--disable-dxcache"),
-        std::ffi::OsString::from(disable_dxcache.to_string()),
     ]);
     out
 }
@@ -1109,7 +1085,6 @@ fn spawn_worker(
         manifest,
         shard,
         threads,
-        context.disable_dxcache,
     ) {
         cmd.arg(arg);
     }
@@ -1163,13 +1138,6 @@ fn spawn_worker(
                         counters
                             .shaders_translated
                             .fetch_add(translated, Ordering::Relaxed);
-                    }
-                    Line::DiskCache(text) => {
-                        context
-                            .disk_cache
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .get_or_insert(text);
                     }
                     Line::End => ended = true,
                 }

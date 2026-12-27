@@ -60,14 +60,10 @@ pub unsafe extern "system" fn nvi_runtime_init_v1(args: *const NviDirectInitArgs
     let wide = unsafe { std::slice::from_raw_parts(args.exe_path, args.exe_path_len) };
     let exe = PathBuf::from(OsString::from_wide(wide));
     match std::panic::catch_unwind(|| {
-        match DirectCommand::from_args(std::env::args_os().skip(1)) {
-            DirectCommand::NvProfile(options) => {
-                let code = crate::nvprofile::direct_command(&exe, options);
-                // SAFETY: maintenance mode exits before setting up or entering the title.
-                unsafe { ExitProcess(code) }
-            }
-            DirectCommand::Title(title_args) => initialize(args, &exe, &title_args),
-        }
+        // The Windows process command line is already the title's. Mirror it into
+        // the same narrow CRT argument hooks the hosted runner provides.
+        let title_args = title_args(std::env::args_os().skip(1));
+        initialize(args, &exe, &title_args)
     }) {
         Ok(Ok(())) => 0,
         Ok(Err(error)) => report_startup_error(error),
@@ -85,23 +81,8 @@ fn report_startup_error(error: anyhow::Error) -> i32 {
     E_FAIL
 }
 
-enum DirectCommand {
-    Title(Vec<String>),
-    NvProfile(Vec<OsString>),
-}
-
-impl DirectCommand {
-    fn from_args(args: impl Iterator<Item = OsString>) -> Self {
-        let mut args = args.peekable();
-        if args.peek().is_some_and(|arg| arg == "nv-profile") {
-            args.next();
-            Self::NvProfile(args.collect())
-        } else {
-            // The Windows process command line is already the title's. Mirror it into
-            // the same narrow CRT argument hooks the hosted runner provides.
-            Self::Title(args.map(|arg| arg.to_string_lossy().into_owned()).collect())
-        }
-    }
+fn title_args(args: impl Iterator<Item = OsString>) -> Vec<String> {
+    args.map(|arg| arg.to_string_lossy().into_owned()).collect()
 }
 
 fn initialize(args: &NviDirectInitArgsV1, exe: &Path, title_args: &[String]) -> Result<()> {
@@ -133,7 +114,6 @@ fn initialize(args: &NviDirectInitArgsV1, exe: &Path, title_args: &[String]) -> 
     let host = crate::host_name::apply();
     let (stream, card) = crate::run::menu_choices(&game_dir.join("scarlett.exe"), None, None);
     crate::mods::load_xinput()?;
-    larp_hle::settings::shader_heap_is(crate::nvprofile::startup_shader_heap(), crate::nvprofile::running_heap_mb);
     let deferred = crate::mods::load_early(host);
     crate::advisor::check();
     crate::thread_policy::start();

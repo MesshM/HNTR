@@ -1,18 +1,12 @@
 //! Startup hardware & driver health advisor for `larp`.
 //!
 //! Checks (read-only, sub-millisecond, no admin required):
-//! 1. Detected GPU name + NVIDIA driver version check (`< 621.01`, exposed to F9 specs strip).
-//! 2. Whether an NVIDIA GPU still has the default 512 MiB shader heap (`0x001ABC0F`),
-//!    which can cause `0x887A0005` Device Lost crashes.
-//! 3. Whether desktop RAM is running below its SMBIOS rated speed (XMP/EXPO off).
+//! 1. Detected GPU name and driver version (shown by the performance panel).
+//! 2. Whether desktop RAM is running below its SMBIOS rated speed (XMP/EXPO off).
 //!
 //! Set `LARP_NO_ADVISOR=1` to silence warnings (GPU specs are still recorded for F9 HUD).
 
 use std::sync::OnceLock;
-
-/// Minimum recommended NVIDIA driver version in hundredths (`621.01`).
-pub const MIN_NVIDIA_DRIVER_VERSION: u32 = 62101;
-const NVIDIA_VENDOR_ID: u32 = 0x10de;
 
 static DETECTED_GPU: OnceLock<(String, Option<String>)> = OnceLock::new();
 
@@ -21,65 +15,13 @@ pub fn detected_gpu() -> Option<(String, Option<String>)> {
     DETECTED_GPU.get().cloned()
 }
 
-/// Converts a DXGI 64-bit UMD driver version (WDDM `a.b.c.d`) into NVIDIA hundredths
-/// (e.g. `32.0.16.2101` -> `62101` = `621.01`).
-pub fn nvidia_version_from_umd(umd: u64) -> u32 {
-    let c = ((umd >> 16) & 0xffff) as u32;
-    let d = (umd & 0xffff) as u32;
-    (c % 10) * 10_000 + d
-}
-
-/// Parses either a WDDM 4-part string (`"32.0.16.2101"`) or NVIDIA branch string (`"621.01"`, `"572.83"`)
-/// into hundredths (`62101`, `57283`).
-pub fn parse_nvidia_driver_version(text: &str) -> Option<u32> {
-    let s = text.trim();
-    if s.is_empty() {
-        return None;
-    }
-    let parts: Vec<&str> = s.split('.').collect();
-    match parts.as_slice() {
-        [_, _, c, d] => {
-            let c: u32 = c.trim().parse().ok()?;
-            let d: u32 = d.trim().parse().ok()?;
-            if d > 9999 {
-                return None;
-            }
-            Some((c % 10) * 10_000 + d)
-        }
-        [major, minor] => {
-            let major: u32 = major.trim().parse().ok()?;
-            let minor_str = minor.trim();
-            if minor_str.is_empty() || minor_str.len() > 2 {
-                return None;
-            }
-            let minor: u32 = minor_str.parse().ok()?;
-            let scaled_minor = if minor_str.len() == 1 { minor * 10 } else { minor };
-            Some(major * 100 + scaled_minor)
-        }
-        _ => None,
-    }
-}
-
-/// Formats NVIDIA driver hundredths (`62101`) as `"621.01"`.
-pub fn format_nvidia_driver_version(ver: u32) -> String {
-    format!("{}.{:02}", ver / 100, ver % 100)
-}
-
-/// Returns `true` when an NVIDIA driver version (in hundredths) is below `621.01`.
-pub fn is_nvidia_driver_outdated(ver: u32) -> bool {
-    ver > 0 && ver < MIN_NVIDIA_DRIVER_VERSION
-}
-
 #[cfg(windows)]
 pub fn check() {
     let silent = std::env::var("LARP_NO_ADVISOR").is_ok_and(|v| v.trim() == "1");
 
-    // 1. GPU identity + NVIDIA driver version (< 621.01) preflight
-    if let Some((gpu_name, vendor_id, umd)) = larp_gpu::probe_primary_gpu() {
-        let driver_str = if vendor_id == NVIDIA_VENDOR_ID {
-            umd.map(nvidia_version_from_umd).map(format_nvidia_driver_version)
-        } else {
-            umd.map(|v| {
+    // 1. GPU identity and driver version
+    if let Some((gpu_name, _, umd)) = larp_gpu::probe_primary_gpu() {
+        let driver_str = umd.map(|v| {
                 format!(
                     "{}.{}.{}.{}",
                     (v >> 48) & 0xffff,
@@ -87,43 +29,16 @@ pub fn check() {
                     (v >> 16) & 0xffff,
                     v & 0xffff
                 )
-            })
-        };
+            });
         let _ = DETECTED_GPU.set((gpu_name.clone(), driver_str.clone()));
         larp_gpu::overlay::ingame::set_detected_gpu_specs(gpu_name.clone(), driver_str.clone());
-
-        if !silent && vendor_id == NVIDIA_VENDOR_ID {
-            if let Some(ver) = umd.map(nvidia_version_from_umd) {
-                if is_nvidia_driver_outdated(ver) {
-                    let shown = format_nvidia_driver_version(ver);
-                    let msg = format!(
-                        "advisor        WARNING: NVIDIA driver {shown} on {gpu_name} is below 621.01. Update to 621.01 or newer to prevent crashes, DLSS/FG errors, and shader failures."
-                    );
-                    eprintln!("{msg}");
-                    println!("{msg}");
-                }
-            }
-        }
     }
 
     if silent {
         return;
     }
 
-    // 2. NVIDIA shader heap check
-    let own = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-        .unwrap_or_else(|| "larp.exe".to_owned());
-    if !crate::nvprofile::skip_drs_under_wine()
-        && let Some(heap_mb) = crate::nvprofile::query_heap_mb(&own)
-        && heap_mb.is_none_or(|mb| mb < crate::nvprofile::REQUIRED_HEAP_MB)
-    {
-        eprintln!("{}", larp_core::i18n::text("advisor.nv_heap_warn"));
-        eprintln!("{}", nv_heap_fix(&own));
-    }
-
-    // 3. SMBIOS Type 17 RAM speed vs rated speed check (XMP/EXPO off detection)
+    // 2. SMBIOS Type 17 RAM speed vs rated speed check (XMP/EXPO off detection)
     if let Some((configured, rated)) = check_ram_below_rated() {
         eprintln!("{}", larp_core::i18n::format("advisor.ram_below_rated", &[&configured, &rated]));
     }
@@ -131,16 +46,6 @@ pub fn check() {
 
 #[cfg(not(windows))]
 pub fn check() {}
-
-/// The shader-heap remedy for the binary that is running. The NVIDIA driver
-/// matches profiles by file name, and `nv-profile` without `--exe` covers
-/// `larp.exe` plus the binary it was invoked as, so naming `larp.exe` here
-/// would leave `larp-znver5.exe` (or any renamed copy) on the 512 MiB
-/// default the warning just reported.
-#[cfg(any(windows, test))]
-fn nv_heap_fix(own: &str) -> String {
-    larp_core::i18n::format("advisor.nv_heap_fix", &[&own])
-}
 
 /// Reads SMBIOS Type 17 (Memory Device) tables via `GetSystemFirmwareTable('RSMB', 0)`.
 /// Returns `Some((configured_mts, rated_mts))` if any populated DIMM is running

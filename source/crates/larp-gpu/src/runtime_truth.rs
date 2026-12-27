@@ -7,7 +7,7 @@
 //! - `shader_replace` BLAKE3 identity + `loaded[]` / `refused[]` / `skipped[]` / `excluded_nvidia[]`
 //! - Scrubbed loaded DLL/mod inventory (`name`, canonical bucket `<INSTALL>|<MODS>|<SYS32>|<DRIVER>|<EXTERNAL>`,
 //!   `file_version`, `size`, `sha256`, `winmm_proxy` flag)
-//! - NVIDIA driver version + `nv_heap` MB + HAGS / TDR registry keys
+//! - GPU driver version + HAGS / TDR registry keys
 
 use std::collections::HashSet;
 use std::fmt::Write;
@@ -21,11 +21,8 @@ use crate::burst_diff::json_escape;
 #[derive(Clone, Debug, Default)]
 pub struct HostRuntimeMeta {
     pub winmm_proxy: bool,
-    pub mfg_loaded: bool,
     pub gpu_name: Option<String>,
     pub driver_version: Option<String>,
-    pub driver_outdated: bool,
-    pub nv_heap_mb: Option<u32>,
 }
 
 /// One loaded process module with canonical scrubbed location tag (never raw user paths).
@@ -316,7 +313,7 @@ pub(crate) fn build_json(
     write_json_str_list(&mut out, "    \"native_fallback\"", &sr.native_fallback, "");
     let _ = writeln!(out, "  }},");
 
-    // 5. GPU driver, nv_heap, HAGS, TDR
+    // 5. GPU driver, HAGS, TDR
     let hw_sch_mode = crate::tdr::dword("HwSchMode");
     let tdr_delay = crate::tdr::dword("TdrDelay");
     let tdr_level = crate::tdr::dword("TdrLevel");
@@ -324,18 +321,13 @@ pub(crate) fn build_json(
     let _ = writeln!(out, "    \"gpu_name\": {},",
         host_meta.gpu_name.as_deref().map_or_else(|| "null".to_owned(), |s| format!("\"{}\"", json_escape(s)))
     );
-    let _ = writeln!(out, "    \"nvidia_driver\": {},",
+    let _ = writeln!(out, "    \"gpu_driver\": {},",
         host_meta.driver_version.as_deref().map_or_else(|| "null".to_owned(), |s| format!("\"{}\"", json_escape(s)))
-    );
-    let _ = writeln!(out, "    \"nvidia_driver_outdated\": {},", host_meta.driver_outdated);
-    let _ = writeln!(out, "    \"nv_heap_mb\": {},",
-        host_meta.nv_heap_mb.map_or_else(|| "null".to_owned(), |v| v.to_string())
     );
     let _ = writeln!(out, "    \"hw_sch_mode\": {},", opt_u32_json(hw_sch_mode));
     let _ = writeln!(out, "    \"tdr_delay\": {},", opt_u32_json(tdr_delay));
     let _ = writeln!(out, "    \"tdr_level\": {},", opt_u32_json(tdr_level));
-    let _ = writeln!(out, "    \"winmm_proxy\": {},", host_meta.winmm_proxy);
-    let _ = writeln!(out, "    \"mfg_loaded\": {}", host_meta.mfg_loaded);
+    let _ = writeln!(out, "    \"winmm_proxy\": {}", host_meta.winmm_proxy);
     let _ = writeln!(out, "  }},");
 
     // 6. Loaded DLL / mod inventory (canonical bucketed paths only!)
@@ -445,11 +437,8 @@ mod tests {
         lmb.insert("LARP_WDDM_BATCH".to_owned());
         let meta = HostRuntimeMeta {
             winmm_proxy: true,
-            mfg_loaded: false,
             gpu_name: Some("NVIDIA GeForce RTX 5090".into()),
             driver_version: Some("621.01".into()),
-            driver_outdated: false,
-            nv_heap_mb: Some(1024),
         };
         let mods = vec![LoadedModule {
             name: "winmm.dll".into(),
@@ -463,7 +452,6 @@ mod tests {
         assert!(json.contains("\"LARP_WDDM_BATCH\""));
         assert!(json.contains("\"source\": \"lmb_toml\""));
         assert!(json.contains("\"winmm_proxy\": true"));
-        assert!(json.contains("\"nv_heap_mb\": 1024"));
         assert!(json.contains("\"shader_replace\""));
         assert!(json.contains("\"loaded_modules\""));
         assert!(json.contains(r"<MODS>\\mods\\winmm.dll"));

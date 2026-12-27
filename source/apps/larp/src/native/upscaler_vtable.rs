@@ -15,7 +15,6 @@ const RECORDED_VIEWPORT: u32 = 0xa210d10;
 const RENDERED_VIEWPORT: u32 = 0xa210d14;
 const TRACKED_RESOURCES: u32 = 0xa943ab8;
 const UPSCALER_MEMORY: u32 = 0x7bb4908;
-const GUIDE_TARGETS: [u32; 3] = [0x9188b40, 0x9188b48, 0x9188b50];
 
 const BLOCK_CONTEXT: usize = 0x12a8;
 const BLOCK_FLAGS: usize = 0x12d8;
@@ -391,7 +390,7 @@ unsafe extern "system" fn jitter(this: *mut Object) {
         let viewport = viewport(RECORDED_VIEWPORT);
         refresh_phases(this);
         let phase = (*this).phase[viewport];
-        let [x, y] = phase_jitter((*this).endless_jitter == 1, upscaler::trained_on_halton(), phase, (*this).phases);
+        let [x, y] = phase_jitter((*this).endless_jitter == 1, phase, (*this).phases);
         (*this).jitter_x[viewport] = x;
         (*this).jitter_y[viewport] = y;
         super::pt_frontdoor::note_jitter(viewport,[-x,-y],(*this).depth_inverted!=0);
@@ -399,8 +398,8 @@ unsafe extern "system" fn jitter(this: *mut Object) {
     }
 }
 
-fn phase_jitter(endless: bool, trained_on_halton: bool, phase: u32, phases: i32) -> [f32; 2] {
-    if endless && !trained_on_halton {
+fn phase_jitter(endless: bool, phase: u32, phases: i32) -> [f32; 2] {
+    if endless {
         upscaler::endless_jitter(phase)
     } else {
         upscaler::jitter(phase, phases.max(1) as u32)
@@ -502,17 +501,6 @@ unsafe fn transition_view(context: usize, view: *mut View, state: u16) -> bool {
     unsafe { !view.is_null() && transition(context, (*view).resource, (*view).range, state) }
 }
 
-unsafe fn read_guides(context: usize) -> [bool; 3] {
-    if !upscaler::reads_guides() {
-        return [false; 3];
-    }
-    unsafe { super::pt_frontdoor::read_wet(context); }
-    GUIDE_TARGETS.map(|target| unsafe {
-        let view = (address(target) as *const *mut View).read_volatile();
-        transition_view(context, view, READ)
-    })
-}
-
 unsafe fn texture(view: *mut View) -> Option<(usize, [u32; 2])> {
     unsafe {
         if view.is_null() || (*view).resource.is_null() {
@@ -546,8 +534,6 @@ unsafe fn frame_of(
     output: *mut View,
     parameters: &Parameters,
     jitter: [f32; 2],
-    readable: [bool; 4],
-    scene_exposure: usize,
     camera: Option<Camera>,
 ) -> Option<TitleFrame> {
     unsafe {
@@ -560,7 +546,6 @@ unsafe fn frame_of(
             depth,
             vectors,
             exposure: if has_exposure(this, parameters) { (*parameters.exposure).d3d12 } else { 0 },
-            scene_exposure,
             output,
             jitter: jitter.map(|v| -v),
             vectors_scale: [1.0; 2],
@@ -572,7 +557,6 @@ unsafe fn frame_of(
             near: parameters.near,
             far: parameters.far,
             vfov_rad: parameters.vfov_rad,
-            readable,
             camera,
         })
     }
@@ -582,10 +566,6 @@ unsafe fn has_exposure(this: *mut Object, parameters: &Parameters) -> bool {
     unsafe { !parameters.exposure.is_null() && (*this).auto_exposure == 0 }
 }
 
-fn rr_exposure_resource(resource: Option<&Resource>) -> usize {
-    resource.filter(|r| r.size == [1, 1]).map_or(0, |r| r.d3d12)
-}
-
 unsafe fn record(this: *mut Object, block: usize, parameters: *const Parameters) {
     unsafe {
         let context = ((block + BLOCK_CONTEXT) as *const usize).read_volatile();
@@ -593,17 +573,11 @@ unsafe fn record(this: *mut Object, block: usize, parameters: *const Parameters)
         let parameters_at = parameters;
         let parameters = &*parameters;
         let output = if (*this).outputs.shown.is_null() { (*this).outputs.first } else { (*this).outputs.shown };
-        let [_, depth, _] = [parameters.color, parameters.depth, parameters.vectors].map(|input| transition_view(context, input, READ));
-        let [albedo, normal, specular] = read_guides(context);
+        for input in [parameters.color, parameters.depth, parameters.vectors] {
+            transition_view(context, input, READ);
+        }
         transition_view(context, output, WRITE);
-        // Parameters +0x30 is the title resource, even when the SR object
-        // measures exposure internally. Confirm its backing before transitioning.
-        let scene_exposure = if upscaler::reads_scene_exposure() {
-            rr_exposure_resource(parameters.exposure.as_ref())
-        } else {
-            0
-        };
-        if has_exposure(this, parameters) || scene_exposure != 0 {
+        if has_exposure(this, parameters) {
             transition(context, parameters.exposure, WHOLE, READ_ANY_SHADER);
         }
         let drawn_viewport = viewport_index(if flags & RENDER_THREAD_FLAGS != 0 { RENDERED_VIEWPORT } else { RECORDED_VIEWPORT });
@@ -613,7 +587,7 @@ unsafe fn record(this: *mut Object, block: usize, parameters: *const Parameters)
         bias_mips(this);
         let list = title_list(context);
         refresh_phases(this);
-        if let Some(frame) = frame_of(this, output, parameters, jitter, [albedo, normal, specular, depth], scene_exposure, camera) {
+        if let Some(frame) = frame_of(this, output, parameters, jitter, camera) {
             upscaler::evaluate(this as usize, list, &frame);
         }
         (*this).phase[viewport(RENDERED_VIEWPORT)] = next_phase(this);
@@ -704,37 +678,12 @@ mod tests {
     }
 
     #[test]
-    fn dlss_gets_halton_even_when_the_title_asks_for_its_endless_sequence() {
-        let [x, y] = phase_jitter(true, true, 0, 32);
-        assert!(x == 0.0 && (y + 1.0 / 6.0).abs() < 1e-6, "{x} {y}");
+    fn upscalers_keep_the_title_s_endless_sequence() {
+        assert_eq!(phase_jitter(true, 0, 32), [0.0, 0.0]);
         for phase in 0..96 {
-            assert_eq!(phase_jitter(true, true, phase, 32), upscaler::jitter(phase, 32));
-            assert_eq!(phase_jitter(false, false, phase, 32), upscaler::jitter(phase, 32));
+            assert_eq!(phase_jitter(true, phase, 32), upscaler::endless_jitter(phase));
         }
-        assert!(dispersion(true, 32) <= 0.04, "{}", dispersion(true, 32));
-        assert!(dispersion(false, 32) > 0.08, "{}", dispersion(false, 32));
-    }
-
-    #[test]
-    fn other_upscalers_keep_the_title_s_endless_sequence() {
-        assert_eq!(phase_jitter(true, false, 0, 32), [0.0, 0.0]);
-        for phase in 0..96 {
-            assert_eq!(phase_jitter(true, false, phase, 32), upscaler::endless_jitter(phase));
-        }
-        assert_ne!(phase_jitter(true, false, 33, 32), phase_jitter(true, false, 1, 32));
-    }
-
-    #[test]
-    fn rr_exposure_requires_a_backed_one_texel_resource() {
-        let mut resource = Resource {
-            _00: [0; 0x12], tracked: 1, _14: [0; 0xc], d3d12: 0, shader_view: 0, _30: [0; 8], size: [1, 1],
-        };
-        assert_eq!(rr_exposure_resource(None), 0);
-        assert_eq!(rr_exposure_resource(Some(&resource)), 0);
-        resource.d3d12 = 42;
-        assert_eq!(rr_exposure_resource(Some(&resource)), 42);
-        resource.size = [1, 2];
-        assert_eq!(rr_exposure_resource(Some(&resource)), 0);
+        assert_ne!(phase_jitter(true, 33, 32), phase_jitter(true, 1, 32));
     }
 
     #[test]

@@ -120,29 +120,14 @@ impl Opt {
             When::Now | When::Reset if !live && self.def.target.in_block() => {
                 When::Start("no hook of the condition of the settings manager's update")
             }
-            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale | Target::RrScale | Target::RrPreset) && !larp_gpu::upscaling::live() => {
-                When::Start("neither DLSS nor FSR is there, or no hook of the title's frame reset")
-            }
-            When::Now if self.def.target == Target::FrameGeneration
-                && pick.is_some_and(|i| self.def.choices[i].value > 0.0)
-                && frame_generation_needs_streamline_restart() =>
-            {
-                When::Start("restart the game to start Streamline Frame Generation")
-            }
-            When::Now if self.def.target == Target::FrameGeneration
-                && pick.is_some_and(|i| self.def.choices[i].value > 0.0)
-                && frame_generator_awaits_restart() =>
-            {
-                When::Start("the selected frame generator starts with the game")
+            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) && !larp_gpu::upscaling::live() => {
+                When::Start("no upscaler is there, or no hook of the title's frame reset")
             }
             When::Now
                 if self.def.target == Target::FrameGenerator
                     && (is_xess_pick(self.def, pick) || is_xess_pick(self.def, self.running)) =>
             {
                 When::Start("XeSS frame generation owns the swap chain from startup")
-            }
-            When::Now if crosses_presenter(self.def, pick) => {
-                When::Start("Streamline owns this run's swap chain and generates with DLSS only")
             }
             When::Now | When::Reset if TESSELLATION.contains(&self.def.key) => {
                 When::Start("tessellation changes require a restart to avoid geometry corruption")
@@ -733,8 +718,11 @@ fn output_size_alias(text: &str) -> &str {
     }
 }
 
-fn legacy_skodar(text: &str) -> bool {
-    text.trim().eq_ignore_ascii_case("skodar") || text.trim() == "5"
+/// A value of the NVIDIA upscalers and generators this build does not have;
+/// a file or a variable that still names one gets FSR.
+fn legacy_nvidia(target: Target, text: &str) -> bool {
+    matches!(target, Target::Upscaler | Target::FrameGenerator)
+        && ["dlss", "dlss-rr", "skodar", "1", "5"].iter().any(|old| text.trim().eq_ignore_ascii_case(old))
 }
 
 /// The choice of `s` whose text is `value` (any case) or whose number it
@@ -747,8 +735,8 @@ fn parse(s: &Setting, value: &str) -> Option<Pick> {
     if value.eq_ignore_ascii_case("default") || (s.key == "resolution" && value.eq_ignore_ascii_case("match_monitor")) {
         return Some(None);
     }
-    let lookup = if s.target == Target::FrameGenerator && legacy_skodar(value) {
-        "dlss"
+    let lookup = if legacy_nvidia(s.target, value) {
+        "fsr"
     } else if matches!(s.target, Target::OutputSize { .. }) {
         output_size_alias(value)
     } else if s.key == "bvh_quality" && value.eq_ignore_ascii_case("ultra_plus") {
@@ -807,22 +795,11 @@ fn generator_of_backend(backend: Option<&str>) -> Option<&'static str> {
     }
 }
 
-fn reflex_alias(text: &str) -> &str {
-    let t = text.trim();
-    if t.eq_ignore_ascii_case("reflex") || t.eq_ignore_ascii_case("frame_warp") {
-        "on"
-    } else if t.eq_ignore_ascii_case("reflex_boost") {
-        "boost"
-    } else {
-        t
-    }
-}
-
 pub fn env_value(s: &Setting, text: &str) -> Option<f64> {
     match s.target {
         // One of the option's own values, by its text (as `settings.ini`
         // takes it), or a part of the output's size.
-        Target::UpscalerScale | Target::RrScale => {
+        Target::UpscalerScale => {
             let t = text.trim();
             s.choices
                 .iter()
@@ -845,21 +822,12 @@ pub fn env_value(s: &Setting, text: &str) -> Option<f64> {
         // (`off` or `0`) also leaves the title's upscaler unhooked
         // (`larp_gpu::upscaling::wanted`).
         Target::Upscaler | Target::FrameGenerator => match text.trim() {
-            t if s.target == Target::FrameGenerator && legacy_skodar(t) => Some(1.0),
+            t if legacy_nvidia(s.target, t) => Some(2.0),
             "0" if s.target == Target::Upscaler => Some(0.0),
-            "1" => Some(1.0),
             "2" => Some(2.0),
             "3" => Some(3.0),
             "4" => Some(4.0),
-            "5" => Some(5.0),
             t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
-        },
-        Target::RrPreset => match text.trim().to_ascii_lowercase().as_str() {
-            "auto" | "default" | "0" => Some(0.0),
-            "d" | "4" => Some(4.0),
-            "e" | "5" => Some(5.0),
-            "f" | "6" => Some(6.0),
-            _ => None,
         },
         // A strength from 0 to 1, or off.
         Target::Sharpening => match text.trim() {
@@ -928,7 +896,6 @@ pub fn env_value(s: &Setting, text: &str) -> Option<f64> {
         },
         // One of the option's own values, by its text.
         Target::HudPlacement | Target::HudScale => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
-        Target::Reflex => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(reflex_alias(text))).map(|c| c.value),
         // The same, or the variable's numbers: 0 none, 1 or 2 one picture
         // to each frame, 3 two, 4 three, 5 four, 6 five.
         Target::FrameGeneration => match text.trim() {
@@ -957,11 +924,6 @@ pub fn env_value(s: &Setting, text: &str) -> Option<f64> {
             let t = text.trim();
             s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value)
         }
-        Target::NvapiCvv => match text.trim().to_ascii_lowercase().as_str() {
-            "0" | "off" | "false" | "no" => Some(0.0),
-            "1" | "on" | "true" | "yes" => Some(1.0),
-            _ => None,
-        },
         Target::Language => {
             let trimmed = text.trim();
             if trimmed.eq_ignore_ascii_case("auto") || trimmed.eq_ignore_ascii_case("system") {
@@ -1006,11 +968,11 @@ fn is_xess_pick(def: &Setting, pick: Pick) -> bool {
 }
 
 /// Startup application phase for layer options: options that decide how the host
-/// device / Streamline interposer is created (`FrameGenerator`, `NvapiCvv`) MUST
+/// device is created (`FrameGenerator`) MUST
 /// be applied before any option that touches upscaler/sampler state.
 fn startup_apply_rank(target: Target) -> u8 {
     match target {
-        Target::FrameGenerator | Target::NvapiCvv => 0,
+        Target::FrameGenerator => 0,
         _ => 1,
     }
 }
@@ -1332,32 +1294,6 @@ pub fn layer_value(settings: &Path, key: &str) -> Option<String> {
     layer_value_in(&text, key)
 }
 
-/// Whether the run starts with Skodar frame generation: `LARP_FRAME_GENERATOR` when it names a generator, else the settings file's `frame_generator`, without frame warp.
-pub fn skodar_at_start(settings: &Path) -> bool {
-    let env = std::env::var("LARP_FRAME_GENERATOR").ok();
-    if let Some(lmb_path) = lmb_config::active_path() {
-        if let Ok(doc) = lmb_config::LmbDocument::load_file(&lmb_path) {
-            let chosen = env.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).or_else(|| {
-                doc.get_str("graphics", "frame_generator")
-            });
-            return chosen.is_some_and(|v| v.eq_ignore_ascii_case("skodar") || v == "5")
-                && !larp_gpu::framewarp::wanted();
-        }
-    }
-    let text = std::fs::read_to_string(settings).unwrap_or_default();
-    skodar_chosen_in(env.as_deref(), &text) && !larp_gpu::framewarp::wanted()
-}
-
-fn skodar_chosen_in(env: Option<&str>, text: &str) -> bool {
-    let Some(def) = SETTINGS.iter().find(|s| s.target == Target::FrameGenerator) else {
-        return false;
-    };
-    if let Some(text) = env.filter(|text| env_value(def, text).is_some()) {
-        return legacy_skodar(text);
-    }
-    file::File::parse(text).generator().is_some_and(legacy_skodar)
-}
-
 fn layer_value_in(text: &str, key: &str) -> Option<String> {
     let file = file::File::parse(text);
     let mut value = None;
@@ -1371,22 +1307,7 @@ fn layer_value_in(text: &str, key: &str) -> Option<String> {
 
 #[cfg(test)]
 mod layer_tests {
-    use super::{LAYER_KEYS, SETTINGS, file, layer_value_in, skodar_chosen_in};
-
-    #[test]
-    fn skodar_at_start_follows_the_generator_variable_then_the_files_last_valid_line() {
-        let skodar = "[picture]\nframe_generator = skodar\n";
-        assert!(skodar_chosen_in(None, skodar));
-        assert!(skodar_chosen_in(Some("skodar"), ""));
-        assert!(skodar_chosen_in(Some("5"), "frame_generator = dlss\n"));
-        assert!(!skodar_chosen_in(Some("dlss"), skodar));
-        assert!(skodar_chosen_in(Some("nonsense"), skodar));
-        assert!(skodar_chosen_in(None, "frame_generator = skodar\nframe_generator = nonsense\n"));
-        assert!(!skodar_chosen_in(None, "frame_generator = skodar\nframe_generator = default\n"));
-        assert!(!skodar_chosen_in(None, "frame_generator = fsr\n"));
-        assert!(!skodar_chosen_in(None, ""));
-        assert!(!skodar_chosen_in(None, &file::default_text()));
-    }
+    use super::{LAYER_KEYS, SETTINGS, file, layer_value_in};
 
     #[test]
     fn a_layer_key_is_read_as_written_whatever_its_section() {
@@ -2198,9 +2119,6 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
                 read(block, height_at, Kind::U32) as u32,
             )),
             Target::UpscalerScale
-            | Target::RrScale
-            | Target::RrPreset
-            | Target::Reflex
             | Target::Upscaler
             | Target::Sharpening
             | Target::HudPlacement
@@ -2214,7 +2132,6 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::ManualMipBias
             | Target::SunShadowSharpness
             | Target::HdrTonemap { .. }
-            | Target::NvapiCvv
             | Target::FirstPerson
             | Target::FirstPersonFov
             | Target::Language => None,
@@ -2252,9 +2169,6 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
                 }
             }
             Target::UpscalerScale
-            | Target::RrScale
-            | Target::RrPreset
-            | Target::Reflex
             | Target::Upscaler
             | Target::Sharpening
             | Target::HudPlacement
@@ -2268,7 +2182,6 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::ManualMipBias
             | Target::SunShadowSharpness
             | Target::HdrTonemap { .. }
-            | Target::NvapiCvv
             | Target::FirstPerson
             | Target::FirstPersonFov
             | Target::Language => {}

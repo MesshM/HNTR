@@ -447,7 +447,6 @@ pub(super) fn apply(s: &mut State, mut plan: Plan) -> Outcome {
             opt.wanted = pick;
             if defer_bulk_import(def, when) {
                 restart = true;
-                super::await_start(def, pick);
             } else if !def.target.in_block() {
                 opt.running = pick;
                 super::ours(def.target, pick.map(|idx| def.choices[idx].value));

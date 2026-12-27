@@ -468,7 +468,7 @@ pub fn run(
     crate::hooks::stream_pager(&hash, image.base(), stream_budget.map(|mb| mb << 20)).map_err(anyhow::Error::msg)?;
     crate::mips::install(&hash, image.base()).map_err(anyhow::Error::msg)?;
     crate::hooks::streamed_final(&hash, image.base());
-    // Join wake verifies the stock wake entry before reflex detours it.
+    // Join wake verifies the stock wake entry before the frame hooks detour it.
     let known = larp_game::hooks::hooks(&hash).is_some();
     let image_size = image.info().size_of_image as usize;
     let trace_jobs = crate::tupdate_trace::install(
@@ -509,11 +509,11 @@ pub fn run(
     }
     crate::hooks::render_phases(&hash, image.base());
     crate::hooks::render_phases_create(&hash, image.base());
-    crate::hooks::reflex(&hash, image.base(), trace_jobs, known);
+    crate::hooks::frame_ticks(&hash, image.base(), trace_jobs, known);
     crate::hooks::global_tables(&hash, image.base());
     crate::hooks::descriptor_tables(&hash, image.base());
     crate::hooks::wcheap_final(&hash, image.base());
-    dlss(&hash, &image)?;
+    upscalers(&hash, &image)?;
     if larp_hle::modules::d3d12x::virtual_hud()
         && let Some(mode) = larp_game::hooks::hooks(&hash).and_then(|hooks| hooks.upscaler_mode)
         && let Some(&output) = larp_core::NATIVE_OUTPUT.get()
@@ -741,25 +741,25 @@ fn bvh_builder(image: &larp_loader::LoadedImage, hash: &str) -> Result<()> {
 }
 
 /// The title's FidelityFX upscaler can be answered
-/// by DLSS, FSR or DittoSR (`larp_gpu::upscaling`, `larp_gpu::fsr`): the four
+/// by FSR, XeSS or DittoSR (`larp_gpu::upscaling`, `larp_gpu::fsr`): the four
 /// FidelityFX imports go to the layer and the title's upscaler pick is
 /// detoured to the FidelityFX path. Everything is checked first (the build's
-/// hooks, the imports, NGX, AMD's runtime and DittoSR's on the host device);
+/// hooks, the imports, AMD's runtime and DittoSR's on the host device);
 /// each one missing is said, and with none the title is left as it is.
-fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<()> {
+fn upscalers(hash: &str, image: &larp_loader::LoadedImage) -> Result<()> {
     use larp_hle::upscaling;
     const DLL: &str = "amd_fidelityfx_loader_xbox";
     let mode = larp_game::hooks::hooks(hash).and_then(|h| h.upscaler_mode);
     upscaling::keep_own_until_asked();
     let not_used = |why: &str| {
-        println!("dlss           not used: {why}");
+        println!("upscaler       not used: {why}");
         upscaling::not_used(why);
         if let Some(mode) = mode {
             crate::hooks::upscaler_mode_pick_only(image.base(), &mode);
         }
     };
     let Some(mode) = mode else {
-        println!("dlss           not used: no hooks for this build (the upscaler's pick)");
+        println!("upscaler       not used: no hooks for this build (the upscaler's pick)");
         upscaling::not_used("no hooks for this build (the upscaler's pick)");
         return Ok(());
     };
@@ -777,27 +777,23 @@ fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<()> {
     let mut ready = false;
     let (amd, ditto) = (larp_hle::ffx::Library::Amd, larp_hle::ffx::Library::Ditto);
     for (upscaler, name, prepared) in [
-        (upscaling::DLSS, "DLSS", upscaling::prepare()),
         (upscaling::FSR, "FSR", larp_hle::fsr::prepare(amd)),
         (upscaling::DITTO, "DittoSR", larp_hle::fsr::prepare(ditto)),
         (upscaling::XESS, "XeSS", larp_hle::xess::prepare()),
     ] {
         match prepared {
             Ok(line) => {
-                println!("dlss           {name}: {line}");
+                println!("upscaler       {name}: {line}");
                 ready = true;
             }
             Err(why) => {
-                println!("dlss           {name} not there: {why}");
+                println!("upscaler       {name} not there: {why}");
                 upscaling::missing(upscaler, &why);
-                if upscaler == upscaling::DLSS {
-                    upscaling::missing(upscaling::DLSS_RR, &why);
-                }
             }
         }
     }
     if !ready {
-        not_used("neither DLSS, FSR nor DittoSR is there");
+        not_used("neither FSR, XeSS nor DittoSR is there");
         return Ok(());
     }
     let f = &mode.mip_bias;
@@ -820,10 +816,9 @@ fn dlss(hash: &str, image: &larp_loader::LoadedImage) -> Result<()> {
     if crate::hooks::upscaler_mode(image.base(), &mode) {
         // Frame generation goes by the upscaler dispatch's inputs.
         crate::hooks::camera_source(hash, image.base());
-        // Each generator's answer: NGX's where DLSS's prepare made it
-        // ready, AMD's where its runtime loads (`larp_hle::ffx::prepare`).
+        // Each generator's answer: ready where its runtime loads (`larp_hle::ffx::prepare`).
         for line in larp_hle::framegen::prepare() {
-            println!("dlss           {line}");
+            println!("upscaler       {line}");
         }
     }
     Ok(())

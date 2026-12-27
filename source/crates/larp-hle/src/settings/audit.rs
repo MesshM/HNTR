@@ -42,10 +42,7 @@ pub struct Pipeline {
     pub upscaler_mode: String,
     pub fg_backend: String,
     pub fg_multiplier: String,
-    pub latency: Truth,
     pub frame_warp: Truth,
-    pub ray_reconstruction: Truth,
-    pub dlss5_nr: Truth,
     pub hdr: Truth,
 }
 
@@ -285,10 +282,7 @@ pub fn pipeline_of(effective: &EffectivePipeline, doc: &LmbDoc) -> Pipeline {
         upscaler_mode: doc.get("graphics", "upscaler_mode").and_then(LmbValue::as_str).unwrap_or("default").to_owned(),
         fg_backend: snake(&format!("{:?}", effective.fg_backend)),
         fg_multiplier: snake(&format!("{:?}", effective.fg_multiplier)),
-        latency: truth(&effective.latency),
         frame_warp: truth(&effective.frame_warp),
-        ray_reconstruction: truth(&effective.ray_reconstruction),
-        dlss5_nr: truth(&effective.dlss5_nr),
         hdr: truth(&effective.hdr),
     }
 }
@@ -360,10 +354,7 @@ fn truth_json(truth: &Truth) -> String {
 fn pipeline_json(pipeline: &Pipeline) -> String {
     let features = [
         ("upscaler", &pipeline.upscaler),
-        ("latency", &pipeline.latency),
         ("frame_warp", &pipeline.frame_warp),
-        ("ray_reconstruction", &pipeline.ray_reconstruction),
-        ("dlss5_nr", &pipeline.dlss5_nr),
         ("hdr", &pipeline.hdr),
     ];
     let blocked: Vec<(&str, String)> =
@@ -374,10 +365,7 @@ fn pipeline_json(pipeline: &Pipeline) -> String {
         ("upscaler_mode", text(&pipeline.upscaler_mode)),
         ("fg_backend", text(&pipeline.fg_backend)),
         ("fg_multiplier", text(&pipeline.fg_multiplier)),
-        ("latency", truth_of("latency")),
         ("frame_warp", truth_of("frame_warp")),
-        ("ray_reconstruction", truth_of("ray_reconstruction")),
-        ("dlss5_nr", truth_of("dlss5_nr")),
         ("hdr", truth_of("hdr")),
         ("blocked", object(&blocked)),
     ])
@@ -411,7 +399,6 @@ fn runtime_json(runtime: &Runtime) -> String {
         ("mip_bias_curve", text(&runtime.mip_bias_curve)),
         ("mip_bias", or_null(runtime.mip_bias, number)),
         ("upscaler_scale", number(runtime.upscaler_scale)),
-        ("rr_preset", text(&runtime.rr_preset)),
         ("lod_scale", or_null(runtime.lod_scale, number)),
         ("view_distance", or_null(runtime.view_distance, number)),
         ("sync_interval", or_null(runtime.sync_interval, |n| n.to_string())),

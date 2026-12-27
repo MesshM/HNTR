@@ -33,14 +33,6 @@ const PROBE_CLAMP: usize = 0x06B4_DC88;
 const STOCK_PROBE_CLAMP: i32 = 32;
 const HALF_RATE_ROWS: [usize; 3] = [Q2 - 0x200, Q2 - 0x100, Q2];
 const OPAQUE_GRID_SHIFT: usize = 0x20;
-const PANE_GRID_SHIFTS: [usize; PANES] = [0x24, 0x28];
-const GRID_SHIFT_READS: [(usize, &[u8]); 5] = [
-    (0x01EE_AA4A, &[0xE8, 0xC1, 0x73, 0x56, 0x03]),
-    (0x0545_1E25, &[0x48, 0x8D, 0x05, 0x34, 0xB9, 0x6F, 0x01]),
-    (0x01EE_AA56, &[0x44, 0x8A, 0x70, 0x20]),
-    (0x01EE_AA5A, &[0x8A, 0x58, 0x24]),
-    (0x01EE_AA5D, &[0x40, 0x8A, 0x78, 0x28]),
-];
 const OPAQUE_CULL_REMAP: usize = 0x80;
 const NEVER_CULL: [f32; 2] = [-1.0, -0.5];
 const TILE_BUF_A: usize = 0x0876_E640;
@@ -344,157 +336,6 @@ unsafe fn pick_resolves_by_grid(base: usize) -> bool {
     })
 }
 
-pub const PANES: usize = larp_gpu::rrdecode::frontdoor::PANES;
-
-struct StockPanes {
-    base: usize,
-    shifts: [[u8; HALF_RATE_ROWS.len()]; PANES],
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
-enum PaneGrid {
-    Half = 0,
-    Full = 1,
-    Recreating = 2,
-}
-
-static STOCK_PANES: Mutex<Option<StockPanes>> = Mutex::new(None);
-static PANES_ARMED: AtomicBool = AtomicBool::new(false);
-static PANES_OBSERVED: AtomicBool = AtomicBool::new(false);
-static PANE_PICKS: AtomicUsize = AtomicUsize::new(0);
-static PANE_RATES_ASKED: AtomicU8 = AtomicU8::new(0);
-static PANES_FULL_RATE: [AtomicBool; PANES] = [const { AtomicBool::new(false) }; PANES];
-static PANE_GRIDS: [AtomicU8; PANES] = [const { AtomicU8::new(PaneGrid::Half as u8) }; PANES];
-
-pub fn observe_pane_recreation() {
-    PANES_OBSERVED.store(true, Release);
-}
-
-fn pane_cut_enabled(pane: usize) -> bool {
-    [larp_gpu::rrhit::glass_cut_enabled, larp_gpu::rrhit::water_cut_enabled][pane]()
-}
-
-fn pane_wants_full_rate(pane: usize) -> bool {
-    pane_cut_enabled(pane) && false
-}
-
-pub fn panes_full_rate() -> [bool; PANES] {
-    PANES_FULL_RATE.each_ref().map(|full| full.load(Acquire))
-}
-
-pub fn pane_rate_pending(pane: usize) -> bool {
-    PANES_ARMED.load(Acquire)
-        && (pane_wants_full_rate(pane) != panes_full_rate()[pane]
-            || PANE_GRIDS[pane].load(Acquire) == PaneGrid::Recreating as u8)
-}
-
-pub fn pane_cut_runs(pane: usize) -> bool {
-    pane_cut_enabled(pane)
-        && (!false || PANE_GRIDS[pane].load(Acquire) == PaneGrid::Full as u8)
-}
-
-pub fn follow_pane_rates() {
-    if !PANES_ARMED.load(Acquire) {
-        return;
-    }
-    let bits = |rates: [bool; PANES]| rates.into_iter().enumerate().fold(0, |bits, (pane, on)| bits | u8::from(on) << pane);
-    let wanted = bits(std::array::from_fn(pane_wants_full_rate));
-    if PANE_RATES_ASKED.swap(wanted, AcqRel) != wanted && wanted != bits(panes_full_rate()) {
-        larp_gpu::upscaler::control::request_pt_reset();
-    }
-}
-
-pub fn panes_recreated(full: [bool; PANES]) {
-    for (grid, full) in PANE_GRIDS.iter().zip(full) {
-        grid.store(if full { PaneGrid::Full } else { PaneGrid::Half } as u8, Release);
-    }
-    unsafe { sync_pane_picks(BASE.load(Relaxed)) };
-}
-
-pub fn panes_short_of_full_rate() -> [bool; PANES] {
-    let full = panes_full_rate();
-    std::array::from_fn(|pane| full[pane] && PANE_GRIDS[pane].load(Acquire) == PaneGrid::Half as u8)
-}
-
-pub fn pane_seen_whole(pane: usize) {
-    if panes_short_of_full_rate()[pane] {
-        let _ = PANE_GRIDS[pane].compare_exchange(PaneGrid::Half as u8, PaneGrid::Full as u8, AcqRel, Relaxed);
-    }
-}
-
-unsafe fn sync_pane_picks(base: usize) {
-    let picks = PANE_PICKS.load(Acquire);
-    if picks == 0 || base == 0 {
-        return;
-    }
-    let tier = unsafe { read::<i32>(base, GI_TIER) }.clamp(0, 3) as usize;
-    let row = [HALF_RATE_ROWS[0], HALF_RATE_ROWS[1], HALF_RATE_ROWS[2], Q3][tier];
-    for (pane, shift) in PANE_GRID_SHIFTS.into_iter().enumerate() {
-        let full = unsafe { read::<u8>(base, row + shift) } == 0;
-        unsafe { write(picks, pane, u8::from(full)) };
-    }
-}
-
-unsafe fn pick_resolves_by_pane(base: usize) -> bool {
-    let Ok(picks) = larp_loader::near_data(base + ALPHA_RESOLVE_PICK, PANES) else { return false };
-    let sites = [ALPHA_RESOLVE_PICK, WATER_RESOLVE_PICK];
-    let by_grid = sites.map(|site| compare_global_byte(site, GI_TIER, FULL_GRID_TIER));
-    if sites.iter().zip(&by_grid).any(|(&site, code)| unsafe { read::<[u8; 7]>(base, site) } != *code) {
-        return false;
-    }
-    PANE_PICKS.store(picks, Release);
-    unsafe { sync_pane_picks(base) };
-    sites.into_iter().zip(by_grid).enumerate().all(|(pane, (site, by_grid))| {
-        let by_pane = compare_global_byte(base + site, picks + pane, 1);
-        unsafe { larp_loader::callhook::patch_bytes(base + site, &by_grid, &by_pane) }.is_ok()
-    })
-}
-
-unsafe fn stock_panes(base: usize) -> Option<StockPanes> {
-    let code = GRID_SHIFT_READS
-        .iter()
-        .all(|&(at, code)| unsafe { std::slice::from_raw_parts((base + at) as *const u8, code.len()) } == code);
-    let rows = PANE_GRID_SHIFTS.iter().all(|shift| {
-        HALF_RATE_ROWS.iter().all(|row| unsafe { read::<u32>(base, row + shift) } == 1)
-            && unsafe { read::<u32>(base, Q3 + shift) } == 0
-    });
-    (code && rows).then(|| StockPanes {
-        base,
-        shifts: PANE_GRID_SHIFTS.map(|shift| HALF_RATE_ROWS.map(|row| unsafe { read(base, row + shift) })),
-    })
-}
-
-unsafe fn arm_pane_rates(base: usize, reset_hooked: bool, destroy_hooked: bool, resolves_by_grid: bool) {
-    let observed = PANES_OBSERVED.load(Acquire);
-    let stock = unsafe { stock_panes(base) };
-    let safe = observed && reset_hooked && destroy_hooked && resolves_by_grid && stock.is_some();
-    if !safe || !unsafe { pick_resolves_by_pane(base) } {
-        tracing::warn!(
-            observed, reset_hooked, destroy_hooked, resolves_by_grid, stock = stock.is_some(),
-            "RT Ultra: glass and water reflections keep the title's ray rate"
-        );
-        return;
-    }
-    *STOCK_PANES.lock().unwrap_or_else(|e| e.into_inner()) = stock;
-    PANES_ARMED.store(true, Release);
-}
-
-unsafe fn take_pane_rates(base: usize) {
-    let stock = STOCK_PANES.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(stock) = stock.as_ref().filter(|stock| stock.base == base) else { return };
-    for (pane, shift) in PANE_GRID_SHIFTS.into_iter().enumerate() {
-        PANE_GRIDS[pane].store(PaneGrid::Recreating as u8, Release);
-        let full = pane_wants_full_rate(pane);
-        for (row, stock) in HALF_RATE_ROWS.into_iter().zip(stock.shifts[pane]) {
-            unsafe { write(base, row + shift, if full { 0 } else { stock }) };
-        }
-        if PANES_FULL_RATE[pane].swap(full, AcqRel) != full {
-            tracing::info!(pane = ["glass", "water"][pane], full, "RT Ultra: pane reflection rate taken");
-        }
-    }
-}
-
 /// How often the opaque reflections are traced.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -716,7 +557,6 @@ unsafe fn guard_q3(base: usize) -> u32 {
 }
 
 unsafe fn sync_upscale(base: usize) {
-    unsafe { sync_pane_picks(base) };
     if UPSCALE_OK.load(Relaxed) {
         unsafe {
             let tier: i32 = read(base, GI_TIER);
@@ -792,7 +632,6 @@ pub unsafe extern "C" fn on_sr_reset(_regs: *mut larp_loader::callhook::Regs) {
         // latched for this reset without requesting another one.
         let rr = false;
         take_reflection_rate(base, |stock| stock.desired_rate(rr));
-        take_pane_rates(base);
         sync_upscale(base);
     }
 }
@@ -874,7 +713,6 @@ pub fn install(base: usize) -> bool {
     unsafe {
         let by_grid = pick_resolves_by_grid(base);
         arm_full_rate(base, boot_full_rate(), destroy.is_ok(), by_grid);
-        arm_pane_rates(base, reset.is_ok(), destroy.is_ok(), by_grid);
     }
     install_tuning(base, guarded, reset.is_ok() && destroy.is_ok());
     reset.is_ok()
@@ -1071,7 +909,6 @@ pub fn frame() {
         }
         sync_upscale(base);
     }
-    follow_pane_rates();
     let m = mode();
     if m != 0 && !STOCK_OK.load(Relaxed) && !ensure_stock_captured(base) {
         return;
@@ -1687,8 +1524,7 @@ mod tests {
             }
             for (upscale, tier) in [(0, 0), (1, 0), (0, 1), (1, 2), (0, 3), (1, 3)] {
                 let _ = picks.passes(upscale, tier);
-                unsafe { sync_pane_picks(base) };
-                let expected: [u32; 2] = std::array::from_fn(|pane| if full[pane] || tier == 3 { FULL } else { HALF }[pane]);
+                            let expected: [u32; 2] = std::array::from_fn(|pane| if full[pane] || tier == 3 { FULL } else { HALF }[pane]);
                 assert_eq!(picks.passes(upscale, tier), expected, "{full:?} tier {tier} opaque upscale {upscale}");
             }
         }
@@ -2020,7 +1856,6 @@ pub fn prepare_baked(base: usize) {
     unsafe {
         let by_grid = pick_resolves_by_grid(base);
         arm_full_rate(base, boot_full_rate(), true, by_grid);
-        arm_pane_rates(base, true, true, by_grid);
     }
     install_tuning(base, guarded, true);
 }
