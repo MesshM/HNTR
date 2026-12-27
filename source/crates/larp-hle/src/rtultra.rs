@@ -401,7 +401,7 @@ pub fn ask_reflection_rate(rate: Option<ReflectionRate>) -> Result<ReflectionRat
     let mut stock = STOCK_ROWS.lock().unwrap_or_else(|e| e.into_inner());
     let stock = stock.as_mut().ok_or("the reflection rate cannot be changed safely on this game build")?;
     stock.diag_rate = rate;
-    let rate = stock.desired_rate(false);
+    let rate = stock.desired_rate(larp_gpu::denoiser::denoising());
     stage_reflection_rate(rate);
     Ok(rate)
 }
@@ -630,7 +630,7 @@ pub unsafe extern "C" fn on_sr_reset(_regs: *mut larp_loader::callhook::Regs) {
         }
         // The menu changes the upscaler without staging a rate. Follow the mode
         // latched for this reset without requesting another one.
-        let rr = false;
+        let rr = larp_gpu::denoiser::denoising();
         take_reflection_rate(base, |stock| stock.desired_rate(rr));
         sync_upscale(base);
     }
@@ -1623,7 +1623,7 @@ fn env_full_rate(rr_requested: bool) -> Option<bool> {
 }
 
 fn boot_full_rate() -> Option<bool> {
-    env_full_rate(false)
+    env_full_rate(larp_gpu::denoiser::denoising())
 }
 
 /// The validated image already supplies the reset and destroy entry points.

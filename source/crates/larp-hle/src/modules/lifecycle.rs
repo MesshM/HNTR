@@ -505,6 +505,7 @@ pub fn log_at_exit(summary: fn()) {
 pub(crate) fn report_exit() {
     larp_gpu::pc_dstorage::report_exit();
     larp_gpu::pc_bindless::report_exit();
+    larp_gpu::denoiser::report_exit();
     let summaries = EXIT_SUMMARIES.lock().unwrap_or_else(|e| e.into_inner()).clone();
     for summary in summaries {
         summary();

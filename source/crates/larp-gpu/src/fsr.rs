@@ -331,7 +331,20 @@ pub(crate) fn extent_within(extent: [u32; 2], capacity: [u32; 2]) -> bool {
 
 fn fidelityfx_planes(near: f32, far: f32, inverted: bool) -> [f32; 2] {
     // FidelityFX names these positions by hardware Z rather than view-space distance.
-    if inverted { [far, near] } else { [near, far] }
+    if inverted && !planes_as_camera() { [far, near] } else { [near, far] }
+}
+
+#[cfg(test)]
+thread_local! {
+    static PLANES_AS_CAMERA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static JITTER_TOLD: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+fn planes_as_camera() -> bool {
+    #[cfg(test)]
+    return PLANES_AS_CAMERA.get();
+    #[cfg(not(test))]
+    false
 }
 
 pub(crate) fn estimated_jitter_phase_count(render_width: u32, display_width: u32) -> u32 {
@@ -552,6 +565,8 @@ impl FsrNativeBackend {
         let amd = library == ffx::Library::Amd;
         let offered = if amd { ffx::versions_for_device(library, ffx::CREATE_UPSCALE, device) } else { Vec::new() };
         let order = ffx::attempts(&offered, preferred_fsr_provider(&offered));
+        #[cfg(test)]
+        let order = crate::ffx_card::pinned(&offered).unwrap_or(order);
         let mut last_code = ffx::ERROR;
         for pick in order {
             let mut selection = ffx::OverrideVersion {
@@ -728,6 +743,10 @@ impl FsrNativeBackend {
             meters: input.meters,
             flags: input.flags,
         };
+        #[cfg(test)]
+        {
+            dispatch.jitter = dispatch.jitter.map(|j| j * JITTER_TOLD.get());
+        }
         if let Some(drain) = &mut self.runtime.drain {
             drain.recorded();
         }
@@ -1084,4 +1103,165 @@ mod tests {
         assert_eq!(parse_pre_exposure(Some("invalid")), None);
     }
 
+    const RENDER: [u32; 2] = [640, 360];
+    const DISPLAY: [u32; 2] = [960, 540];
+    const PLANES: [f32; 2] = [0.15, 10000.0];
+
+    /// What the title renders in one frame: colour and depth at a place in render pixels, the motion of
+    /// everything to the frame before, and the jitter the dispatch names.
+    struct Rendered<'a> {
+        at: &'a dyn Fn(f32, f32) -> ([f32; 3], f32),
+        motion: f32,
+        jitter: [f32; 2],
+    }
+
+    /// The frames through a context of its own; the texels of those from `kept` on.
+    fn upscaled<'a>(
+        card: &crate::ffx_card::Card,
+        as_camera: bool,
+        version: Option<&'static str>,
+        frames: impl ExactSizeIterator<Item = Rendered<'a>>,
+        kept: usize,
+    ) -> Vec<Vec<u8>> {
+        use super::{NativePcTexture, NativePcUpscaleConfig, NativePcUpscaleInput};
+        use crate::ffx_card::{READ, WRITE, floats, halves};
+        use windows::Win32::Graphics::Dxgi::Common::*;
+        super::PLANES_AS_CAMERA.set(as_camera);
+        let config = NativePcUpscaleConfig {
+            max_render: RENDER,
+            display: DISPLAY,
+            depth_inverted: true,
+            depth_infinite: false,
+            hdr: true,
+            motion_vectors_at_display: false,
+            motion_vectors_jittered: false,
+            dynamic_resolution: false,
+            exposure: Exposure::Automatic,
+        };
+        crate::ffx_card::PINNED.set(version);
+        let mut backend = FsrNativeBackend::new(&card.device, &card.queue, config).unwrap();
+        crate::ffx_card::PINNED.set(None);
+        assert!(version.is_none_or(|v| backend.version().unwrap().starts_with(v)));
+        let formats = [DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R16G16_FLOAT];
+        let [color, depth, vectors] = formats.map(|format| card.texture(RENDER, format, READ));
+        let output = card.texture(DISPLAY, DXGI_FORMAT_R16G16B16A16_FLOAT, WRITE);
+        let mut shown = Vec::new();
+        for (frame, rendered) in frames.enumerate() {
+            // The jitter moves the picture by itself in pixels, down and to the right.
+            let [jx, jy] = rendered.jitter;
+            let texels: Vec<_> = (0..RENDER[1])
+                .flat_map(|y| (0..RENDER[0]).map(move |x| (x as f32 + 0.5 - jx, y as f32 + 0.5 - jy)))
+                .map(|(x, y)| (rendered.at)(x, y))
+                .collect();
+            card.fill(&color, READ, &halves(texels.iter().flat_map(|(c, _)| [c[0], c[1], c[2], 1.0])));
+            card.fill(&depth, READ, &floats(texels.iter().map(|(_, metres)| {
+                let [near, far] = PLANES;
+                near * (far - metres) / (metres * (far - near))
+            })));
+            card.fill(&vectors, READ, &halves(texels.iter().flat_map(|_| [rendered.motion, 0.0])));
+            let descs = [&color, &depth, &vectors, &output].map(|t| unsafe { t.GetDesc() });
+            let view = |i: usize| NativePcTexture {
+                resource: [&color, &depth, &vectors, &output][i],
+                desc: &descs[i],
+                state: if i == 3 { WRITE } else { READ },
+                format: descs[i].Format,
+            };
+            let input = NativePcUpscaleInput {
+                color: view(0),
+                depth: view(1),
+                motion_vectors: view(2),
+                exposure: None,
+                output: view(3),
+                render: RENDER,
+                display: DISPLAY,
+                jitter_px: rendered.jitter,
+                motion_vector_scale_px: [1.0; 2],
+                near: PLANES[0],
+                far: PLANES[1],
+                vfov_rad: 0.9,
+                depth_inverted: true,
+                hdr: true,
+                pre_exposure: 1.0,
+                reset: frame == 0,
+                frame_time_ms: 25.0,
+                sharpness: 0.0,
+                meters: 1.0,
+                flags: 0,
+            };
+            card.run(|list| unsafe { backend.evaluate(list, &input) }).unwrap();
+            if frame >= kept {
+                shown.push(card.read(&output, WRITE));
+            }
+        }
+        shown
+    }
+
+    /// FSR takes the near and the far plane in either order: both its versions give the same picture to the bit.
+    #[test]
+    #[ignore = "needs AMD's runtime in LARP_FSR_PATH"]
+    fn the_order_of_the_planes_changes_no_texel_on_the_card() {
+        use crate::ffx_card::noise;
+        let card = crate::ffx_card::Card::new();
+        let scenes: Vec<_> = (0..8u32)
+            .map(|frame| {
+                move |x: f32, y: f32| {
+                    let across = x + 3.0 * frame as f32;
+                    let pole = across.rem_euclid(90.0) < 12.0;
+                    let v = noise(across.max(0.0) as u32 / 2, y.max(0.0) as u32 / 2, 7) * if pole { 6.0 } else { 0.6 };
+                    ([v, v * 0.7, v * 0.4], if pole { 4.0 } else { 20.0 + 3.0 * (RENDER[1] as f32 - y) })
+                }
+            })
+            .collect();
+        for version in ["4.", "3."] {
+            let [hardware, camera] = [false, true].map(|order| {
+                let frames = scenes.iter().enumerate().map(|(i, at)| Rendered { at, motion: 3.0, jitter: crate::upscaler::jitter(i as u32, 18) });
+                upscaled(&card, order, Some(version), frames, 7)
+            });
+            assert!(hardware[0].iter().any(|&b| b != 0));
+            assert!(hardware == camera, "FSR {version}");
+        }
+    }
+
+    /// A still picture of fine detail, so its error against the picture itself is the jitter's.
+    #[test]
+    #[ignore = "needs AMD's runtime in LARP_FSR_PATH"]
+    fn the_jitter_s_sign_and_sequence_on_the_card() {
+        use crate::upscaler::{endless_jitter, jitter};
+        let card = crate::ffx_card::Card::new();
+        let still = |x: f32, y: f32| {
+            let [u, v] = [x / RENDER[0] as f32 - 0.5, y / RENDER[1] as f32 - 0.5];
+            let rings = 0.5 + 0.5 * (260.0 * (u * u + v * v)).sin();
+            let lines = if (x * 0.94 + y * 0.34).rem_euclid(3.7) < 0.9 { 1.0 } else { 0.1 };
+            let c = if u < 0.0 { rings } else { lines };
+            ([c, c, c], 10.0)
+        };
+        let ratio = RENDER[0] as f32 / DISPLAY[0] as f32;
+        let truth: Vec<f32> = (0..DISPLAY[1])
+            .flat_map(|y| (0..DISPLAY[0]).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let taps = (0..16).map(|i| still((x as f32 + (i % 4) as f32 / 4.0 + 0.125) * ratio, (y as f32 + (i / 4) as f32 / 4.0 + 0.125) * ratio).0[0]);
+                taps.sum::<f32>() / 16.0
+            })
+            .collect();
+        const PHASES: u32 = 18;
+        let decibels = |version, sequence: fn(u32) -> [f32; 2], told: f32| {
+            super::JITTER_TOLD.set(told);
+            let frames = (0..36).map(|i| Rendered { at: &still, motion: 0.0, jitter: sequence(i % PHASES) });
+            let shown = upscaled(&card, false, Some(version), frames, 32);
+            super::JITTER_TOLD.set(1.0);
+            let error = |texels: &Vec<u8>| {
+                let reds = crate::ffx_card::of_halves(texels).into_iter().step_by(4);
+                reds.zip(&truth).map(|(a, b)| f64::from(a - b).powi(2)).sum::<f64>() / truth.len() as f64
+            };
+            -10.0 * (shown.iter().map(error).sum::<f64>() / shown.len() as f64).log10()
+        };
+        for version in ["4.", "3."] {
+            let title = decibels(version, endless_jitter, 1.0);
+            let [amd, still, other_sign] =
+                [(|i| jitter(i, PHASES)) as fn(u32) -> _, |_| [0.0; 2], endless_jitter].into_iter().zip([1.0, 1.0, -1.0])
+                    .map(|(sequence, told)| decibels(version, sequence, told)).collect::<Vec<_>>().try_into().unwrap();
+            eprintln!("FSR {version} the title's {title:.2} dB, AMD's sequence {amd:.2}, no jitter {still:.2}, the other sign {other_sign:.2}");
+            assert!((title - amd).abs() < 0.5 && title > still + 2.0 && title > other_sign + 3.0);
+        }
+    }
 }

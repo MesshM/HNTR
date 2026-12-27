@@ -62,6 +62,7 @@ export const textos: Record<string, [string, string?]> = {
   pad_chord: ['Abrir el menú con el mando'],
   enabled: ['Logros'],
   rt_gi_ultra: ['Iluminación global Ultra con rayos', 'Gasta mucha gráfica y memoria de vídeo.'],
+  ray_regeneration: ['FSR Ray Regeneration (AMD)', 'Reflejos más limpios con la IA de AMD. Traza más rayos y baja los FPS. Necesita la RX 9000 y su DLL.'],
   frame_warp_with_fg: ['Frame Warp con generación de cuadros'],
   first_person_fov: ['Campo de visión en primera persona', '0 usa el del juego.'],
   weather_fix: ['Corrección del clima'],

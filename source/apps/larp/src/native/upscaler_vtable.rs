@@ -394,6 +394,7 @@ unsafe extern "system" fn jitter(this: *mut Object) {
         (*this).jitter_x[viewport] = x;
         (*this).jitter_y[viewport] = y;
         super::pt_frontdoor::note_jitter(viewport,[-x,-y],(*this).depth_inverted!=0);
+        larp_gpu::denoiser::note_jitter(viewport, [-x, -y]);
         title!(0x6e3250, fn(*mut Object, *const [f32; 2]))(this, &clip_jitter([x, y]));
     }
 }
