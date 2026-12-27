@@ -111,6 +111,13 @@ fn texels() -> impl Iterator<Item = (u32, u32)> {
     (0..SIZE[1]).flat_map(|y| (0..SIZE[0]).map(move |x| (x, y)))
 }
 
+/// Texels of the sky that the title says have a ray, and the light of it: nothing to denoise.
+fn unseen(x: u32, y: u32) -> bool {
+    x < 16 && y < 16
+}
+
+const UNSEEN: [f32; 3] = [0.5, 0.25, 0.75];
+
 struct Scene {
     reflections: ID3D12Resource,
     metres: ID3D12Resource,
@@ -143,6 +150,9 @@ impl Scene {
         let words = |words: Vec<u32>| words.into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>();
         card.fill(&self.reflections, WRITE, &words(texels().zip(&sites).map(|((x, y), site)| {
             let ray = -(1.0 - 0.9999 * noise(x, y, 91 + frame)).ln();
+            if unseen(x, y) {
+                return pack(UNSEEN);
+            }
             site.as_ref().map_or(0, |site| pack(light(site).map(|c| c * ray)))
         }).collect()));
         card.fill(&self.metres, READ, &words(sites.iter().map(|site| site.as_ref().map_or(0, |site| site.hit.to_bits())).collect()));
@@ -150,7 +160,7 @@ impl Scene {
         card.fill(&self.depth, READ, &floats(sites.iter().map(|site| site.as_ref().map_or(0.0, |site| raw(site.metres) as f32))));
         let normals = sites.iter().flat_map(|site| title_normal(site.as_ref().map_or([0.0, 0.0, 1.0], |site| site.normal), ROUGH.get()));
         card.fill(&self.normal, READ, &normals.collect::<Vec<_>>());
-        card.fill(&self.stencil, READ, &sites.iter().flat_map(|site| [0, u8::from(site.is_some())]).collect::<Vec<_>>());
+        card.fill(&self.stencil, READ, &texels().zip(&sites).flat_map(|((x, y), site)| [0, u8::from(site.is_some() || unseen(x, y))]).collect::<Vec<_>>());
         card.fill(&self.specular, READ, &sites.iter().flat_map(|_| [140, 140, 140, 255]).collect::<Vec<_>>());
         card.fill(&self.vectors, READ, &halves(texels().zip(&sites).flat_map(|((x, y), site)| {
             let Some(site) = site.as_ref().filter(|site| !site.car && frame != 0) else { return [0.0; 2] };
@@ -182,8 +192,11 @@ impl Scene {
         let words = card.read(&self.reflections, WRITE);
         let mut sums = [(0.0, 0u32); 2];
         for ((x, y), word) in texels().zip(words.chunks_exact(4)) {
-            let Some(site) = site(&view, x, y).filter(|site| site.metres < FARTHEST.get()) else { continue };
             let got = unpack(u32::from_le_bytes(word.try_into().unwrap()));
+            if unseen(x, y) {
+                assert!(got.iter().zip(UNSEEN).all(|(a, b)| (a - b).abs() < 0.01), "a ray with no depth keeps its light: {got:?}");
+            }
+            let Some(site) = site(&view, x, y).filter(|site| site.metres < FARTHEST.get()) else { continue };
             let (sum, count) = &mut sums[usize::from(site.car)];
             *sum += got.iter().zip(light(&site)).map(|(a, b)| f64::from(a - b).powi(2)).sum::<f64>() / 3.0;
             *count += 1;
@@ -208,7 +221,7 @@ fn denoised(card: &Card, scene: &Scene, side: f32, change: Change) -> [[f64; 2];
         let earlier = (frame != 0).then(|| camera(frame - 1));
         let cameras = Cameras { now: camera(frame), earlier, jitter: [0.0; 2] };
         let heap = Heap::new(&card.device).unwrap();
-        card.run(|cmd| unsafe { denoiser.record(cmd, &heap, &scene.inputs(), &cameras) }).unwrap();
+        card.run(|cmd| unsafe { denoiser.record(cmd, &heap, &scene.inputs(), &cameras, u64::from(frame)) }).unwrap();
     }
     CHANGED.set(Box::new(|_| {}));
     [before, scene.error(card, FRAMES - 1)]
@@ -331,7 +344,7 @@ fn amd_s_debug_view_on_the_card() {
             scene.fill(&card, frame);
             let cameras = Cameras { now: camera(frame), earlier: (frame != 0).then(|| camera(frame - 1)), jitter: [0.0; 2] };
             let heap = Heap::new(&card.device).unwrap();
-            card.run(|cmd| unsafe { denoiser.record(cmd, &heap, &scene.inputs(), &cameras) }).unwrap();
+            card.run(|cmd| unsafe { denoiser.record(cmd, &heap, &scene.inputs(), &cameras, u64::from(frame)) }).unwrap();
         }
         let texels = card.read(denoiser.textures.debug.as_ref().unwrap(), WRITE);
         std::fs::write(std::path::Path::new(&out).join(format!("{name}.raw")), texels).unwrap();

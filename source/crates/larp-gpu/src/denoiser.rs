@@ -186,7 +186,7 @@ fn debug_view() -> Option<Shown> {
 
 static BROKEN: AtomicBool = AtomicBool::new(false);
 static DENOISED: AtomicU64 = AtomicU64::new(0);
-static LATE: AtomicU64 = AtomicU64::new(0);
+static MISSED: AtomicU64 = AtomicU64::new(0);
 
 /// Gives up for the rest of the run: the title denoises from its next reflections on, and its next
 /// frame reset takes back the rays that were asked for this.
@@ -196,6 +196,19 @@ pub fn give_up(why: std::fmt::Arguments<'_>) {
         eprintln!("ray regeneration given up: {why}");
         tracing::warn!("ray regeneration: not used, the title's own reflection denoiser goes on: {why}");
         crate::upscaler::control::request_pt_reset();
+    }
+}
+
+/// A frame whose rays the title was told not to denoise and that could not be denoised here either: it
+/// is lit with them as they came. A few in a run are not seen; many are worse than the title's own.
+pub(crate) fn missed(why: &'static str) {
+    const MOST: u64 = 40;
+    let count = MISSED.fetch_add(1, Relaxed) + 1;
+    if count <= 3 {
+        tracing::warn!(why, "ray regeneration: a frame's reflections are left as they were traced (said 3 times at most)");
+    }
+    if count >= MOST {
+        give_up(format_args!("{count} frames could not be denoised; the last: {why}"));
     }
 }
 
@@ -237,7 +250,7 @@ pub fn report_exit() {
     if requested() {
         tracing::info!(
             denoised = DENOISED.load(Relaxed),
-            late = LATE.load(Relaxed),
+            missed = MISSED.load(Relaxed),
             gave_up = BROKEN.load(Relaxed),
             "ray regeneration: frames denoised in this run"
         );
@@ -488,7 +501,11 @@ fn settled() -> D3D12_RESOURCE_BARRIER {
 struct Running {
     context: ffx::Context,
     frame: u32,
-    gap: bool,
+    /// The turn of the last frame recorded whole: history goes on only into the one after it.
+    last: Option<u64>,
+    /// What the context was made from, which the runtime may look at until it is destroyed
+    /// (`ffx_api.h`, `ffxCreateContext`).
+    _made_from: Box<(Create, ffx::BackendDx12)>,
 }
 // SAFETY: the runtime's handle, used under its lock.
 unsafe impl Send for Running {}
@@ -646,18 +663,19 @@ impl Denoiser {
             debug: if debugging { Some(texture(device, size.map(|n| 2 * n), COLOUR, WRITE)?) } else { None },
         };
         let flags = if debugging { ENABLE_DEBUGGING } else { 0 } | if validation { ENABLE_VALIDATION } else { 0 };
-        let mut backend = ffx::backend_for_device(device);
-        let mut create = Create {
-            header: Header { kind: CREATE, next: &mut backend.header },
+        let create = Create {
+            header: Header::new(CREATE),
             version: HEADERS_VERSION,
             max_render: size,
             signals: SIGNAL_INDIRECT_SPECULAR,
             checkerboard_signals: 0,
             flags,
         };
+        let mut made_from = Box::new((create, ffx::backend_for_device(device)));
+        made_from.0.header.next = &raw mut made_from.1.header;
         let mut context: ffx::Context = std::ptr::null_mut();
         // SAFETY: a chain of descriptions that live until the call returns; no allocation callbacks.
-        let result = unsafe { (api.create)(&mut context, &mut create.header, std::ptr::null()) };
+        let result = unsafe { (api.create)(&mut context, &mut made_from.0.header, std::ptr::null()) };
         if result != ffx::OK || context.is_null() {
             return Err(format!("AMD's runtime did not make the denoiser (FidelityFX {result}; it offers {offered:?})"));
         }
@@ -684,7 +702,7 @@ impl Denoiser {
             device: device.clone(),
             passes,
             textures,
-            running: Mutex::new(Running { context, frame: 0, gap: true }),
+            running: Mutex::new(Running { context, frame: 0, last: None, _made_from: made_from }),
             order: Arc::default(),
             side: RIGHT_HANDED,
         };
@@ -698,15 +716,21 @@ impl Denoiser {
     /// `inputs` are live, of this denoiser's size and in the states [`Inputs`] names; `cmd` is an open
     /// graphics list whose heaps, root signature and pipeline are set again after the call, and `heap`
     /// and this denoiser live until it has run, also after an error.
-    unsafe fn record(&self, cmd: &ID3D12GraphicsCommandList, heap: &Heap, inputs: &Inputs<'_>, cameras: &Cameras) -> Result<(), String> {
+    unsafe fn record(
+        &self,
+        cmd: &ID3D12GraphicsCommandList,
+        heap: &Heap,
+        inputs: &Inputs<'_>,
+        cameras: &Cameras,
+        turn: u64,
+    ) -> Result<(), String> {
         let api = ffx::api(ffx::Library::Amd).ok_or("no FidelityFX runtime")?;
         let mut running = held(&self.running);
         let t = &self.textures;
         let frame = running.frame;
         let [now, earlier] = [frame, frame + 1].map(|n| &t.depth[n as usize % 2]);
-        let reset = running.gap || cameras.earlier.is_none();
-        // Any way out of here but the last leaves a gap.
-        running.gap = true;
+        let follows = running.last.take().is_some_and(|last| last + 1 == turn);
+        let reset = !follows || cameras.earlier.is_none();
         running.frame = frame.wrapping_add(1);
         let constants = Constants::new(self.size, self.side, &Cameras { earlier: cameras.earlier.filter(|_| !reset), ..*cameras }, inputs);
         let groups = self.size.map(|n| n.div_ceil(8));
@@ -813,7 +837,7 @@ impl Denoiser {
             cmd.Dispatch(groups[0], groups[1], 1);
             cmd.ResourceBarrier(&[transition(&t.denoised, READ, WRITE), settled()]);
         }
-        running.gap = false;
+        running.last = Some(turn);
         Ok(())
     }
 
@@ -846,6 +870,11 @@ enum Making {
 
 static MAKING: Mutex<Making> = Mutex::new(Making::Nothing);
 
+/// Begins the denoiser for `size` if there is none, with the passes of the resolve before it.
+pub(crate) fn warm(size: [u32; 2]) {
+    let _ = made_for(size);
+}
+
 /// The denoiser for `size`; while none is made one is being made aside, and the title denoises.
 fn made_for(size: [u32; 2]) -> Option<Arc<Denoiser>> {
     if !denoising() || ffx::device_removed() {
@@ -864,7 +893,11 @@ fn made_for(size: [u32; 2]) -> Option<Arc<Denoiser>> {
     let spawned = std::thread::Builder::new().name("larp-ray-regeneration".into()).spawn(move || {
         // The resolve before it and the history's clearing are made here too.
         crate::rrdecode::frontdoor::prewarm_pipelines(&device);
-        let made = Denoiser::new(&device, size);
+        let made = if crate::rrdecode::frontdoor::pipelines_made() {
+            Denoiser::new(&device, size)
+        } else {
+            Err("the passes that resolve the rays could not be made".to_owned())
+        };
         let mut making = held(&MAKING);
         *making = match made {
             Ok(denoiser) => Making::Made(Arc::new(denoiser)),
@@ -889,10 +922,21 @@ struct Last {
 
 static LAST: Mutex<Option<Last>> = Mutex::new(None);
 
-/// History starts anew at the next frame: the title denoised one itself, or cleared it.
-pub(crate) fn forget() {
-    if requested() {
-        held(&LAST).take();
+/// History starts anew at the next frame: the title denoised one itself, cleared its own or made its
+/// textures again. After giving up, what AMD's took of the card goes back too.
+pub fn forget() {
+    if !requested() {
+        return;
+    }
+    held(&LAST).take();
+    if BROKEN.load(Relaxed) {
+        let made = {
+            let mut making = held(&MAKING);
+            if matches!(*making, Making::Made(_)) { Some(std::mem::replace(&mut *making, Making::Nothing)) } else { None }
+        };
+        if let Some(Making::Made(denoiser)) = made {
+            crate::host::retire(denoiser);
+        }
     }
 }
 
@@ -901,16 +945,6 @@ pub(crate) struct Job {
     denoiser: Arc<Denoiser>,
     cameras: Cameras,
     turn: Turn,
-    recorded: bool,
-}
-
-impl Drop for Job {
-    /// Recorded or not, it was the frame the next one comes after; [`Denoiser::record`] says it was.
-    fn drop(&mut self) {
-        if !self.recorded {
-            held(&self.denoiser.running).gap = true;
-        }
-    }
 }
 
 /// Takes a frame of the title's for the denoiser, on the thread that records it; None: the title
@@ -925,7 +959,7 @@ pub(crate) fn take(size: [u32; 2], view: View, jitter: [f32; 2]) -> Option<Job> 
         .map(|last| last.view)
         .filter(|earlier| view.continues(earlier));
     let turn = denoiser.order.turn();
-    Some(Job { denoiser, cameras: Cameras { now: view, earlier, jitter }, turn, recorded: false })
+    Some(Job { denoiser, cameras: Cameras { now: view, earlier, jitter }, turn })
 }
 
 impl Job {
@@ -933,17 +967,19 @@ impl Job {
     ///
     /// # Safety
     /// As [`Denoiser::record`].
-    pub(crate) unsafe fn record(mut self, cmd: &ID3D12GraphicsCommandList, inputs: &Inputs<'_>) -> Option<Box<dyn std::any::Any + Send>> {
+    pub(crate) unsafe fn record(self, cmd: &ID3D12GraphicsCommandList, inputs: &Inputs<'_>) -> Option<Box<dyn std::any::Any + Send>> {
         if !self.turn.comes(Duration::from_millis(250)) {
-            // The frame is lit with its rays as they came, once; history then starts anew.
-            LATE.fetch_add(1, Relaxed);
+            missed("its list was translated too late");
+            return None;
+        }
+        // One before it may have been the last.
+        if !denoising() {
             return None;
         }
         let heap = Heap::new(&self.denoiser.device).inspect_err(|why| give_up(format_args!("{why}"))).ok()?;
         // SAFETY: the caller's.
-        match unsafe { self.denoiser.record(cmd, &heap, inputs, &self.cameras) } {
+        match unsafe { self.denoiser.record(cmd, &heap, inputs, &self.cameras, self.turn.at) } {
             Ok(()) => {
-                self.recorded = true;
                 DENOISED.fetch_add(1, Relaxed);
             }
             Err(why) => give_up(format_args!("{why}")),

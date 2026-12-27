@@ -113,9 +113,11 @@ void prepare(uint3 id : SV_DispatchThreadID) {
     float raw = depth_in[p];
     float z = metres_at(raw);
     uint2 stencil = stencil_in[p];
-    bool traced = z > 0.0 && ray_traced(stencil);
+    // Without a depth it goes through the denoiser as it is.
+    bool lit = ray_traced(stencil);
+    bool traced = z > 0.0 && lit;
 
-    float3 radiance = traced ? unpack_rgb(reflections[p]) : 0.0;
+    float3 radiance = lit ? unpack_rgb(reflections[p]) : 0.0;
     float hit = asfloat(metres_in[p]);
     signal_out[p] = float4(radiance, traced && isfinite(hit) && hit > 0.0 ? min(hit, 65504.0) : 65504.0);
     if (!(z > 0.0)) {

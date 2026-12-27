@@ -1624,15 +1624,17 @@ impl Denoise {
             let (surface, format) = &reads[i];
             surface.as_ref().map(|s| Seen { texture: s.texture(), format: *format, plane })
         };
-        // A depth the list cannot read leaves the frame resolved and not denoised, as the resolve does.
-        let (depth, normal) = (scene(DEPTH_READ, 0)?, scene(NORMAL_READ, 0)?);
+        let (Some(depth), Some(normal), Some(stencil)) = (scene(DEPTH_READ, 0), scene(NORMAL_READ, 0), scene(STENCIL_READ, 1)) else {
+            crate::denoiser::missed("the list cannot say the layout of the scene's depth, normals or stencil");
+            return None;
+        };
         let [specular, coat, vectors] = formats;
         let inputs = Inputs {
             reflections: reflections.texture(),
             metres: Seen::new(&capture.texture, DXGI_FORMAT_R32_UINT),
             depth,
             normal,
-            stencil: scene(STENCIL_READ, 1),
+            stencil: Some(stencil),
             specular: specular.map(|format| Seen::new(self.specular.texture(), format)),
             coat: self.coat.as_ref().zip(coat).map(|(coat, format)| Seen::new(coat.texture(), format)),
             vectors: vectors.map(|format| Seen::new(self.vectors.texture(), format)),
@@ -1731,7 +1733,7 @@ pub fn opaque_cut_active() -> bool {
     GEOMETRY.get().is_some()
         && crate::denoiser::ready()
         && !crate::rrhit::hashed_prepass_fell_back()
-        && PIPELINES.get().is_some_and(|passes| passes.iter().all(Result::is_ok))
+        && pipelines_made()
 }
 
 
@@ -1746,6 +1748,10 @@ pub(crate) fn prewarm_pipelines(device: &ID3D12Device) {
                 )
         })
     });
+}
+
+pub(crate) fn pipelines_made() -> bool {
+    PIPELINES.get().is_some_and(|passes| passes.iter().all(Result::is_ok))
 }
 
 fn pipeline(reset: bool) -> ResultOf<&'static Pass> {
@@ -2576,16 +2582,26 @@ static UNMADE_PREVIOUS_HISTORIES: AtomicU64 = AtomicU64::new(0);
 
 fn resolve(command: usize, r: OpaqueResolve) -> ResultOf<()> {
     let device = &crate::host::host().ok_or(Retry("no device"))?.device;
-    pipeline(true)?;
     let rate = stride(r.size, r.grid).ok_or(Retry("unknown reflection rectangle"))?;
     if grid_changed(r.size, rate) {
         tracing::info!(size = ?r.size, grid = ?r.grid, rate, "RR front door: opaque reflection grid");
     }
+    if rate != 1 {
+        return Err(Retry("the reflections are not traced at full resolution"));
+    }
+    if crate::rrhit::hashed_prepass_fell_back() {
+        crate::denoiser::give_up(format_args!("the rays run on the title's own noise, which its denoiser is made for"));
+        return Err(RecordError::Permanent("the rays run on the title's own noise"));
+    }
+    // Asked for whatever is missing below: it is what makes the passes too. [`Denoise::take`] refuses
+    // the frame while it is being made.
+    crate::denoiser::warm(r.size);
     let [rgb, distance, owner, vector, exp, previous] = Surface::get_many(r.reads);
     if previous.is_none() {
         UNMADE_PREVIOUS_HISTORIES.fetch_add(1, Relaxed);
         return Err(PREVIOUS_HISTORY_NOT_MADE);
     }
+    pipeline(true)?;
     let [mirror, current] = Surface::make_many(r.writes);
     let uint = DXGI_FORMAT_R32_UINT;
     let half4 = DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -2593,9 +2609,6 @@ fn resolve(command: usize, r: OpaqueResolve) -> ResultOf<()> {
     let write = |s, extent, fmt| surface(s, extent, fmt, true).map(|s| (Some(s), fmt));
     let exp = exp.and_then(exposure).ok_or(Retry("missing reflection exposure texture"))?;
     let exp_format = exp.desc().Format;
-    if rate != 1 {
-        return Err(Retry("the reflections are not traced at full resolution"));
-    }
     let ([depth, normal, stencil], camera_words, scene, view) =
         geometry_reads(command, r.size).ok_or(Retry("no scene surfaces for the reflections"))?;
     let reads = [
@@ -3897,6 +3910,26 @@ mod tests {
         list.close();
         host.execute(&[&list]);
         unsafe { host.device.GetDeviceRemovedReason() }.expect("device removed");
+    }
+
+    /// Nothing else makes the passes or the denoiser: the title's first reflections ask for them.
+    #[test]
+    #[ignore = "needs AMD's runtime in LARP_FSR_PATH and LARP_RAY_REGENERATION=1"]
+    fn the_first_resolves_have_the_denoiser_made_and_then_go_on_on_the_card() {
+        assert!(crate::denoiser::requested() && !crate::denoiser::ready() && !pipelines_made());
+        let reason = |grid| {
+            let reads = OpaqueResolve { size: [320, 180], grid, reads: [0; 6], writes: [0; 2] };
+            resolve(0, reads).unwrap_err().reason()
+        };
+        assert_eq!(reason([160, 90]), "the reflections are not traced at full resolution");
+        assert!(!pipelines_made());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !crate::denoiser::ready() {
+            assert_eq!(reason([320, 180]), PREVIOUS_HISTORY_NOT_MADE.reason());
+            assert!(crate::denoiser::denoising() && std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(pipelines_made());
     }
 
     /// The part of [`enqueue`] that is the denoiser's, on the engine's own lists and textures: each

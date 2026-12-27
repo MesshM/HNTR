@@ -14,7 +14,7 @@ use std::cell::Cell;
 use std::sync::Mutex;
 use std::sync::atomic::{
     AtomicBool, AtomicUsize,
-    Ordering::{Acquire, Release},
+    Ordering::{AcqRel, Acquire, Release},
 };
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
@@ -98,6 +98,7 @@ unsafe fn refresh() -> bool {
 }
 
 unsafe extern "system" fn create(arg: usize) {
+    made_again();
     unsafe {
         context_call(0x5706610, arg);
         refresh();
@@ -106,6 +107,7 @@ unsafe extern "system" fn create(arg: usize) {
 }
 
 unsafe extern "system" fn destroy() {
+    made_again();
     rr::clear_front_door_guides();
     rr::clear_captures();
     unsafe { super::pt_frontdoor::destroy_targets(); call(0x355cbe0) };
@@ -408,9 +410,21 @@ unsafe fn clear(ctx: usize, [current, previous]: [usize; 2]) -> Result<(), &'sta
 /// The title's histories hold what AMD's denoiser left.
 static LEFT_BY_AMD: AtomicBool = AtomicBool::new(false);
 
+/// The context, the histories and the title's textures' generation of a frame of ours.
+type Taken = (usize, [usize; 2], usize);
+
+/// How many times the title has made or dropped its targets.
+static GENERATION: AtomicUsize = AtomicUsize::new(0);
+
 thread_local! {
-    /// The context and the histories of the frame whose other two filters are left out.
-    static TAKEN: Cell<Option<(usize, [usize; 2])>> = const { Cell::new(None) };
+    /// The frame whose other two filters are left out.
+    static TAKEN: Cell<Option<Taken>> = const { Cell::new(None) };
+}
+
+/// The title's targets are other ones from here on: no frame of before says anything of the next.
+fn made_again() {
+    GENERATION.fetch_add(1, AcqRel);
+    denoiser::forget();
 }
 
 /// Says each reason once.
@@ -426,6 +440,7 @@ fn say(why: &'static str) {
 unsafe extern "system" fn spatial() {
     TAKEN.set(None);
     let left = LEFT_BY_AMD.load(Acquire);
+    let generation = GENERATION.load(Acquire);
     if (denoiser::denoising() || left)
         && let Ok(ctx) = opaque_layer().inspect_err(|why| say(why))
         && let Some(histories) = histories()
@@ -436,7 +451,7 @@ unsafe extern "system" fn spatial() {
                     static FIRST: std::sync::Once = std::sync::Once::new();
                     FIRST.call_once(|| tracing::info!("ray regeneration: AMD's denoiser has the opaque reflections"));
                     LEFT_BY_AMD.store(true, Release);
-                    TAKEN.set(Some((ctx, histories)));
+                    TAKEN.set(Some((ctx, histories, generation)));
                     return;
                 }
                 Err(why) => say(why),
@@ -453,8 +468,10 @@ unsafe extern "system" fn spatial() {
 }
 
 /// The frame that is being denoised is the one AMD's took.
-fn taken() -> Option<(usize, [usize; 2])> {
-    TAKEN.get().filter(|&(ctx, before)| opaque_layer() == Ok(ctx) && histories() == Some(before))
+fn taken() -> Option<Taken> {
+    TAKEN.get().filter(|&(ctx, before, generation)| {
+        opaque_layer() == Ok(ctx) && histories() == Some(before) && GENERATION.load(Acquire) == generation
+    })
 }
 
 unsafe extern "system" fn temporal() {
@@ -465,7 +482,7 @@ unsafe extern "system" fn temporal() {
 
 unsafe extern "system" fn blur() {
     let taken = taken();
-    if let Some((ctx, histories)) = taken {
+    if let Some((ctx, histories, _)) = taken {
         TAKEN.set(None);
         for view in histories {
             unsafe { transition(ctx, view, 0x103) };
