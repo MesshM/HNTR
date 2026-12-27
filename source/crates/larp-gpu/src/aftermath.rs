@@ -116,7 +116,7 @@ fn folder() -> Option<&'static PathBuf> {
     FOLDER
         .get_or_init(|| {
             let folder = std::env::var_os("LARP_AFTERMATH").filter(|v| !v.is_empty())?;
-            if crate::vulkan_host::on_vkd3d() {
+            if crate::host::on_wine() {
                 tracing::warn!("Aftermath (LARP_AFTERMATH): not under Wine; off");
                 return None;
             }

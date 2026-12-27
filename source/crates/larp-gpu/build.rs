@@ -6,33 +6,37 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    let mut build = cc::Build::new();
-    build
+    println!("cargo:rerun-if-env-changed=DXC");
+    let fixtures: [(&str, &[&str]); 2] = [("mesh_record", &["ms", "ps"]), ("mesh_inline_cbv", &["ms", "ps", "cs"])];
+    for (name, _) in fixtures {
+        println!("cargo:rerun-if-changed=tests/fixtures/mesh_multidraw/{name}.hlsl");
+    }
+    if let Some(dxc) = std::env::var_os("DXC") {
+        let dir = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        for (name, stage) in fixtures.iter().flat_map(|(name, stages)| stages.iter().map(move |stage| (name, stage))) {
+            let status = std::process::Command::new(&dxc)
+                .args(["-T", &format!("{stage}_6_6"), "-E", stage, "-Fo"])
+                .arg(dir.join(format!("{name}_{stage}.dxil")))
+                .arg(format!("tests/fixtures/mesh_multidraw/{name}.hlsl"))
+                .status().expect("compile mesh parity fixture");
+            assert!(status.success(), "mesh parity fixture failed to compile");
+        }
+        println!("cargo:rustc-cfg=mesh_record_fixture");
+    }
+    println!("cargo:rustc-check-cfg=cfg(mesh_record_fixture)");
+    println!("cargo:rustc-link-arg=/EXPORT:D3D12SDKVersion,DATA");
+    println!("cargo:rustc-link-arg=/EXPORT:D3D12SDKPath,DATA");
+    cc::Build::new()
         .cpp(true)
         .std("c++17")
-        // Avoid MSVC 17.10+ constexpr std::mutex ABI break (0xc0000005 in MSVCP140.dll!_Mtx_lock
-        // on machines with Visual C++ Redistributable < 14.40).
         .define("_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR", None)
         .include("d3d12ma")
         .file("d3d12ma/D3D12MemAlloc.cpp")
         .file("d3d12ma/shim.cpp")
-        .warnings(false);
-    // The shim catches what its counts throw (`d3d12ma/shim.cpp`); without
-    // `/EHsc` MSVC catches it but runs no destructor on the way, so a lock
-    // taken by a guard stays taken. GCC and Clang unwind by default.
-    // (LarpCity PR #5691.)
-    if build.get_compiler().is_like_msvc() {
-        build.flag("/EHsc");
-    }
-    build.compile("larp_d3d12ma");
-    // Keep MSVC's SEH in plain C, separate from the C++ shim's /EHsc.
-    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
-        && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64")
-    {
-        cc::Build::new().file("d3d12ma/seh_guard.c").compile("larp_seh_guard");
-    }
-    // MinGW needs libuuid.a for D3D12MA's IID_IUnknown (PR #356).
-    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu") {
-        println!("cargo:rustc-link-lib=uuid");
-    }
+        .warnings(false)
+        .compile("larp_d3d12ma");
+    cc::Build::new()
+        .file("d3d12ma/seh_guard.c")
+        .warnings(false)
+        .compile("larp_seh_guard");
 }

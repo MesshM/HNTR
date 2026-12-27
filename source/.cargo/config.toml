@@ -3,8 +3,3 @@
 # layer asks for none, and on Windows their set-up loads every module's
 # symbols through DbgHelp and changes `_NT_SYMBOL_PATH`.
 TRACY_CLIENT_SYS_CXXFLAGS = "-DTRACY_NO_CALLSTACK"
-
-# Translates thousands of programs in a check of the Vulkan experiment. Here and
-# not in Cargo.toml, which is part of the shader cache's identity.
-[profile.dev.package.larp-spirv]
-opt-level = 2

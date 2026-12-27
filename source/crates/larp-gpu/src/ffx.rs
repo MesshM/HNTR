@@ -1,7 +1,7 @@
 //! AMD's FidelityFX runtime on the host: the loader
 //! `amd_fidelityfx_loader_dx12.dll` and the effect libraries beside it
 //! (`amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll`),
-//! from the folder `LARP_FSR_PATH` names. FSR upscaling ([`crate::dlss`])
+//! from the folder `LARP_FSR_PATH` names. FSR upscaling ([`crate::fsr`])
 //! and FSR frame generation ([`crate::dlssfg`]) call it through [`api`].
 //!
 //! The runtime is loaded and called by function pointer, not linked:
@@ -11,10 +11,21 @@
 //! headed by its type and the next in the chain. The loader picks, for each
 //! effect, the newest version the device has (FSR 4 on the AMD cards that
 //! have it, else FSR 3.1); [`prepare`] says which versions it offers.
+//!
+//! A second runtime of the same API is DittoSR ([`Library::Ditto`]): one
+//! DLL, `amd_fidelityfx_dx12.dll` of its build, from the folder
+//! `LARP_DITTOSR_PATH` names, else `dittosr\` beside `larp.exe`. It answers
+//! the upscaler itself and, with `frame_gen=1` in the `dittosr.ini` beside
+//! it, frame generation with a context of its own (prepare and dispatch
+//! alone, as [`crate::fsrfg`] drives it). Without AMD's DLL beside it (as
+//! `amd_fidelityfx_dx12.orig.dll`) it is DittoSR alone. Its menu and its
+//! keys are left off in that ini (`menu_key=0`: no hook of the swap chain or
+//! the queues; `reload_key=0`, `toggle_key=0`: F9 and F10 are the layer's).
 
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
+use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_DESC, ID3D12Device, ID3D12Resource};
 use windows::core::Interface;
 
 /// `ffxReturnCode_t` values (`FfxApiReturnCodes`).
@@ -26,13 +37,23 @@ pub const PARAMETER: u32 = 6;
 /// Description types (`ffx_api.h`, `ffx_api_dx12.h`, `ffx_upscale.h`,
 /// `ffx_framegeneration.h`).
 pub const QUERY_GET_VERSIONS: u64 = 4;
+pub const OVERRIDE_VERSION: u64 = 5;
+
+/// `ffxOverrideVersion`: forces a FidelityFX provider version ID.
+#[repr(C)]
+pub struct OverrideVersion {
+    pub header: Header,
+    pub version_id: u64,
+}
 pub const QUERY_GET_PROVIDER_VERSION: u64 = 6;
 pub const CREATE_BACKEND_DX12: u64 = 0x0000_0002;
 pub const CREATE_UPSCALE: u64 = 0x0001_0000;
 pub const DISPATCH_UPSCALE: u64 = 0x0001_0001;
+pub const QUERY_UPSCALE_RENDER_RESOLUTION: u64 = 0x0001_0003;
 pub const QUERY_UPSCALE_JITTER_PHASE_COUNT: u64 = 0x0001_0004;
 pub const QUERY_UPSCALE_JITTER_OFFSET: u64 = 0x0001_0005;
 pub const QUERY_UPSCALE_GPU_MEMORY: u64 = 0x0001_0008;
+pub const QUERY_UPSCALE_GPU_MEMORY_V2: u64 = 0x0001_0009;
 pub const CREATE_UPSCALE_VERSION: u64 = 0x0001_000B;
 pub const CREATE_FRAMEGENERATION: u64 = 0x0002_0001;
 pub const CONFIGURE_FRAMEGENERATION: u64 = 0x0002_0002;
@@ -48,33 +69,6 @@ pub const CREATE_FRAMEGENERATION_VERSION: u64 = 0x0002_000E;
 pub const STATE_UNORDERED_ACCESS: u32 = 1 << 1;
 pub const STATE_COMPUTE_READ: u32 = 1 << 2;
 pub const STATE_PIXEL_COMPUTE_READ: u32 = (1 << 3) | (1 << 2);
-
-/// `FfxApiResourceState` bits as the legacy D3D12 states the runtime's
-/// barriers give them (`ffxGetDX12StateFromResourceState`). FSR historically
-/// uses the known bits. Optional inputs need a checked source layout.
-pub(crate) fn legacy_state(state: u32) -> u32 {
-    const MAP: [(u32, u32); 9] = [
-        (STATE_UNORDERED_ACCESS, 0x8),
-        (STATE_COMPUTE_READ, 0x40),
-        (1 << 3, 0x80),   // pixel read
-        (1 << 4, 0x800),  // copy source
-        (1 << 5, 0x400),  // copy destination
-        (1 << 6, 0x200),  // indirect argument
-        (1 << 8, 0x4),    // render target
-        (1 << 9, 0x10),   // depth attachment
-        (1 << 0, 0),      // common
-    ];
-    MAP.iter().filter(|(bit, _)| state & bit != 0).fold(0, |s, (_, legacy)| s | legacy)
-}
-
-/// A texture may combine read states, but a write layout stands alone.
-/// Neither an unsupported bit nor an empty state means COMMON (bit 0).
-pub(crate) fn texture_legacy_state(state: u32) -> Option<u32> {
-    const READS: u32 = STATE_PIXEL_COMPUTE_READ | (1 << 4);
-    const SINGLE: u32 = (1 << 0) | STATE_UNORDERED_ACCESS | (1 << 5) | (1 << 8) | (1 << 9);
-    let readable = state != 0 && state & !READS == 0;
-    (readable || (state.is_power_of_two() && state & SINGLE != 0)).then(|| legacy_state(state))
-}
 
 /// `FfxApiResourceDescription`.
 #[repr(C)]
@@ -159,14 +153,18 @@ pub fn surface_format(format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMA
 
 /// `ffxApiGetResourceDX12`: a texture of the host device in `state`, as a
 /// description names it.
-pub fn resource(texture: &windows::Win32::Graphics::Direct3D12::ID3D12Resource, state: u32) -> Resource {
+pub fn resource(texture: &ID3D12Resource, state: u32) -> Resource {
+    // SAFETY: a live resource.
+    let desc = unsafe { texture.GetDesc() };
+    resource_from_desc(texture, &desc, state)
+}
+
+pub(crate) fn resource_from_desc(texture: &ID3D12Resource, desc: &D3D12_RESOURCE_DESC, state: u32) -> Resource {
     use windows::Win32::Graphics::Direct3D12::{
         D3D12_RESOURCE_DIMENSION_TEXTURE1D, D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_DIMENSION_TEXTURE3D,
         D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
     };
     use windows::Win32::Graphics::Dxgi::Common::*;
-    // SAFETY: a live resource.
-    let desc = unsafe { texture.GetDesc() };
     /// `FfxApiResourceUsage`.
     const DEPTH_TARGET: u32 = 1 << 2;
     const STENCIL_TARGET: u32 = 1 << 5;
@@ -227,6 +225,63 @@ pub struct BackendDx12 {
     pub device: *mut c_void,
 }
 
+#[repr(C)]
+pub(crate) struct UpscaleRenderResolutionQuery {
+    pub header: Header,
+    pub display: [u32; 2],
+    pub quality: u32,
+    pub width: *mut u32,
+    pub height: *mut u32,
+}
+
+#[repr(C)]
+pub(crate) struct UpscaleJitterPhaseQuery {
+    pub header: Header,
+    pub render_width: u32,
+    pub display_width: u32,
+    pub count: *mut i32,
+}
+
+#[repr(C)]
+pub(crate) struct UpscaleJitterOffsetQuery {
+    pub header: Header,
+    pub index: i32,
+    pub phases: i32,
+    pub x: *mut f32,
+    pub y: *mut f32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct EffectMemoryUsage {
+    pub total: u64,
+    pub aliasable: u64,
+}
+
+#[repr(C)]
+pub(crate) struct UpscaleMemoryQuery {
+    pub header: Header,
+    pub usage: *mut EffectMemoryUsage,
+}
+
+#[repr(C)]
+pub(crate) struct UpscaleMemoryQueryV2 {
+    pub header: Header,
+    pub device: *mut c_void,
+    pub max_render: [u32; 2],
+    pub display: [u32; 2],
+    pub flags: u32,
+    pub usage: *mut EffectMemoryUsage,
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<UpscaleRenderResolutionQuery>() == 48);
+    assert!(std::mem::size_of::<UpscaleJitterPhaseQuery>() == 32);
+    assert!(std::mem::size_of::<UpscaleJitterOffsetQuery>() == 40);
+    assert!(std::mem::size_of::<UpscaleMemoryQuery>() == 24);
+    assert!(std::mem::size_of::<UpscaleMemoryQueryV2>() == 56);
+};
+
 /// `ffxQueryDescGetVersions`.
 #[repr(C)]
 struct GetVersions {
@@ -264,18 +319,37 @@ pub struct Api {
     pub dispatch: Dispatch,
 }
 
-static API: OnceLock<Api> = OnceLock::new();
+/// The FidelityFX runtimes the layer can load: AMD's, and DittoSR's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Library {
+    Amd,
+    Ditto,
+}
+
+impl Library {
+    fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The upscaler's name in lines and the menu.
+    pub fn name(self) -> &'static str {
+        match self {
+            Library::Amd => "FSR",
+            Library::Ditto => "DittoSR",
+        }
+    }
+}
+
+static API: [OnceLock<Result<Api, String>>; 2] = [const { OnceLock::new() }; 2];
 
 /// The runtime, once [`prepare`] loaded it.
-pub fn api() -> Option<&'static Api> {
-    API.get()
+pub fn api(library: Library) -> Option<&'static Api> {
+    API[library.index()].get()?.as_ref().ok()
 }
 
 /// Whether the host device is removed. The runtime is then not called: its
 /// frame generation makes objects of the device, which a removed device
-/// does not make, and calls them through the null it was given (an access
-/// violation reading 0 in `amd_fidelityfx_framegeneration_dx12.dll`, with
-/// `this` null, while the title's work had removed the device).
+/// does not make, and calls them through the null it was given.
 pub fn device_removed() -> bool {
     crate::descriptor::host::device_removed().is_some()
 }
@@ -283,7 +357,11 @@ pub fn device_removed() -> bool {
 /// A [`BackendDx12`] for the host device; `None` before the device is made.
 pub fn backend() -> Option<BackendDx12> {
     let host = crate::host::host()?;
-    Some(BackendDx12 { header: Header::new(CREATE_BACKEND_DX12), device: host.device.as_raw() })
+    Some(backend_for_device(&host.device))
+}
+
+pub(crate) fn backend_for_device(device: &ID3D12Device) -> BackendDx12 {
+    BackendDx12 { header: Header::new(CREATE_BACKEND_DX12), device: device.as_raw() }
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -301,21 +379,24 @@ fn export(module: usize, name: &std::ffi::CStr) -> Result<usize, String> {
 
 /// The versions the runtime offers on the host device for an effect,
 /// newest first as the runtime lists them: (id, name).
-pub fn versions(create_desc_type: u64) -> Vec<(u64, String)> {
-    let (Some(api), Some(host)) = (api(), crate::host::host()) else { return Vec::new() };
-    // Discovery enters the provider twice. Device loss can occur between queries.
-    if device_removed() { return Vec::new() }
+pub fn versions(library: Library, create_desc_type: u64) -> Vec<(u64, String)> {
+    let Some(host) = crate::host::host() else { return Vec::new() };
+    versions_for_device(library, create_desc_type, &host.device)
+}
+
+pub(crate) fn versions_for_device(library: Library, create_desc_type: u64, device: &ID3D12Device) -> Vec<(u64, String)> {
+    let Some(api) = api(library) else { return Vec::new() };
     let mut count = 0u64;
     let mut q = GetVersions {
         header: Header::new(QUERY_GET_VERSIONS),
         create_desc_type,
-        device: host.device.as_raw(),
+        device: device.as_raw(),
         count: &mut count,
         ids: std::ptr::null_mut(),
         names: std::ptr::null_mut(),
     };
     // SAFETY: the runtime's query with no context; it writes the count.
-    if unsafe { (api.query)(std::ptr::null_mut(), &mut q.header) } != OK || count == 0 || device_removed() {
+    if unsafe { (api.query)(std::ptr::null_mut(), &mut q.header) } != OK || count == 0 {
         return Vec::new();
     }
     let mut ids = vec![0u64; count as usize];
@@ -341,9 +422,27 @@ pub fn versions(create_desc_type: u64) -> Vec<(u64, String)> {
         .collect()
 }
 
+/// The providers to try making an effect with, in order: the one asked for
+/// (`None`: the runtime's own pick), then the runtime's pick, then each 3.x
+/// it offers (FSR 3.1 runs on every card: where a newer one is listed and
+/// then refused, the effect still comes up).
+pub(crate) fn attempts(offered: &[(u64, String)], asked: Option<u64>) -> Vec<Option<u64>> {
+    let mut order = vec![asked];
+    if asked.is_some() {
+        order.push(None);
+    }
+    order.extend(
+        offered
+            .iter()
+            .filter(|(id, name)| name.starts_with("3.") && asked != Some(*id))
+            .map(|(id, _)| Some(*id)),
+    );
+    order
+}
+
 /// The version a made context runs, as the runtime names it.
-pub fn provider(context: &mut Context) -> Option<String> {
-    let api = api()?;
+pub fn provider(library: Library, context: &mut Context) -> Option<String> {
+    let api = api(library)?;
     let mut q = ProviderVersion { header: Header::new(QUERY_GET_PROVIDER_VERSION), id: 0, name: std::ptr::null() };
     // SAFETY: a context the runtime made; it writes the name's pointer.
     if unsafe { (api.query)(context, &mut q.header) } != OK || q.name.is_null() {
@@ -353,49 +452,84 @@ pub fn provider(context: &mut Context) -> Option<String> {
     Some(unsafe { std::ffi::CStr::from_ptr(q.name.cast()) }.to_string_lossy().into_owned())
 }
 
-/// Loads the runtime from `LARP_FSR_PATH` once the host device is made.
-/// Ok: the line to print, with the versions offered on this device; Err:
-/// why FSR is not there. Calling again returns the first answer.
-pub fn prepare() -> Result<String, String> {
-    static ANSWER: OnceLock<Result<String, String>> = OnceLock::new();
-    ANSWER.get_or_init(load).clone()
+/// Loads a runtime once the host device is made: AMD's from
+/// `LARP_FSR_PATH`, DittoSR's from `LARP_DITTOSR_PATH` (else `dittosr\`
+/// beside `larp.exe`). Ok: the line to print, with the versions offered on
+/// this device; Err: why it is not there. Calling again returns the first
+/// answer.
+pub fn prepare(library: Library) -> Result<String, String> {
+    static ANSWER: [OnceLock<Result<String, String>>; 2] = [const { OnceLock::new() }; 2];
+    ANSWER[library.index()].get_or_init(|| load(library)).clone()
 }
 
-fn load() -> Result<String, String> {
-    let host = crate::host::host().ok_or("no host D3D12 device")?;
-    let folder = std::env::var("LARP_FSR_PATH")
-        .ok()
-        .filter(|p| !p.trim().is_empty())
-        .ok_or("LARP_FSR_PATH unset (the folder of amd_fidelityfx_loader_dx12.dll)")?;
-    let folder = folder.trim_end_matches(['\\', '/']);
-    // Over vkd3d-proton AMD's runtime for Vulkan first: it has FSR 4 there.
-    if crate::vulkan_host::on_vkd3d() && !crate::vendor::runs_under_wine() {
-        let path = format!(r"{folder}\{}", crate::ffxvk::LOADER);
-        match open(&path).and_then(|api| crate::ffxvk::bridge(&host.device, api)) {
-            Ok(api) => {
-                let _ = API.set(api);
-                if !versions(CREATE_UPSCALE).is_empty() {
-                    return Ok(offers(&path));
-                }
-                return Err(format!("the FidelityFX runtime for Vulkan offers no upscaler ({path})"));
+/// Resolves `<exe_dir>\<dir_name>` as a fallback folder beside `larp.exe`.
+fn beside_exe(dir_name: &str) -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("the executable's folder is not known ({e})"))?;
+    let beside = exe.parent().map(|d| d.join(dir_name)).ok_or("the executable has no folder")?;
+    Ok(beside.display().to_string())
+}
+
+/// The DLL to load for `library`, or why there is none to look for.
+fn library_path(library: Library) -> Result<String, String> {
+    let named = |var: &str| std::env::var(var).ok().filter(|p| !p.trim().is_empty());
+    match library {
+        Library::Amd => {
+            let folder = match named("LARP_FSR_PATH") {
+                Some(folder) => folder,
+                None => beside_exe("fsr")?,
+            };
+            let dll = format!(r"{}\amd_fidelityfx_loader_dx12.dll", folder.trim_end_matches(['\\', '/']));
+            if named("LARP_FSR_PATH").is_none() && !std::path::Path::new(&dll).is_file() {
+                return Err("LARP_FSR_PATH unset (and no fsr\\ folder beside the executable)".to_owned());
             }
-            Err(why) => tracing::warn!(why, "FSR for Vulkan is not used; the runtime for D3D12 takes its place, without FSR 4"),
+            Ok(dll)
+        }
+        Library::Ditto => {
+            let folder = match named("LARP_DITTOSR_PATH") {
+                Some(folder) => folder,
+                None => beside_exe("dittosr")?,
+            };
+            Ok(format!(r"{}\amd_fidelityfx_dx12.dll", folder.trim_end_matches(['\\', '/'])))
         }
     }
-    let path = format!(r"{folder}\amd_fidelityfx_loader_dx12.dll");
-    let _ = API.set(open(&path)?);
-    Ok(offers(&path))
 }
 
-/// The loader at `path` and its five calls.
-fn open(path: &str) -> Result<Api, String> {
+fn load(library: Library) -> Result<String, String> {
+    crate::host::host().ok_or("no host D3D12 device")?;
+    let path = library_path(library)?;
+    load_api(library)?;
+    let names = |kind| {
+        let v: Vec<String> = versions(library, kind).into_iter().map(|(_, name)| name).collect();
+        if v.is_empty() { "none".to_owned() } else { v.join(", ") }
+    };
+    let upscaler = names(CREATE_UPSCALE);
+    match library {
+        Library::Amd => {
+            let framegeneration = names(CREATE_FRAMEGENERATION);
+            Ok(format!("FidelityFX loader {path}; upscaler versions {upscaler}; frame generation versions {framegeneration}"))
+        }
+        Library::Ditto => Ok(format!("DittoSR {path}; upscaler versions {upscaler}")),
+    }
+}
+
+/// Loads the runtime without consulting the host device singleton.
+pub(crate) fn load_api(library: Library) -> Result<&'static Api, String> {
+    let loaded = API[library.index()].get_or_init(|| load_exports(library));
+    loaded.as_ref().map_err(Clone::clone)
+}
+
+fn load_exports(library: Library) -> Result<Api, String> {
     use windows_sys::Win32::System::LibraryLoader::{LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
-    let w = wide(path);
+    let path = library_path(library)?;
+    if !std::path::Path::new(&path).is_file() {
+        return Err(format!("no {path}"));
+    }
+    let w = wide(&path);
     // SAFETY: a terminated path. The altered search finds the effect
     // libraries the loader loads from its own folder.
     let module = unsafe { LoadLibraryExW(w.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
     if module.is_null() {
-        return Err(format!("no FidelityFX loader at {path}"));
+        return Err(format!("{path} could not be loaded"));
     }
     let module = module as usize;
     let (create, destroy, configure, query, dispatch) = (
@@ -406,7 +540,7 @@ fn open(path: &str) -> Result<Api, String> {
         export(module, c"ffxDispatch")?,
     );
     // SAFETY: the loader's exports, of these signatures (`ffx_api.h`).
-    Ok(unsafe {
+    let api = unsafe {
         Api {
             create: std::mem::transmute::<usize, Create>(create),
             destroy: std::mem::transmute::<usize, Destroy>(destroy),
@@ -414,15 +548,24 @@ fn open(path: &str) -> Result<Api, String> {
             query: std::mem::transmute::<usize, Query>(query),
             dispatch: std::mem::transmute::<usize, Dispatch>(dispatch),
         }
-    })
+    };
+    Ok(api)
 }
 
-fn offers(path: &str) -> String {
-    let names = |kind| {
-        let v: Vec<String> = versions(kind).into_iter().map(|(_, name)| name).collect();
-        if v.is_empty() { "none".to_owned() } else { v.join(", ") }
-    };
-    let upscaler = names(CREATE_UPSCALE);
-    let framegeneration = names(CREATE_FRAMEGENERATION);
-    format!("FidelityFX loader {path}; upscaler versions {upscaler}; frame generation versions {framegeneration}")
+#[cfg(test)]
+mod tests {
+    use super::attempts;
+
+    #[test]
+    fn attempts_falls_back_from_default_or_asked_to_3x_providers() {
+        let offered = vec![
+            (0x400, "4.0.2".to_owned()),
+            (0x314, "3.1.4".to_owned()),
+            (0x310, "3.1.0".to_owned()),
+        ];
+        assert_eq!(attempts(&offered, None), vec![None, Some(0x314), Some(0x310)]);
+        assert_eq!(attempts(&offered, Some(0x400)), vec![Some(0x400), None, Some(0x314), Some(0x310)]);
+        assert_eq!(attempts(&offered, Some(0x314)), vec![Some(0x314), None, Some(0x310)]);
+        assert_eq!(attempts(&[], None), vec![None]);
+    }
 }

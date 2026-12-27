@@ -24,3 +24,6 @@ node_modules/
 *.rpf
 *.vkr
 *.vkt
+
+# Restos generados del lanzador anterior (VODKA)
+/source/launcher/src-tauri/
