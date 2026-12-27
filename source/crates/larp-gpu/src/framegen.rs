@@ -1796,6 +1796,19 @@ struct Presenting {
 unsafe impl Send for Presenting {}
 
 static PRESENTING: Mutex<Option<Presenting>> = Mutex::new(None);
+
+/// Whether a picture Anti-Lag 2 is to mark still waits to be shown. A held
+/// lock counts as one: the pacer may be showing it.
+pub(crate) fn marked_pending() -> bool {
+    let presenting = match PRESENTING.try_lock() {
+        Ok(presenting) => presenting,
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return true,
+    };
+    presenting.as_ref().is_some_and(|p| {
+        p.waiting.iter().any(|w| p.batches[w.slot].as_ref().is_some_and(|batch| batch.marked))
+    })
+}
 /// Set when a native FG toggle-off drain timed out and kept `PRESENTING` alive
 /// so subsequent presents retry retirement without waiting for a resize.
 static PENDING_RETIRE: AtomicBool = AtomicBool::new(false);
