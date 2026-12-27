@@ -36,10 +36,12 @@ pub use switches::{
     uncapped_lights_enabled,
 };
 pub(crate) use switches::bindless_hit_scene_needed;
+#[cfg(test)]
+pub(crate) use frontdoor::ticket;
 pub(crate) use frontdoor::{
     tracks_material, tracks_stencil_write,
     Continuation, GuideExit, Ticket, active, claim, fallback_continuation,
-    on_frame_reset, resolve_guide_scene, ticket,
+    on_frame_reset, resolve_guide_scene,
 };
 pub use frontdoor::{
     KeyLight, Light, LightFallback, Material, Refusal, SceneHandle, ask_gi_only, ask_mode, ask_rtao, available, begin,

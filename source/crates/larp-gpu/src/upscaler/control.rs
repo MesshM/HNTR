@@ -305,14 +305,6 @@ pub fn request_pt_reset() {
     PT_RESET_PENDING.store(true, Ordering::Release);
 }
 
-pub(crate) fn title_reset_pending() -> bool {
-    let taken = TAKEN.load(Relaxed);
-    taken != NOT_TAKEN
-        && (taken != asked_for()
-            || BOOT_RESET_PENDING.load(Relaxed)
-            || PT_RESET_PENDING.load(Ordering::Acquire))
-}
-
 /// `upscaler` cannot answer in this run: why, for
 /// [`status`].
 pub fn missing(upscaler: u32, why: &str) {

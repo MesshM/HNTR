@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use larp_game::settings::{BLOCK_SIZE, SETTINGS, Target};
 use larp_settings_core::pipeline::{PipelineIntent, SystemCaps, resolve_pipeline};
@@ -19,7 +19,7 @@ pub(super) const ALL_CAPS: SystemCaps = SystemCaps {
     refresh_hz: Some(240),
 };
 
-pub(super) const LAUNCHER_UI_ONLY: &[&str] = &["updates.check_on_startup", "updates.channel"];
+pub(super) const LAUNCHER_UI_ONLY: &[&str] = &["updates.check_on_startup", "updates.channel", "addons.ultimate_edition", "addons.vice_city_pack"];
 /// Genuine metadata/preset-selector rows: selecting one in F10 stamps the preset's
 /// quality keys, whereas on boot the individual quality keys drive engine state.
 pub(super) const METADATA_SELECTOR_ROWS: &[&str] = &["meta.profile"];

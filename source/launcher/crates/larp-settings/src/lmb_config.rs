@@ -1397,7 +1397,7 @@ impl LmbConfig {
     }
 
     fn apply_parsed_entry(&mut self, section: &str, key: &str, val: TomlValue) {
-        if is_retired_ownership_setting(section, key) {
+        if larp_settings_core::toml::is_retired_ownership_setting(section, key) {
             return;
         }
         let lower_key = key.to_ascii_lowercase();
@@ -2003,29 +2003,6 @@ pub fn is_retired_ownership_override(key: &str) -> bool {
     key.trim().split_once('_').is_some_and(|(prefix, name)| {
         prefix.eq_ignore_ascii_case("LARP") && name.eq_ignore_ascii_case("OWNED")
     })
-}
-
-fn is_retired_ownership_setting(section: &str, key: &str) -> bool {
-    if section.eq_ignore_ascii_case("addons") || is_retired_ownership_override(key) {
-        return true;
-    }
-    let key = key.to_ascii_lowercase();
-    key.starts_with("dlc_")
-        || (["", "graphics", "graphics.game", "launcher"]
-            .iter()
-            .any(|name| section.eq_ignore_ascii_case(name))
-            && (matches!(
-                key.as_str(),
-                "ultimate_edition" | "addon_content_pack" | "extra_ids" | "owned_addons"
-            ) || is_former_content_pack_key(&key)))
-}
-
-fn is_former_content_pack_key(key: &str) -> bool {
-    key.len() == 14
-        && larp_settings_core::fnv1a_64_update(
-            larp_settings_core::FNV1A_64_OFFSET_BASIS,
-            key.as_bytes(),
-        ) == 0x8395_06fa_76ed_f6a6
 }
 
 fn strip_comment(line: &str) -> &str {

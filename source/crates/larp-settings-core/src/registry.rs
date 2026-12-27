@@ -312,6 +312,8 @@ registry! {
         VramLimit, "graphics", "vram_limit", "VRAM cap", Live, Quality, choices!("off", "50", "55", "60", "65", "70", "75", "80", "85", "90", "95"), "off", Engine("LARP_CARD_BUDGET_PERCENT");
         ShaderReplace, "graphics", "shader_replace", "Shader replacements", Restart, UserPersonal, choices!("auto", "on", "off"), "auto", Backend::LauncherOnly;
         UiHalf, "graphics", "ui_half", "HUD and UI resolution", Restart, Quality, choices!("default", "off"), "default", Backend::LauncherOnly;
+        UltimateEdition, "addons", "ultimate_edition", "Ultimate Edition (owned)", Restart, UserPersonal, Kind::Bool, "off", Backend::LauncherOnly;
+        ViceCityPack, "addons", "vice_city_pack", "Vice City Pack (owned)", Restart, UserPersonal, Kind::Bool, "off", Backend::LauncherOnly;
         CheckUpdates, "updates", "check_on_startup", "Check for updates", Live, UserPersonal, Kind::Bool, "on", Backend::LauncherOnly;
         UpdateChannel, "updates", "channel", "Update channel", Live, UserPersonal, choices!("auto", "stable", "experimental"), "auto", Backend::LauncherOnly;
     }

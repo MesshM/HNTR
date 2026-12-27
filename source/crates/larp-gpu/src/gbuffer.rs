@@ -16,6 +16,9 @@
 //! Slots 0 to 2 go through [`crate::rrdecode`] before they are handed to
 //! ray reconstruction.
 
+// Dormant: no ray denoiser of this build reads these signals. They are what AMD's
+// FSR Ray Regeneration would be fed from.
+#![allow(dead_code)]
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 

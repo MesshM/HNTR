@@ -100,19 +100,6 @@ pub fn named_shaders() -> HashSet<String> {
     named
 }
 
-const NVIDIA_SHADOW_REPLACE_HASH: &str = "191ecaed66eea3b1";
-
-/// Normalized `LARP_NVIDIA_SHADOW_REPLACE` selector for `191ecaed66eea3b1`
-/// (`CS_ShadowRenderTiledCascades`) matching `shader_replace::nvidia_shadow_policy`.
-fn nvidia_shadow_replace_mode(value: Option<&str>) -> u8 {
-    match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
-        Some("1" | "o3" | "on") => 1,
-        Some("od") => 2,
-        Some("0" | "off" | "skip") => 3,
-        _ => 0,
-    }
-}
-
 fn shader_skipped_by_replace_env(hash: &str, skip_env: Option<&str>) -> bool {
     let Some(raw) = skip_env else {
         return false;
@@ -128,28 +115,26 @@ fn shader_skipped_by_replace_env(hash: &str, skip_env: Option<&str>) -> bool {
 struct StageReplaceSelection {
     uses_replacement: bool,
     skipped_by_env: bool,
-    nvidia_shadow_mode: Option<u8>,
 }
 
 /// Computes a per-stage replacement salt for a recipe. Returns `None` when no
 /// stage in the recipe interacts with shader replacement (so unrelated recipes
 /// keep identical markers across edits to other replacements). Otherwise hashes
 /// every stage's index and effective selection (`uses_replacement`,
-/// `LARP_SHADER_REPLACE_SKIP`, and `LARP_NVIDIA_SHADOW_REPLACE` for
-/// `191ecaed66eea3b1`) plus `replace_identity` when any stage uses a replacement.
+/// `LARP_SHADER_REPLACE_SKIP`) plus `replace_identity` when any stage uses a replacement.
 fn effective_replace_salt(
     stages: &[StageReplaceSelection],
     replace_identity: &[u8; 32],
 ) -> Option<[u8; 32]> {
     let any_relevant = stages
         .iter()
-        .any(|s| s.uses_replacement || s.skipped_by_env || s.nvidia_shadow_mode.is_some());
+        .any(|s| s.uses_replacement || s.skipped_by_env);
     if !any_relevant {
         return None;
     }
     let any_active = stages.iter().any(|s| s.uses_replacement && !s.skipped_by_env);
     let mut hash = blake3::Hasher::new();
-    hash.update(b"larp-recipe-replace-v3\0");
+    hash.update(b"larp-recipe-replace-v4\0");
     hash.update(&[u8::from(any_active)]);
     if any_active {
         hash.update(replace_identity);
@@ -159,7 +144,6 @@ fn effective_replace_salt(
         hash.update(&[
             u8::from(sel.uses_replacement),
             u8::from(sel.skipped_by_env),
-            sel.nvidia_shadow_mode.map_or(0, |mode| mode + 1),
         ]);
     }
     Some(*hash.finalize().as_bytes())
@@ -174,23 +158,14 @@ fn shader_uses_replacement(shader: &Shader) -> bool {
 
 fn recipe_inputs(shaders: &[Arc<Shader>], programs: &mut HashMap<*const Shader, [u8; 32]>) -> [u8; 32] {
     let skip_env = std::env::var("LARP_SHADER_REPLACE_SKIP").ok();
-    let has_nvidia_shadow = shaders
-        .iter()
-        .any(|shader| shader.stage == "compute" && shader.hash == NVIDIA_SHADOW_REPLACE_HASH);
-    let nvidia_shadow_env = has_nvidia_shadow
-        .then(|| std::env::var("LARP_NVIDIA_SHADOW_REPLACE").ok())
-        .flatten();
     let stage_selections: Vec<StageReplaceSelection> = shaders
         .iter()
         .map(|shader| {
             let uses_replacement = shader_uses_replacement(shader);
             let skipped_by_env = shader_skipped_by_replace_env(&shader.hash, skip_env.as_deref());
-            let nvidia_shadow_mode = (shader.stage == "compute" && shader.hash == NVIDIA_SHADOW_REPLACE_HASH)
-                .then(|| nvidia_shadow_replace_mode(nvidia_shadow_env.as_deref()));
             StageReplaceSelection {
                 uses_replacement,
                 skipped_by_env,
-                nvidia_shadow_mode,
             }
         })
         .collect();
@@ -991,48 +966,12 @@ mod tests {
     }
 
     #[test]
-    fn nvidia_shadow_replace_mode_and_per_stage_skip_swap_produce_distinct_markers() {
+    fn per_stage_skip_swap_produces_distinct_markers() {
         let replace_id = [0xAA; 32];
-        let shadow_stage = |env: Option<&str>| {
-            [StageReplaceSelection {
-                uses_replacement: true,
-                skipped_by_env: false,
-                nvidia_shadow_mode: Some(nvidia_shadow_replace_mode(env)),
-            }]
-        };
-        let key_for_compute = |salt: Option<[u8; 32]>| {
-            recipe_digest_with_replace([("compute", [7u8; 32])], salt.as_ref())
-        };
-        let shadow_off = effective_replace_salt(&shadow_stage(Some("off")), &replace_id);
-        let shadow_od = effective_replace_salt(&shadow_stage(Some("od")), &replace_id);
-        let shadow_o3 = effective_replace_salt(&shadow_stage(Some("o3")), &replace_id);
-        let shadow_auto = effective_replace_salt(&shadow_stage(None), &replace_id);
-
-        let keys = [
-            key_for_compute(shadow_off),
-            key_for_compute(shadow_od),
-            key_for_compute(shadow_o3),
-            key_for_compute(shadow_auto),
-        ];
-        for i in 0..keys.len() {
-            for j in (i + 1)..keys.len() {
-                assert_ne!(keys[i], keys[j], "mode {i} collided with mode {j}");
-            }
-        }
-        assert_eq!(
-            key_for_compute(effective_replace_salt(&shadow_stage(Some("0")), &replace_id)),
-            key_for_compute(shadow_off)
-        );
-        assert_eq!(
-            key_for_compute(effective_replace_salt(&shadow_stage(Some("1")), &replace_id)),
-            key_for_compute(shadow_o3)
-        );
-
         // Unrelated non-replaced recipes produce None regardless of replace_id.
         let clean_stage = StageReplaceSelection {
             uses_replacement: false,
             skipped_by_env: false,
-            nvidia_shadow_mode: None,
         };
         assert_eq!(effective_replace_salt(&[clean_stage, clean_stage], &replace_id), None);
 
@@ -1041,12 +980,10 @@ mod tests {
         let active = StageReplaceSelection {
             uses_replacement: true,
             skipped_by_env: false,
-            nvidia_shadow_mode: None,
         };
         let skipped = StageReplaceSelection {
             uses_replacement: true,
             skipped_by_env: true,
-            nvidia_shadow_mode: None,
         };
         let key_for_gfx = |stages: &[StageReplaceSelection]| {
             let salt = effective_replace_salt(stages, &replace_id);

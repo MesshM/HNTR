@@ -1,5 +1,6 @@
 //! XStore as an offline console answers it: the game's own licence is
-//! local and active (a full, owned game); the user owns no add-ons; what
+//! local and active (a full, owned game); the user owns no add-ons but
+//! those declared as bought in `[addons]` of `lmb.toml`; what
 //! needs the store service (catalog, consumables, purchase and update
 //! pages, collection ids, update checks) fails with the documented store
 //! network error.
@@ -7,7 +8,9 @@
 
 use std::collections::BTreeSet;
 use std::ffi::{c_char, c_void};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+
+use larp_settings_core::toml::LmbValue;
 
 use super::xasync::{self, AsyncBlock, E_ILLEGAL_METHOD_CALL};
 use super::xgameruntime::{
@@ -151,6 +154,37 @@ fn first_ask(store_id: &str) -> bool {
         .is_ok_and(|mut asked| asked.insert(store_id.to_owned()))
 }
 
+/// Add-ons the user can declare as bought, by their key in `[addons]`.
+const ADDONS: [(&str, &str); 2] = [
+    ("ultimate_edition", "9PN4LLBR8RCH"),
+    ("vice_city_pack", "9PLVSSH8849X"),
+];
+
+fn declared_owned(doc: &larp_settings_core::toml::LmbDoc) -> Vec<&'static str> {
+    ADDONS
+        .into_iter()
+        .filter(|(key, _)| doc.get("addons", key).and_then(LmbValue::as_bool) == Some(true))
+        .map(|(_, id)| id)
+        .collect()
+}
+
+/// Read once: a change takes effect on the next launch.
+fn owned_ids() -> &'static [&'static str] {
+    static OWNED: OnceLock<Vec<&'static str>> = OnceLock::new();
+    OWNED.get_or_init(|| {
+        let owned = crate::settings::lmb_config::active_path()
+            .and_then(|path| crate::settings::lmb_config::canonical_snapshot(&path).ok())
+            .map(|doc| declared_owned(&doc))
+            .unwrap_or_default();
+        tracing::info!(?owned, "store: add-ons declared as bought");
+        owned
+    })
+}
+
+fn durable_owned(store_id: &str, owned: &[&str]) -> bool {
+    owned.iter().any(|id| id.eq_ignore_ascii_case(store_id))
+}
+
 extern "system" fn license_for_durables_async(
     _: This,
     _: Handle,
@@ -158,10 +192,11 @@ extern "system" fn license_for_durables_async(
     block: *mut AsyncBlock,
 ) -> HRESULT {
     let store_id = text(store_id).unwrap_or_default();
+    let owned = durable_owned(&store_id, owned_ids());
     if first_ask(&store_id) {
-        tracing::info!(store_id, "store: durable licence asked, not owned");
+        tracing::info!(store_id, owned, "store: durable licence asked");
     }
-    license_for(false, block)
+    license_for(owned, block)
 }
 extern "system" fn license_result(_: This, block: *mut AsyncBlock, out: *mut Handle) -> HRESULT {
     xasync::result(block, (&raw const LICENSE_CALL).cast(), out)
@@ -446,12 +481,26 @@ mod tests {
     }
 
     #[test]
-    fn durable_licences_are_never_valid() {
+    fn undeclared_durable_licences_are_never_valid() {
         assert!(licence_valid(|block| license_for(true, block)));
         for id in ["9ZZTESTADDON", "9zztestaddon", "*", ",", ""] {
             let store_id = std::ffi::CString::new(id).unwrap();
             let ask = |block| license_for_durables_async(std::ptr::null(), std::ptr::null(), store_id.as_ptr(), block);
             assert!(!licence_valid(ask), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn only_the_addons_declared_as_bought_are_owned() {
+        let owned = |text: &str| declared_owned(&larp_settings_core::toml::LmbDoc::parse(text));
+        assert!(owned("").is_empty());
+        assert!(owned("[addons]\nultimate_edition = false\nextra_ids = [\"9ZZTESTADDON\"]\n").is_empty());
+        assert_eq!(owned("[addons]\nultimate_edition = true\n"), ["9PN4LLBR8RCH"]);
+        let both = owned("[addons]\nultimate_edition = true\nvice_city_pack = true\n");
+        assert_eq!(both, ["9PN4LLBR8RCH", "9PLVSSH8849X"]);
+        assert!(durable_owned("9plvssh8849x", &both));
+        for id in ["9ZZTESTADDON", "*", ",", ""] {
+            assert!(!durable_owned(id, &both), "{id:?}");
         }
     }
 

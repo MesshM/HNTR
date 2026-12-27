@@ -32,7 +32,6 @@ pub fn hooked() -> bool {
 
 pub(crate) const PRIMARY_GATHER_WITH_FAR: &str = "3592426e3e9142d8";
 pub(crate) const IRRADIANCE_GATHER_WITH_FAR: &str = "b58eb3ca6ee46427";
-const NVIDIA_VENDOR: u32 = 0x10de;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct GatherBarriers {
@@ -56,12 +55,8 @@ fn gather_barrier_mode(value: Option<&std::ffi::OsStr>) -> GatherBarrierMode {
     }
 }
 
-fn gather_barriers_wanted(mode: GatherBarrierMode, vendor: Option<u32>) -> bool {
-    match mode {
-        GatherBarrierMode::On => true,
-        GatherBarrierMode::Off => false,
-        GatherBarrierMode::Auto => vendor != Some(NVIDIA_VENDOR),
-    }
+fn gather_barriers_wanted(mode: GatherBarrierMode) -> bool {
+    mode != GatherBarrierMode::Off
 }
 
 fn is_far_gather(hash: &str) -> bool {
@@ -75,23 +70,14 @@ fn gather_barriers_with(hash: &str, traces_host_structures: bool, wanted: bool) 
 
 fn gather_barriers_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    if let Some(&on) = ON.get() {
-        return on;
-    }
-    let mode = gather_barrier_mode(std::env::var_os("LARP_GATHER_BARRIERS").as_deref());
-    let host = crate::host::host_if_initialized();
-    if mode == GatherBarrierMode::Auto && host.is_none() {
-        return true;
-    }
-    let vendor = host.and_then(crate::host::Host::adapter_vendor);
     *ON.get_or_init(|| {
-        let on = gather_barriers_wanted(mode, vendor);
+        let mode = gather_barrier_mode(std::env::var_os("LARP_GATHER_BARRIERS").as_deref());
+        let on = gather_barriers_wanted(mode);
         tracing::info!(
             on,
             ?mode,
-            vendor = format_args!("{:#06x}", vendor.unwrap_or(0)),
             "host ray tracing: full barriers around the far-structure V-buffer gathers \
-             (LARP_GATHER_BARRIERS=auto|on|off; auto is on for every card that is not NVIDIA)"
+             (LARP_GATHER_BARRIERS=off turns them off)"
         );
         on
     })
@@ -433,21 +419,9 @@ mod tests {
     }
 
     #[test]
-    fn auto_gather_barriers_are_on_for_every_card_but_nvidia() {
-        let auto = GatherBarrierMode::Auto;
-        assert!(!gather_barriers_wanted(auto, Some(0x10de)));
-        assert!(gather_barriers_wanted(auto, Some(0x1002)));
-        assert!(gather_barriers_wanted(auto, Some(0x8086)));
-        assert!(gather_barriers_wanted(auto, Some(0x1414)));
-        assert!(gather_barriers_wanted(auto, None));
-    }
-
-    #[test]
-    fn a_forced_gather_barrier_switch_wins_over_the_card() {
-        for vendor in [Some(0x10de), Some(0x1002), Some(0x8086), None] {
-            assert!(gather_barriers_wanted(GatherBarrierMode::On, vendor), "{vendor:?}");
-            assert!(!gather_barriers_wanted(GatherBarrierMode::Off, vendor), "{vendor:?}");
-        }
+    fn gather_barriers_are_on_unless_switched_off() {
+        assert!(gather_barriers_wanted(GatherBarrierMode::Auto) && gather_barriers_wanted(GatherBarrierMode::On));
+        assert!(!gather_barriers_wanted(GatherBarrierMode::Off));
     }
 
     #[test]

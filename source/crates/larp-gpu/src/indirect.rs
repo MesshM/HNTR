@@ -2113,22 +2113,6 @@ fn record_passes(c: &Clamp, l: &ID3D12GraphicsCommandList, budget: u64, passes: 
     }
 }
 
-#[cfg(all(test, feature = "runtime-shader-compiler"))]
-pub(crate) fn test_make_clamp(
-    device: &ID3D12Device,
-) -> windows::core::Result<(ID3D12RootSignature, ID3D12PipelineState)> {
-    let c = make_from(device, SOURCE)?;
-    Ok((c.root, c.pso))
-}
-
-#[cfg(all(test, feature = "runtime-shader-compiler"))]
-pub(crate) fn test_make_rect_batch(
-    device: &ID3D12Device,
-) -> windows::core::Result<(ID3D12RootSignature, ID3D12PipelineState)> {
-    let b = make_rect_batch_for(device)?;
-    Ok((b.root, b.pso))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

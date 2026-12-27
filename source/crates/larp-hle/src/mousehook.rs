@@ -821,7 +821,6 @@ fn pause_state_at(base: usize) -> larp_ingame_ui::GamePauseState {
 }
 
 pub(crate) fn sync_menu_fg_pause() {
-    use larp_ingame_ui::GamePauseState;
     let pause = pause_state();
     larp_gpu::qa_remote::set_pause_state(pause);
 }

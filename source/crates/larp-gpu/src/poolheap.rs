@@ -85,7 +85,7 @@ use windows::Win32::Graphics::Direct3D12::{
     D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
     D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_HEAP_TIER_2,
     D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE, D3D12_TILE_MAPPING_FLAG_NONE, D3D12_TILE_REGION_SIZE,
-    D3D12_TILED_RESOURCE_COORDINATE, D3D12_TILED_RESOURCES_TIER_2, D3D12_TILED_RESOURCES_TIER_3, ID3D12Heap, ID3D12Resource,
+    D3D12_TILED_RESOURCE_COORDINATE, D3D12_TILED_RESOURCES_TIER_3, ID3D12Heap, ID3D12Resource,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_TYPELESS, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_TYPELESS,
@@ -1460,10 +1460,6 @@ fn shared_backing(why: Option<&'static str>, tiled: impl FnOnce() -> bool) -> Op
     Some((why?, tiled()))
 }
 
-fn tiled_gate(one_heap: bool, tier: i32, nvidia: bool, wine: bool) -> bool {
-    one_heap && tier >= D3D12_TILED_RESOURCES_TIER_2.0 && nvidia && !wine
-}
-
 fn whole_in_tiles(desc: &D3D12_RESOURCE_DESC, tier: i32) -> bool {
     desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER
         || (desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL).0 != 0
@@ -2242,14 +2238,6 @@ pub(crate) fn vram_snapshot() -> VramSnapshot {
     snapshot
 }
 
-#[cfg(test)]
-pub(crate) fn same_tiles_for_test(first: usize, second: usize) -> bool {
-    state().as_ref().is_some_and(|s| s.layouts.iter().any(|l| {
-        let tiles = |at| l.places.get(&at)?.tiles.as_ref().map(|m| m.tiles.as_ref());
-        matches!((tiles(first), tiles(second)), (Some(a), Some(b)) if !a.is_empty() && a == b)
-    }))
-}
-
 /// The diagnostics report's line.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn report() {
@@ -2437,8 +2425,9 @@ mod tests {
 #[cfg(test)]
 mod tiled_tests {
     use super::*;
-    use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_FLAG_NONE, D3D12_TILED_RESOURCES_TIER_1};
+    use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_FLAG_NONE;
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT};
+    use windows::Win32::Graphics::Direct3D12::D3D12_TILED_RESOURCES_TIER_2;
 
     const T: u64 = PAGE as u64;
 
@@ -2517,28 +2506,6 @@ mod tiled_tests {
 
     fn pair_tiles(on: &[Vec<usize>], i: usize, j: usize) -> u32 {
         on.iter().filter(|there| there.contains(&i) && there.contains(&j)).count() as u32
-    }
-
-    #[test]
-    fn tiled_gate_on_first_by_need_layout_requires_nvidia_and_tier_two() {
-        let tier2 = D3D12_TILED_RESOURCES_TIER_2.0;
-        let tier3 = D3D12_TILED_RESOURCES_TIER_3.0;
-        let tier1 = D3D12_TILED_RESOURCES_TIER_1.0;
-        for (budget, own) in [(14500, 4277), (11229, 2774)] {
-            let why = crate::cardmem::shares_by_need(true, budget << 20, own << 20, 0, true)
-                .map(crate::cardmem::ShareNeed::why);
-            let first = |vendor, tier| shared_backing(why, || tiled_gate(true, tier, vendor == 0x10de, false));
-            assert_eq!(first(0x10de, tier2).map(|(_, tiled)| tiled), Some(true));
-            assert_eq!(first(0x10de, tier3).map(|(_, tiled)| tiled), Some(true));
-            assert_eq!(first(0x1002, tier2).map(|(_, tiled)| tiled), Some(false));
-            assert_eq!(first(0x8086, tier2).map(|(_, tiled)| tiled), Some(false));
-        }
-        let flagship = crate::cardmem::shares_by_need(true, 31419 << 20, 8000 << 20, 0, true)
-            .map(crate::cardmem::ShareNeed::why);
-        assert_eq!(shared_backing(flagship, || panic!("an unshared layout cannot tile")), None);
-        assert!(!tiled_gate(false, tier2, true, false));
-        assert!(!tiled_gate(true, tier1, true, false));
-        assert!(!tiled_gate(true, tier2, true, true));
     }
 
     #[test]

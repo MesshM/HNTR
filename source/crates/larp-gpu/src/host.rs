@@ -2847,7 +2847,6 @@ fn create() -> windows::core::Result<Host> {
         log_startup_commit("device created");
         crate::pc_dstorage::init_gpu(&device);
         // Before anything else has a static sampler.
-        crate::pipeline::samplers::prime(&device);
         crate::tdr::log();
         // Disable D3D12 / driver background shader recompilation ("D3D Background Thread"s)
         // by default: on CPU-bound systems (0 ms GPU wait), NVIDIA's background compiler threads
@@ -2958,7 +2957,6 @@ fn create() -> windows::core::Result<Host> {
         let adapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
             .and_then(|factory| factory.EnumAdapterByLuid::<IDXGIAdapter3>(device.GetAdapterLuid()))
             .ok();
-        let vendor_id = adapter.as_ref().and_then(|a| a.GetDesc1().ok()).map(|d| d.VendorId);
         let mut rt = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
         let queries = device
             .CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, (&raw mut rt).cast(), size_of_val(&rt) as u32)
@@ -2967,22 +2965,12 @@ fn create() -> windows::core::Result<Host> {
         larp_shader::emit::sites::set_host_rt(
             queries,
             crate::shader_replace::triangle_positions(),
-            native && vendor_id == Some(0x8086),
+            false,
         );
-        // NVIDIA graphics stages add `USER_ZERO` to user-data rows to avoid stale root constants (#2811).
-        larp_shader::emit::set_host_nvidia(vendor_id == Some(0x10de));
-        // Pass the actual adapter capability through to the shader compiler.
-        larp_shader::emit::set_host_blackwell(native && vendor_id == Some(0x10de)
-            && adapter.as_ref().and_then(|a| a.GetDesc1().ok()).is_some_and(|desc| {
-                is_nvidia_blackwell_description(&String::from_utf16_lossy(&desc.Description))
-            }));
-        // Native Windows NVIDIA: tiled shadow shaders default to lane pairs (`LARP_TILED_SHADOWS`).
-        larp_shader::emit::set_host_nvidia_windows(vendor_id == Some(0x10de) && native);
         // AMD GPUs have native -0 < +0 `v_max_f32`/`v_min_f32` and exact RTZ `legacyF32ToF16`.
-        let is_amd = vendor_id == Some(AMD_VENDOR_ID);
-        larp_shader::emit::set_host_amd(is_amd);
-        if is_amd {
-            if let Some(updated) = amd_default_opt_active(vendor_id, std::env::var("LARP_OPT_ACTIVE").ok().as_deref()) {
+        larp_shader::emit::set_host_amd(true);
+        {
+            if let Some(updated) = amd_default_opt_active(std::env::var("LARP_OPT_ACTIVE").ok().as_deref()) {
                 // SAFETY: called during host device init before shader translation or
                 // `shader_cache::host_profile()` reads `LARP_OPT_ACTIVE`.
                 std::env::set_var("LARP_OPT_ACTIVE", &updated);
@@ -3006,13 +2994,9 @@ fn create() -> windows::core::Result<Host> {
                 "shader translation: killed pixels leave at the kill, not with their quad (LARP_NO_LIVE_QUADS; 0 turns it off)"
             );
         }
-        let copy_enhanced_barrier = copy_enhanced_barrier_for_vendor(
-            vendor_id.unwrap_or(0),
-            std::env::var("LARP_COPY_ENHANCED_BARRIER").ok().as_deref(),
-        );
+        let copy_enhanced_barrier = copy_enhanced_barrier_asked(std::env::var("LARP_COPY_ENHANCED_BARRIER").ok().as_deref());
         tracing::info!(
             enabled = copy_enhanced_barrier,
-            amd = is_amd,
             "copy queue: single-list enhanced barrier batching"
         );
         if native {
@@ -8444,33 +8428,6 @@ mod release_range_tests {
         assert!(matches!(merged, Cow::Owned(_)));
         assert_eq!(&*merged, &[(4, 8), (12, 16), (20, 24)]);
         assert_eq!(duplicates, [(4, 8)]);
-    }
-}
-
-#[cfg(test)]
-mod nvidia_blackwell_tests {
-    use super::is_nvidia_blackwell_description;
-
-    #[test]
-    fn is_nvidia_blackwell_description_distinguishes_blackwell_from_ada_and_ampere() {
-        for blackwell in [
-            "NVIDIA GeForce RTX 5060 Laptop GPU",
-            "NVIDIA GeForce RTX 5070 Ti",
-            "NVIDIA GeForce RTX 5080",
-            "NVIDIA GeForce RTX 5090",
-            "NVIDIA RTX PRO 6000 Blackwell Workstation Edition",
-        ] {
-            assert!(is_nvidia_blackwell_description(blackwell), "{blackwell}");
-        }
-        for other in [
-            "NVIDIA GeForce RTX 4070 Ti SUPER",
-            "NVIDIA GeForce RTX 4060 Ti",
-            "NVIDIA GeForce RTX 3070 Ti",
-            "Quadro RTX 5000",
-            "NVIDIA RTX 5000 Ada Generation",
-        ] {
-            assert!(!is_nvidia_blackwell_description(other), "{other}");
-        }
     }
 }
 
@@ -17628,7 +17585,7 @@ impl Host {
     fn learn_from_removal(&self, stopped: &[String], runs: &[&HostList]) {
         static LEARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         let reason = unsafe { self.device.GetDeviceRemovedReason() }.err().map(|e| e.code());
-        if !self.is_amd() || !matches!(reason, Some(DXGI_ERROR_DEVICE_HUNG | DXGI_ERROR_DEVICE_REMOVED)) {
+        if !matches!(reason, Some(DXGI_ERROR_DEVICE_HUNG | DXGI_ERROR_DEVICE_REMOVED)) {
             return;
         }
         let suspects = suspect_pixel_programs(stopped, self.is_rdna2(), || {
@@ -17723,19 +17680,10 @@ impl Host {
             text.push_str(&format!("; breadcrumbs (done/count, list) {progress:?}"));
             // No list in flight and no faulting address: the GPU was not
             // stopped in a command of ours. The removal came from outside the
-            // lists (the driver itself, e.g. NVIDIA's shader heap filled, or
+            // lists (the driver itself, or
             // a reset), which a switch on what the lists do will not change.
             if progress.is_empty() && fault_va.is_none() {
-                // The driver matches profiles by file name, so name the
-                // binary that is running, not `larp.exe` beside it.
-                let own = std::env::current_exe()
-                    .ok()
-                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-                    .unwrap_or_else(|| "larp.exe".to_owned());
-                text.push_str(&format!(
-                    "; no list was in flight and no page fault: the device was removed outside our command \
-                     lists (on NVIDIA check the shader heap: {own} nv-profile)"
-                ));
+                text.push_str("; no list was in flight and no page fault: the device was removed outside our command lists");
             }
             let mut plain = crumbs.pHeadAutoBreadcrumbNode;
             while let Some(p) = plain.as_ref() {
@@ -26096,7 +26044,7 @@ impl Host {
                 let (base_sync, base_flags) = present_sync_and_flags_with(false, explicit_sync);
                 let held = present_vblanks(p.hwnd, xefg, explicit_sync);
                 let (sync_interval, flags, held) = resolve_present_sync(base_sync, base_flags, held, explicit_sync);
-                let hr = if let (Some(own), Some(staging)) = (p.present_queue.as_deref(), staged.as_ref()) {
+                if let (Some(own), Some(staging)) = (p.present_queue.as_deref(), staged.as_ref()) {
                     let turn = own.present();
                     let copied = self.with_queue(crate::queues::GRAPHICS, |g| {
                         turn.copy_to_back(&self.device, g, &buffer, staging)
@@ -26106,7 +26054,6 @@ impl Host {
                         let hr = turn.present_swap_chain(|| p.swap_chain.Present(sync_interval, flags));
                         presented(hr);
                         turn.presented();
-                        hr
                     } else {
                         crate::pacing::unpaced!(warn, "presents: skipping Present after failed staging->backbuffer copy on PresentQueue");
                         return held;
@@ -26115,8 +26062,7 @@ impl Host {
                     larp_core::flight::note_present_call();
                     let hr = self.with_present(|| p.swap_chain.Present(sync_interval, flags));
                     presented(hr);
-                    hr
-                };
+                }
                 crate::overlay::ingame::plain_presented(xefg);
                 if flown != 0 {
                     present_ahead(flown, air, called.elapsed());
@@ -26546,7 +26492,7 @@ pub(crate) fn shown_dpi() -> Option<(u32, u32)> {
 /// said once for each result, since a swap chain that shows nothing says
 /// why only there.
 /// Lightweight read-only DXGI probe returning `(adapter_name, vendor_id, umd_version)` for
-/// the first hardware GPU (preferring discrete NVIDIA/AMD/Intel over software WARP).
+/// the first hardware GPU (over software WARP).
 /// Skips on Wine where UMD versions are synthetic.
 pub fn probe_primary_gpu() -> Option<(String, u32, Option<u64>)> {
     if on_wine() {
@@ -26698,34 +26644,11 @@ impl Host {
         self.dedicated_video_memory().unwrap_or(0)
     }
 
-    pub(crate) fn adapter_vendor(&self) -> Option<u32> {
-        self.adapter
-            .as_ref()
-            .and_then(|a| unsafe { a.GetDesc1() }.ok())
-            .map(|d| d.VendorId)
-    }
-
     pub(crate) fn is_rdna2(&self) -> bool {
         self.adapter
             .as_ref()
             .and_then(|a| unsafe { a.GetDesc1() }.ok())
             .is_some_and(|d| rdna2_device(d.VendorId, d.DeviceId))
-    }
-
-    /// Whether the host GPU adapter is an AMD GPU (`VendorId == 0x1002`).
-    pub(crate) fn is_amd(&self) -> bool {
-        self.adapter
-            .as_ref()
-            .and_then(|a| unsafe { a.GetDesc1() }.ok())
-            .is_some_and(|d| d.VendorId == 0x1002)
-    }
-
-    /// Whether the host GPU adapter is an Intel GPU (`VendorId == 0x8086`).
-    pub(crate) fn is_intel(&self) -> bool {
-        self.adapter
-            .as_ref()
-            .and_then(|a| unsafe { a.GetDesc1() }.ok())
-            .is_some_and(|d| d.VendorId == 0x8086)
     }
 
     /// Whether the host device reports a Unified Memory Architecture (APU / integrated GPU).
@@ -26769,57 +26692,18 @@ impl Host {
         })
     }
 
-    /// Whether the active adapter is a native Windows NVIDIA Blackwell GPU
-    /// (used to scope `#249`'s `ptxas` OOM workaround away from Ada/Ampere `#1201`).
-    pub(crate) fn is_nvidia_blackwell(&self) -> bool {
-        static BLACKWELL: OnceLock<bool> = OnceLock::new();
-        *BLACKWELL.get_or_init(|| {
-            if on_wine() {
-                return false;
-            }
-            let Some(adapter) = self.adapter.as_ref() else {
-                return false;
-            };
-            // SAFETY: plain DXGI descriptor query on live adapter.
-            let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
-                return false;
-            };
-            if desc.VendorId != 0x10de {
-                return false;
-            }
-            let len = desc
-                .Description
-                .iter()
-                .position(|&c| c == 0)
-                .unwrap_or(desc.Description.len());
-            let name = String::from_utf16_lossy(&desc.Description[..len]);
-            is_nvidia_blackwell_description(&name)
-        })
+    /// The user mode driver's version (`"32.0.21025.1024"`), as Windows shows it.
+    fn driver_version(&self) -> Option<String> {
+        if on_wine() {
+            return None;
+        }
+        let adapter = self.adapter.as_ref()?;
+        // SAFETY: queries the UMD version for IDXGIDevice on this adapter.
+        let umd = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }.ok()? as u64;
+        Some(format!("{}.{}.{}.{}", umd >> 48, umd >> 32 & 0xffff, umd >> 16 & 0xffff, umd & 0xffff))
     }
 
-    /// NVIDIA display driver version (e.g. `61664` for `616.64`) on native
-    /// Windows (`VendorId == 0x10de` and `!on_wine()`), via `IDXGIAdapter::CheckInterfaceSupport`.
-    pub(crate) fn nvidia_driver_version(&self) -> Option<u32> {
-        static VERSION: OnceLock<Option<u32>> = OnceLock::new();
-        *VERSION.get_or_init(|| {
-            if on_wine() {
-                return None;
-            }
-            let adapter = self.adapter.as_ref()?;
-            // SAFETY: plain DXGI descriptor query on live adapter.
-            let desc = unsafe { adapter.GetDesc1() }.ok()?;
-            if desc.VendorId != 0x10de {
-                return None;
-            }
-            // SAFETY: queries the UMD version for IDXGIDevice on this adapter.
-            let umd = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }.ok()? as u64;
-            let c = ((umd >> 16) & 0xffff) as u32;
-            let d = (umd & 0xffff) as u32;
-            Some((c % 10) * 10_000 + d)
-        })
-    }
-
-    /// Adapter description and formatted driver version (e.g. `"621.47"` on NVIDIA) for the F9 specs strip.
+    /// Adapter description and formatted driver version for the F9 specs strip.
     pub(crate) fn adapter_specs(&self) -> (String, Option<String>) {
         let name = self
             .adapter
@@ -26830,7 +26714,7 @@ impl Host {
                 String::from_utf16_lossy(&d.Description[..len]).trim().to_owned()
             })
             .unwrap_or_default();
-        let driver = self.nvidia_driver_version().map(|v| format!("{}.{:02}", v / 100, v % 100));
+        let driver = self.driver_version();
         (name, driver)
     }
 
@@ -28224,22 +28108,6 @@ fn pump() {
     }
 }
 
-pub(crate) fn is_nvidia_blackwell_description(description: &str) -> bool {
-    let upper = description.to_ascii_uppercase();
-    if upper.contains("BLACKWELL") {
-        return true;
-    }
-    if upper.contains("QUADRO")
-        || upper.contains("RTX 5000")
-        || upper
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|w| w == "ADA")
-    {
-        return false;
-    }
-    upper.contains("RTX 50")
-}
-
 #[cfg(test)]
 mod borderless_tests {
     use super::*;
@@ -28647,15 +28515,11 @@ mod amd_removal_tests {
 }
 const AMD_DISABLE_MESH_F16_OPT: &str = "W6-MESH-F16-INTRINSIC-SRAM";
 
-/// On AMD (`vendor_id == 0x1002`), returns the updated `LARP_OPT_ACTIVE` value
+/// Returns the updated `LARP_OPT_ACTIVE` value
 /// disabling `W6-MESH-F16-INTRINSIC-SRAM` by default (fixes zeroed G-buffer normals /
 /// black vehicles and shade on RDNA2/3/4) unless an explicit boolean override is
-/// already present. Returns `None` on non-AMD GPUs so NVIDIA's `v070-a` shader
-/// cache key is untouched.
-fn amd_default_opt_active(vendor_id: Option<u32>, current: Option<&str>) -> Option<String> {
-    if vendor_id != Some(AMD_VENDOR_ID) {
-        return None;
-    }
+/// already present.
+fn amd_default_opt_active(current: Option<&str>) -> Option<String> {
     let raw = current.unwrap_or_default();
     let has_explicit = raw
         .split(|c: char| c == ',' || c == ';' || c.is_ascii_whitespace())
@@ -28684,7 +28548,9 @@ enum CopySubmissionPath {
     SeparateExecutePerRun,
 }
 
-fn copy_enhanced_barrier_for_vendor(vendor_id: u32, env: Option<&str>) -> bool {
+/// Whether several copies share one list with a global barrier between them (`LARP_COPY_ENHANCED_BARRIER`,
+/// off unless asked for: AMD's driver wants each run in a submission of its own).
+fn copy_enhanced_barrier_asked(env: Option<&str>) -> bool {
     if let Some(raw) = env.map(str::trim) {
         if raw.eq_ignore_ascii_case("1")
             || raw.eq_ignore_ascii_case("on")
@@ -28701,7 +28567,7 @@ fn copy_enhanced_barrier_for_vendor(vendor_id: u32, env: Option<&str>) -> bool {
             return false;
         }
     }
-    vendor_id != AMD_VENDOR_ID
+    false
 }
 
 fn copy_submission_path(opt: bool, run_count: usize, allow_enhanced_barrier: bool) -> CopySubmissionPath {
@@ -28715,34 +28581,26 @@ fn copy_submission_path(opt: bool, run_count: usize, allow_enhanced_barrier: boo
 #[cfg(test)]
 mod copy_enhanced_barrier_tests {
     use super::{
-        AMD_VENDOR_ID, CopySubmissionPath, amd_default_opt_active, copy_enhanced_barrier_for_vendor,
+        CopySubmissionPath, amd_default_opt_active, copy_enhanced_barrier_asked,
         copy_submission_path,
     };
 
-    const NVIDIA_VENDOR_ID: u32 = 0x10de;
-    const INTEL_VENDOR_ID: u32 = 0x8086;
-
     #[test]
-    fn amd_default_opt_active_disables_mesh_f16_sram_on_amd_only() {
-        // Non-AMD vendors are never touched (preserves NVIDIA v070-a shader cache).
-        for vendor in [Some(NVIDIA_VENDOR_ID), Some(INTEL_VENDOR_ID), Some(0x1414), None] {
-            assert_eq!(amd_default_opt_active(vendor, None), None, "{vendor:?}");
-            assert_eq!(amd_default_opt_active(vendor, Some("W7-MIMALLOC-LARGEPAGES=1")), None, "{vendor:?}");
-        }
-        // AMD with unset/empty/unrelated LARP_OPT_ACTIVE disables W6-MESH-F16-INTRINSIC-SRAM.
+    fn amd_default_opt_active_disables_mesh_f16_sram() {
+        // Unset/empty/unrelated LARP_OPT_ACTIVE disables W6-MESH-F16-INTRINSIC-SRAM.
         for empty in [None, Some(""), Some("   "), Some(",;")] {
             assert_eq!(
-                amd_default_opt_active(Some(AMD_VENDOR_ID), empty).as_deref(),
+                amd_default_opt_active(empty).as_deref(),
                 Some("W6-MESH-F16-INTRINSIC-SRAM=0"),
                 "{empty:?}"
             );
         }
         assert_eq!(
-            amd_default_opt_active(Some(AMD_VENDOR_ID), Some("W7-MIMALLOC-LARGEPAGES=1")).as_deref(),
+            amd_default_opt_active(Some("W7-MIMALLOC-LARGEPAGES=1")).as_deref(),
             Some("W7-MIMALLOC-LARGEPAGES=1,W6-MESH-F16-INTRINSIC-SRAM=0")
         );
         assert_eq!(
-            amd_default_opt_active(Some(AMD_VENDOR_ID), Some("W7-MIMALLOC-LARGEPAGES=1, ")).as_deref(),
+            amd_default_opt_active(Some("W7-MIMALLOC-LARGEPAGES=1, ")).as_deref(),
             Some("W7-MIMALLOC-LARGEPAGES=1,W6-MESH-F16-INTRINSIC-SRAM=0")
         );
         // Explicit user overrides (either on or off, case-insensitive) are preserved.
@@ -28753,41 +28611,27 @@ mod copy_enhanced_barrier_tests {
             "W6-MESH-F16-INTRINSIC-SRAM=0",
             "W6-MESH-F16-INTRINSIC-SRAM=off",
         ] {
-            assert_eq!(amd_default_opt_active(Some(AMD_VENDOR_ID), Some(explicit)), None, "{explicit}");
+            assert_eq!(amd_default_opt_active(Some(explicit)), None, "{explicit}");
         }
         // Invalid value falls back to appending =0, matching parse_opt_active_flag_default.
         assert_eq!(
-            amd_default_opt_active(Some(AMD_VENDOR_ID), Some("W6-MESH-F16-INTRINSIC-SRAM=maybe")).as_deref(),
+            amd_default_opt_active(Some("W6-MESH-F16-INTRINSIC-SRAM=maybe")).as_deref(),
             Some("W6-MESH-F16-INTRINSIC-SRAM=maybe,W6-MESH-F16-INTRINSIC-SRAM=0")
         );
     }
 
     #[test]
-    fn vendor_defaults_skip_global_barrier_on_amd_only() {
-        assert!(!copy_enhanced_barrier_for_vendor(AMD_VENDOR_ID, None));
-        assert!(copy_enhanced_barrier_for_vendor(NVIDIA_VENDOR_ID, None));
-        assert!(copy_enhanced_barrier_for_vendor(INTEL_VENDOR_ID, None));
-        assert_eq!(
-            copy_submission_path(true, 3, copy_enhanced_barrier_for_vendor(AMD_VENDOR_ID, None)),
-            CopySubmissionPath::SeparateExecutePerRun
-        );
-        assert_eq!(
-            copy_submission_path(true, 3, copy_enhanced_barrier_for_vendor(NVIDIA_VENDOR_ID, None)),
-            CopySubmissionPath::SingleListGlobalBarrier
-        );
-    }
-
-    #[test]
-    fn env_override_controls_both_vendors() {
+    fn only_the_switch_puts_copies_in_one_list() {
+        assert_eq!(copy_submission_path(true, 3, copy_enhanced_barrier_asked(None)), CopySubmissionPath::SeparateExecutePerRun);
+        assert_eq!(copy_submission_path(true, 3, copy_enhanced_barrier_asked(Some("1"))), CopySubmissionPath::SingleListGlobalBarrier);
         for raw in ["1", "on", " TRUE ", "Yes"] {
-            assert!(copy_enhanced_barrier_for_vendor(AMD_VENDOR_ID, Some(raw)));
+            assert!(copy_enhanced_barrier_asked(Some(raw)));
         }
         for raw in ["0", "off", " False ", "NO"] {
-            assert!(!copy_enhanced_barrier_for_vendor(NVIDIA_VENDOR_ID, Some(raw)));
+            assert!(!copy_enhanced_barrier_asked(Some(raw)));
         }
         for raw in ["", "  ", "auto"] {
-            assert!(!copy_enhanced_barrier_for_vendor(AMD_VENDOR_ID, Some(raw)));
-            assert!(copy_enhanced_barrier_for_vendor(NVIDIA_VENDOR_ID, Some(raw)));
+            assert!(!copy_enhanced_barrier_asked(Some(raw)));
         }
     }
 

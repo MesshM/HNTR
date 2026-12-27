@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+    D3D12_RESOURCE_DESC, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
     D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATES, ID3D12Resource,
 };
 use windows::core::Interface;
@@ -76,7 +76,6 @@ pub struct Evaluated {
 pub(crate) trait PcUpscaler: Send {
     fn phase_count(&self, render: u32, display: u32) -> i32;
     fn record(&mut self, list: &HostList, inputs: &UpscaleInputs<'_>) -> Result<Evaluated, &'static str>;
-    fn invalidate_history(&mut self);
     fn vram_bytes(&self) -> u64 {
         0
     }
@@ -270,10 +269,6 @@ impl PcUpscaler for FsrNativeBackend {
         native_result(inputs, result)
     }
 
-    fn invalidate_history(&mut self) {
-        FsrNativeBackend::invalidate_history(self);
-    }
-
     fn vram_bytes(&self) -> u64 {
         FsrNativeBackend::vram_bytes(self)
     }
@@ -295,10 +290,6 @@ impl PcUpscaler for DittoNativeBackend {
             self.evaluate(list.list(), &input)
         });
         native_result(inputs, result)
-    }
-
-    fn invalidate_history(&mut self) {
-        DittoNativeBackend::invalidate_history(self);
     }
 
     fn vram_bytes(&self) -> u64 {
@@ -324,10 +315,6 @@ impl PcUpscaler for XessNativeBackend {
             self.evaluate(list.list(), &input)
         });
         native_result(inputs, result)
-    }
-
-    fn invalidate_history(&mut self) {
-        XessNativeBackend::invalidate_history(self);
     }
 
     fn vram_bytes(&self) -> u64 {
@@ -880,8 +867,6 @@ mod tests {
         fn record(&mut self, _: &HostList, _: &UpscaleInputs<'_>) -> Result<Evaluated, &'static str> {
             Err("nothing to record")
         }
-
-        fn invalidate_history(&mut self) {}
 
         fn lists_done(&mut self) {
             self.0.fetch_add(1, Relaxed);

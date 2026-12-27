@@ -1,3 +1,7 @@
+
+// Dormant: no ray denoiser of this build reads these signals. They are what AMD's
+// FSR Ray Regeneration would be fed from.
+#![allow(dead_code)]
 use crate::{host::HostList, resource::HostTexture};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::{AcqRel, Acquire, Relaxed, Release}};

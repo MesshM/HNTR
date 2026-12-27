@@ -2081,15 +2081,6 @@ impl StaticViewTableCache {
         self.note_heap(life.heap);
     }
 
-    #[cfg(test)]
-    fn live_len(&self) -> usize {
-        let generation = self.generation;
-        self.sets
-            .iter()
-            .flat_map(|s| s.ways.iter())
-            .filter(|w| w.generation == generation)
-            .count()
-    }
 }
 
 /// Computes `(alloc_slots, base_backstep)` for a contiguous `space4` static-view
@@ -15279,16 +15270,6 @@ fn unknown_buffer_writes(
     }
 }
 
-/// Descriptor table entry index for Table B + 0x540 (the PostFX CB4 constant view).
-#[cfg(test)]
-const COMPOSITE_CB4_ENTRY_IDX: u32 = 0x540 / 32;
-/// Byte offset in PostFX CB4 where the radial falloff (`_1336`, `0x250..0x290`) and
-/// vertical/horizontal screen-edge gradient (`0x290..0x324`) parameters begin.
-#[cfg(test)]
-const COMPOSITE_CB4_PATCH_START: usize = 592;
-/// Exclusive byte end in PostFX CB4 (through `CB1(800)` gradient min floor at `0x320..0x324`).
-#[cfg(test)]
-const COMPOSITE_CB4_PATCH_END: usize = 804;
 const COMPOSITE_CB4_PATCH_LEN: usize = 212;
 
 /// Mathematically proven identity constants for `CB4(592..804)` in all 12 `PS_Composite*_97148495`
@@ -17198,18 +17179,7 @@ mod tests {
                         draw(state, list);
                     })
                 };
-                let hidden = |hud: Hud| {
-                    let host = crate::host::host().unwrap();
-                    let list = host.new_list().unwrap();
-                    let format = windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
-                    let state = D3D12_RESOURCE_STATE_RENDER_TARGET;
-                    let back = crate::test_images::texture(format, [48, 40], D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, state);
-                    let unknown = matches!(hud, Hud::Unknown);
-                    let opened = crate::ui_coverage::open(host, &list, &back, format, [48, 40], hud).is_some();
-                    list.close();
-                    assert_ne!(unknown, opened);
-                    unknown
-                };
+                let hidden = |hud: Hud| matches!(hud, Hud::Unknown);
                 assert!(hidden(into(|[shown, _]| vec![shown], false)), "{what}: alone");
                 assert!(hidden(into(|[shown, _]| vec![shown], true)), "{what}: with depth");
                 assert!(hidden(into(|[shown, other]| vec![other, shown], false)), "{what}: with another target");

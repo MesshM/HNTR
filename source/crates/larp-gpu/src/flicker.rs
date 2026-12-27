@@ -255,35 +255,6 @@ struct Upscale {
 }
 
 impl Upscale {
-    fn evaluated(
-        &mut self,
-        title_frame: u64,
-        wanted_rr: bool,
-        reconstructed: Option<bool>,
-        why: Option<&'static str>,
-    ) {
-        self.evals += 1;
-        self.title_frame = Some(title_frame);
-        if reconstructed == Some(true) {
-            self.reconstructed += 1;
-        } else if wanted_rr {
-            self.fell_back += 1;
-            self.reason = Some(why.unwrap_or(if reconstructed.is_none() {
-                "evaluation_failed"
-            } else {
-                "ray_reconstruction_evaluation_failed"
-            }));
-        }
-    }
-
-    fn hit_guide(&mut self, bound: bool) {
-        if bound {
-            self.hit_bound += 1;
-        } else {
-            self.hit_null += 1;
-        }
-    }
-
     fn hit_guide_bound(&self) -> Option<bool> {
         (self.hit_bound + self.hit_null > 0).then_some(self.hit_null == 0)
     }
@@ -308,18 +279,6 @@ fn upscale_latch() -> MutexGuard<'static, Upscale> {
         jitter_offset: None,
     });
     UPSCALE.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-pub(crate) fn upscaled(wanted_rr: bool, reconstructed: Option<bool>, why: Option<&'static str>) {
-    if state_enabled() {
-        upscale_latch().evaluated(crate::frame::current(), wanted_rr, reconstructed, why);
-    }
-}
-
-pub(crate) fn specular_hit_guide(bound: bool) {
-    if state_enabled() {
-        upscale_latch().hit_guide(bound);
-    }
 }
 
 pub(crate) fn jitter_query(index: i32, count: i32) {
@@ -840,44 +799,6 @@ mod tests {
             [0xa7, 0x45, 0x23, 0x45 ^ 0x23 ^ 0x5c]
         );
         assert_eq!(marker_set_bits(0b1010_0001).collect::<Vec<_>>(), [0, 5, 7]);
-    }
-
-    #[test]
-    fn upscale_latch_counts_fallbacks_and_names_their_reason() {
-        let mut u = Upscale::default();
-        u.evaluated(40, true, Some(true), None);
-        assert_eq!(
-            (u.evals, u.reconstructed, u.fell_back, u.reason),
-            (1, 1, 0, None)
-        );
-        u.evaluated(
-            41,
-            true,
-            Some(false),
-            Some("a guide has no defined layout this frame"),
-        );
-        assert_eq!((u.evals, u.fell_back, u.title_frame), (2, 1, Some(41)));
-        assert_eq!(u.reason, Some("a guide has no defined layout this frame"));
-        let mut runtime = Upscale::default();
-        runtime.evaluated(7, true, Some(false), None);
-        assert_eq!(runtime.reason, Some("ray_reconstruction_evaluation_failed"));
-        let mut failed = Upscale::default();
-        failed.evaluated(7, true, None, None);
-        assert_eq!(failed.reason, Some("evaluation_failed"));
-        let mut sr = Upscale::default();
-        sr.evaluated(7, false, Some(false), None);
-        assert_eq!((sr.evals, sr.fell_back, sr.reason), (1, 0, None));
-    }
-
-    #[test]
-    fn specular_hit_guide_is_bound_only_when_every_bind_had_a_texture() {
-        let mut u = Upscale::default();
-        assert_eq!(u.hit_guide_bound(), None);
-        u.hit_guide(true);
-        assert_eq!(u.hit_guide_bound(), Some(true));
-        u.hit_guide(false);
-        assert_eq!(u.hit_guide_bound(), Some(false));
-        assert_eq!((u.hit_bound, u.hit_null), (1, 1));
     }
 
     #[test]

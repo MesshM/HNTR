@@ -132,17 +132,11 @@ impl LayerAddresses {
         }
     }
 
+    #[cfg(test)]
     const fn written(self) -> [usize; 4] {
         [self.spatial, self.mirror, self.uavs[0], self.uavs[1]]
     }
 
-    fn output(self, index: usize, glass_temporal: bool, parity: usize) -> Option<(usize, usize)> {
-        if index == 1 && !glass_temporal {
-            Some((self.spatial, 0x876e318))
-        } else {
-            Some((*self.uavs.get(parity)?, *self.srvs.get(parity)?))
-        }
-    }
 }
 
 fn reflection_pool_views() -> impl Iterator<Item = usize> {
@@ -346,7 +340,6 @@ mod tests {
     }
 
     const TEXTURE_SIZE: [u16; 2] = [3840, 2160];
-    static COUNTING_CLEARS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     struct Views {
         texture: Box<[u16; 0x20]>,

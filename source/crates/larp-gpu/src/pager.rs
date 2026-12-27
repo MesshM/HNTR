@@ -305,18 +305,17 @@ fn is_highres_for_fg(size: Option<[u32; 2]>) -> bool {
     size.is_some_and(|[w, h]| h >= 1440 || w >= 2560)
 }
 
-fn fg_requested(dlss_count: u32, skodar_chosen: bool, xess_asked: bool, presenting: bool) -> bool {
-    dlss_count != 0 || skodar_chosen || xess_asked || presenting
+fn fg_requested(fg_count: u32, xess_asked: bool, presenting: bool) -> bool {
+    fg_count != 0 || xess_asked || presenting
 }
 
 fn fg_or_framewarp_requested(
-    dlss_count: u32,
-    skodar_chosen: bool,
+    fg_count: u32,
     xess_asked: bool,
-     presenting: bool,
+    presenting: bool,
     framewarp_wanted: bool,
 ) -> bool {
-    fg_requested(dlss_count, skodar_chosen, xess_asked, presenting) || framewarp_wanted
+    fg_requested(fg_count, xess_asked, presenting) || framewarp_wanted
 }
 
 static REQUESTED_OUTPUT: OnceLock<[u32; 2]> = OnceLock::new();
@@ -343,7 +342,6 @@ fn fg_output_size(
 fn fg_highres_active() -> bool {
     let fg_on = fg_or_framewarp_requested(
         crate::framegen::asked_count(),
-        false,
         crate::xefg::on(),
         crate::xefg::presents(),
         crate::framewarp::wanted(),
@@ -2509,9 +2507,9 @@ mod tests {
     #[test]
     fn xess_fg_2x_at_a_configured_1440p_caps_an_eight_gb_card_before_the_first_present() {
         const MIB: u64 = 1 << 20;
-        let xess_fg_2 = fg_requested(0, false, true, false);
+        let xess_fg_2 = fg_requested(0, true, false);
         assert!(xess_fg_2, "LARP_XESS_FG=2 is known at open, before Intel's swap chain presents");
-        assert!(!fg_requested(0, false, false, false));
+        assert!(!fg_requested(0, false, false));
         let size = fg_output_size(None, Some([2560, 1440]), None, || Some([1920, 1080]));
         assert_eq!(size, Some([2560, 1440]), "the configured size wins over the display before a present");
         let fg_highres = xess_fg_2 && is_highres_for_fg(size);
@@ -2527,8 +2525,8 @@ mod tests {
     #[test]
     fn framewarp_at_1440p_caps_an_eight_gb_card_to_3200_mib() {
         const MIB: u64 = 1 << 20;
-        assert!(!fg_or_framewarp_requested(0, false, false, false, false));
-        let warp_only = fg_or_framewarp_requested(0, false, false, false, true);
+        assert!(!fg_or_framewarp_requested(0, false, false, false));
+        let warp_only = fg_or_framewarp_requested(0, false, false, true);
         assert!(warp_only);
         let size = fg_output_size(None, Some([2560, 1440]), None, || None);
         let highres = warp_only && is_highres_for_fg(size);

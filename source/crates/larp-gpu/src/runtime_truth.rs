@@ -3,8 +3,8 @@
 //! Collects:
 //! - Every `perf_flags.rs` switch with effective value + source (`default` | `env` | `lmb_toml`)
 //! - Requested vs effective clamped F10/engine settings
-//! - Live `dlss` / `framegen` / `skodar` / `slfg` / `xefg` / `reflex` status & counters
-//! - `shader_replace` BLAKE3 identity + `loaded[]` / `refused[]` / `skipped[]` / `excluded_nvidia[]`
+//! - Live upscaler / `framegen` / `xefg` status & counters
+//! - `shader_replace` BLAKE3 identity + `loaded[]` / `refused[]` / `skipped[]`
 //! - Scrubbed loaded DLL/mod inventory (`name`, canonical bucket `<INSTALL>|<MODS>|<SYS32>|<DRIVER>|<EXTERNAL>`,
 //!   `file_version`, `size`, `sha256`, `winmm_proxy` flag)
 //! - GPU driver version + HAGS / TDR registry keys
@@ -268,7 +268,7 @@ pub(crate) fn build_json(
     }
     let _ = writeln!(out, "  }},");
 
-    // 3. Live upscaler / FG / Reflex status & counters
+    // 3. Live upscaler / FG status & counters
     let framegen_running = crate::framegen::running().map(|g| g.name());
     let xefg_status = crate::xefg::status();
     let _ = writeln!(out, "  \"upscaler_and_fg\": {{");
@@ -302,13 +302,12 @@ pub(crate) fn build_json(
     let _ = writeln!(out, "    \"switched_off\": {},", sr.switched_off);
     let _ = writeln!(out, "    \"dir_exists\": {},", sr.dir_exists);
     let _ = writeln!(out, "    \"identity_blake3\": \"{}\",", sr.identity_hex);
-    let _ = writeln!(out, "    \"counts\": {{\"loaded\": {}, \"replaced\": {}, \"refused\": {}, \"untranslated\": {}, \"without_translation\": {}, \"skipped\": {}, \"excluded_nvidia\": {}}},",
-        sr.loaded.len(), sr.replaced_count, sr.refused_count, sr.untranslated_count, sr.without_translation_count, sr.skipped.len(), sr.excluded_nvidia.len()
+    let _ = writeln!(out, "    \"counts\": {{\"loaded\": {}, \"replaced\": {}, \"refused\": {}, \"untranslated\": {}, \"without_translation\": {}, \"skipped\": {}}},",
+        sr.loaded.len(), sr.replaced_count, sr.refused_count, sr.untranslated_count, sr.without_translation_count, sr.skipped.len()
     );
     write_json_str_list(&mut out, "    \"loaded\"", &sr.loaded, ",");
     write_json_str_list(&mut out, "    \"refused\"", &sr.refused, ",");
     write_json_str_list(&mut out, "    \"skipped\"", &sr.skipped, ",");
-    write_json_str_list(&mut out, "    \"excluded_nvidia\"", &sr.excluded_nvidia, ",");
     write_json_str_list(&mut out, "    \"native_bound\"", &sr.native_bound, ",");
     write_json_str_list(&mut out, "    \"native_fallback\"", &sr.native_fallback, "");
     let _ = writeln!(out, "  }},");
@@ -437,7 +436,7 @@ mod tests {
         lmb.insert("LARP_WDDM_BATCH".to_owned());
         let meta = HostRuntimeMeta {
             winmm_proxy: true,
-            gpu_name: Some("NVIDIA GeForce RTX 5090".into()),
+            gpu_name: Some("AMD Radeon RX 9060 XT".into()),
             driver_version: Some("621.01".into()),
         };
         let mods = vec![LoadedModule {

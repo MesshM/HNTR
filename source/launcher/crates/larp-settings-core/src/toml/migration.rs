@@ -94,7 +94,16 @@ pub fn is_retired_ownership_override(key: &str) -> bool {
     })
 }
 
+/// The two add-ons the user can declare as bought. Nothing else in `[addons]`
+/// is read: no free-form store ids and no `LARP_OWNED` override.
+pub fn is_owned_addon_setting(section: &str, key: &str) -> bool {
+    section == "addons" && matches!(key, "ultimate_edition" | "vice_city_pack")
+}
+
 pub fn is_retired_ownership_setting(section: &str, key: &str) -> bool {
+    if is_owned_addon_setting(section, key) {
+        return false;
+    }
     if section.eq_ignore_ascii_case("addons") || is_retired_ownership_override(key) {
         return true;
     }
@@ -115,9 +124,8 @@ fn is_former_content_pack_key(key: &str) -> bool {
 }
 
 fn discard_retired_ownership(doc: &mut LmbDoc) {
-    doc.root.retain(|key, _| {
-        !key.eq_ignore_ascii_case("addons") && !is_retired_ownership_setting("", key)
-    });
+    doc.root
+        .retain(|key, _| !is_retired_ownership_setting("", key));
     for (name, entry) in &mut doc.root {
         if let Entry::Table(table) = entry {
             table.retain(|key, _| !is_retired_ownership_setting(name, key));
@@ -132,6 +140,10 @@ fn discard_retired_ownership(doc: &mut LmbDoc) {
             }
         }
     }
+    doc.root.retain(|key, entry| {
+        !key.eq_ignore_ascii_case("addons")
+            || matches!(entry, Entry::Table(table) if !table.is_empty())
+    });
 }
 
 fn text(doc: &LmbDoc, section: &str, key: &str) -> Option<String> {

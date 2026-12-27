@@ -546,19 +546,6 @@ fn eligible_slice(len: u64, readback: bool) -> Option<u64> {
     (!readback).then(|| slice_len(len)).flatten()
 }
 
-pub(crate) fn native_gpu_upload(device: &ID3D12Device) -> bool {
-    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS16::default();
-    // SAFETY: the device writes a feature record of the supplied type and size.
-    let asked = unsafe {
-        device.CheckFeatureSupport(
-            D3D12_FEATURE_D3D12_OPTIONS16,
-            (&raw mut options).cast(),
-            size_of_val(&options) as u32,
-        )
-    };
-    asked.is_ok() && options.GPUUploadHeapSupported.as_bool()
-}
-
 fn gpu_upload(host: &crate::host::Host) -> bool {
     host.native_gpu_upload()
 }

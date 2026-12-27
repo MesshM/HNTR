@@ -143,8 +143,6 @@ mod finals;
 pub mod cardzones;
 mod fillclose;
 mod formatviews;
-mod hags;
-pub use hags::scheduling_requested as hags_scheduling_requested;
 mod halves;
 pub mod hdr;
 pub mod hdrauto;
@@ -177,7 +175,6 @@ mod queues;
 pub use queues::real_compute_queue;
 pub mod sga_bridge;
 mod t4;
-pub(crate) mod ui_coverage;
 #[cfg(test)]
 mod test_images;
 mod uber_dump;

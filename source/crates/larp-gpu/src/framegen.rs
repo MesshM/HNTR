@@ -221,10 +221,6 @@ pub fn ask_generator(which: Option<u32>) {
     }
 }
 
-pub(crate) fn asked_at_start() -> bool {
-    asked() > 0
-}
-
 /// For the settings menu: how frame generation stands against what was
 /// asked for, and which generator generates; empty while none is asked for.
 pub fn status() -> String {
@@ -463,6 +459,7 @@ static CAMERA_SOURCE: OnceLock<fn() -> Option<Camera>> = OnceLock::new();
 
 #[derive(Clone, Copy)]
 pub(crate) struct TitleFrameInputs {
+    #[cfg_attr(not(test), allow(dead_code))]
     camera: Option<Camera>,
     late_input: Option<framewarp::Input>,
 }
@@ -1588,6 +1585,7 @@ const CUT_METRES: f64 = 25.0;
 const CUT_COSINE: f64 = 0.5;
 const CUT_ZOOM: f64 = 1.5;
 
+#[cfg(test)]
 pub(crate) fn title_view(planes: [f32; 2], fov: f32, depth_inverted: bool) -> Option<View> {
     let camera = TITLE_FRAME_INPUTS.get()?.camera?;
     View::of_parts(&camera, planes, fov, depth_inverted)
@@ -2801,7 +2799,6 @@ fn make_feature(made: Made) -> Result<Feature, MakeFailed> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MakeFailed {
     Refused,
-    Transient,
 }
 
 fn remember_refusal(refused: &mut Option<Made>, wanted: Made, failed: MakeFailed) {
@@ -3817,11 +3814,6 @@ fn present_frame(
     true
 }
 
-#[inline]
-fn bare_used_allows_no_ui(warp_wanted: bool) -> bool {
-    warp_wanted && framewarp::with_fg()
-}
-
 /// The swap chain's buffers are about to be made again (or its window replaced):
 /// drains all FG, Frame Warp, Skodar helper, and dedicated `PresentQueue` work
 /// before releasing GPU resources. Returns [`crate::present_queue::DrainOutcome`];
@@ -4205,9 +4197,6 @@ impl CameraSource {
             || matches!((self, now), (Self::Synced, Self::Projection) | (Self::Projection, Self::Synced))
     }
 
-    fn reprojects_from(self, earlier: Self) -> bool {
-        self.recorded() && earlier.recorded()
-    }
 }
 
 fn note_camera_source_change(was: CameraSource, now: CameraSource) {
@@ -4385,14 +4374,6 @@ impl View {
     }
 }
 
-fn eligible_earlier(
-    previous: Option<(View, CameraSource)>,
-    camera: CameraSource,
-    reset: bool,
-) -> Option<(View, CameraSource)> {
-    previous.filter(|&(_, was)| !reset && was.keeps_history(camera))
-}
-
 pub(crate) const FG_IDENTITY: [[f32; 4]; 4] = [
     [1.0, 0.0, 0.0, 0.0],
     [0.0, 1.0, 0.0, 0.0],
@@ -4449,7 +4430,6 @@ mod camera_math_tests {
         let missing = select_present_views(None, None, || Some(projection), FgCameraMode::Real).unwrap();
         assert_eq!(missing.source, CameraSource::Projection);
         assert_eq!(missing.fg_view.axes(), projection.axes());
-        assert!(super::eligible_earlier(Some((current, CameraSource::Real)), missing.source, false).is_none());
     }
 
 
@@ -5009,23 +4989,6 @@ fn fg_spin_us_parses_default_and_clamps_range() {
 
 #[cfg(test)]
 #[test]
-fn generation_preserves_history_across_synced_fallback_and_resets_for_real_projection_switches() {
-    let view = View::projection_only([0.1, 100.0], 1.0, [1920, 1080], false).unwrap();
-    use CameraSource::{Projection, Real, Synced};
-    assert!(eligible_earlier(Some((view, Real)), Projection, false).is_none());
-    assert!(eligible_earlier(Some((view, Projection)), Projection, false).is_some());
-    assert!(eligible_earlier(Some((view, Projection)), Real, false).is_none());
-    assert!(eligible_earlier(Some((view, Real)), Real, false).is_some());
-    assert!(eligible_earlier(Some((view, Real)), Real, true).is_none());
-    assert!(eligible_earlier(Some((view, Synced)), Real, false).is_some());
-    assert!(eligible_earlier(Some((view, Real)), Synced, false).is_some());
-    assert!(eligible_earlier(Some((view, Synced)), Synced, false).is_some());
-    assert!(eligible_earlier(Some((view, Synced)), Projection, false).is_some());
-    assert!(eligible_earlier(Some((view, Projection)), Synced, false).is_some());
-}
-
-#[cfg(test)]
-#[test]
 fn a_frame_long_after_the_last_and_three_usual_intervals_starts_history_anew() {
     let (last, usual) = (AtomicU64::new(0), AtomicU64::new(0));
     assert_eq!(history_gap(&last, &usual, 0), None);
@@ -5053,31 +5016,6 @@ fn a_frame_long_after_the_last_and_three_usual_intervals_starts_history_anew() {
     assert_eq!(history_gap(&last, &usual, now), None);
     now += 101_000;
     assert_eq!(history_gap(&last, &usual, now), Some(101_000));
-}
-
-#[cfg(test)]
-#[test]
-fn generation_history_survives_steady_frames_and_synced_fallback_and_restarts_on_a_hitch() {
-    let view_a = View::projection_only([0.1, 100.0], 1.0, [1920, 1080], false).unwrap();
-    let view_b = View::projection_only([0.1, 200.0], 1.1, [1920, 1080], false).unwrap();
-    let (last, usual) = (AtomicU64::new(1), AtomicU64::new(16_000));
-    let (off, on) = (CameraSource::Projection, CameraSource::Synced);
-    let mut slot: Option<(View, CameraSource)> = None;
-    let step = |slot: &mut Option<(View, CameraSource)>, view: View, camera: CameraSource, now: u64| {
-        let gap = history_gap(&last, &usual, now).is_some();
-        let earlier = eligible_earlier(slot.take(), camera, gap);
-        *slot = Some((view, camera)); // This fixture accepts every frame.
-        earlier
-    };
-    assert!(step(&mut slot, view_a, off, 16_001).is_none());
-    assert!(step(&mut slot, view_b, off, 32_001).is_some_and(|(view, _)| view.fov == view_a.fov));
-    assert!(step(&mut slot, view_a, off, 48_001).is_some_and(|(view, _)| view.fov == view_b.fov));
-    assert!(step(&mut slot, view_b, off, 248_001).is_none());
-    assert!(step(&mut slot, view_a, off, 264_001).is_some_and(|(view, _)| view.fov == view_b.fov));
-    assert!(step(&mut slot, view_b, on, 280_001).is_some_and(|(view, _)| view.fov == view_a.fov));
-    assert!(step(&mut slot, view_a, on, 296_001).is_some_and(|(view, _)| view.fov == view_b.fov));
-    assert!(step(&mut slot, view_b, off, 312_001).is_some_and(|(view, _)| view.fov == view_a.fov));
-    assert!(step(&mut slot, view_a, off, 328_001).is_some_and(|(view, _)| view.fov == view_b.fov));
 }
 
 #[cfg(test)]

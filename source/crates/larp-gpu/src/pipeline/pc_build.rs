@@ -52,10 +52,6 @@ pub(crate) struct PcPass {
 }
 
 impl PcPass {
-    pub(crate) fn native(&self) -> bool {
-        larp_shader::emit::sites::nvapi_op98() && self.uses_nvapi_op98
-    }
-
     pub(crate) fn dxil(&self, index: usize) -> &[u8] {
         self.shaders.get(index).map_or(&[][..], |shader| &shader.dxil)
     }
@@ -299,17 +295,17 @@ pub(crate) fn admit_replacement(
 }
 
 fn check_replacement(
-    hash: &str,
-    stage: &str,
+    _hash: &str,
+    _stage: &str,
     shader: &PcCachedShader,
     candidate: &NativeReplacement,
 ) -> Result<(), String> {
     let link_hash = Some(shader.identity.link_hash);
     let manifest = PcReplacementManifest {
         root_blob_sha256: candidate.root_blob_sha256,
-        ..PcReplacementManifest::current(link_hash, false)
+        ..PcReplacementManifest::current(link_hash)
     };
-    let audit = validate_pc_replacement_dxil(hash, stage, candidate.dxil, &manifest, link_hash)
+    let audit = validate_pc_replacement_dxil(candidate.dxil, &manifest, link_hash)
         .map_err(|error| error.to_string())?;
     if audit.uses_hdr_layer_cbv != shader.uses_hdr_layer_cbv || audit.uses_rect_draw_cbv != shader.uses_rect_draw_cbv {
         return Err("it binds other root constants than the translation".to_owned());

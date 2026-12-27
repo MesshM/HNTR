@@ -323,25 +323,6 @@ unsafe extern "system" fn sun_target() -> usize {
     }
 }
 
-pub(super) unsafe fn read_wet(ctx: usize) {
-    pt::read_wet(|| unsafe {
-        if !pt::reads_material()
-            || context() != Some(ctx)
-            || (!pt::is_active() && !render_key().is_some_and(|(viewport, serial)| {
-                WET_CAPTURED_SERIAL[viewport as usize].load(Acquire) == serial
-            }))
-        {
-            return None;
-        }
-        let m = snapshot()?;
-        let coat = global(0x876e980 + 8 * m.index as usize);
-        let coat_view = read::<usize>(backing(coat) + 0x28);
-        super::reflection_cut::transition(ctx, coat_view, 0x103);
-        super::reflection_cut::transition(ctx, global(0x8d41f78), 0x103);
-        Some(m)
-    });
-}
-
 unsafe fn snapshot() -> Option<Material> {
     unsafe {
         let viewport = slot()? as u32;

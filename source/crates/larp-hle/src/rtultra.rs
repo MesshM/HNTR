@@ -14,7 +14,7 @@
 //!   Q3/SR_DESTROY crash guards remain active); `auto`/`crisp`/`max`/`raw`/`rr` opt into tuning.
 
 use std::sync::{Mutex, OnceLock};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::{AcqRel, Acquire, Relaxed, Release}};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering::{Acquire, Relaxed, Release}};
 
 // Retail build ray-tracing quality table (stride 0x100): High (Q2) and Ultra (Q3) rows.
 const Q2: usize = 0x06B4_D960;
@@ -1668,15 +1668,6 @@ pub(crate) mod testing {
     }
 
     impl ReflectionTitle {
-        pub(crate) fn booted_from_env() -> Self {
-            Self::booted(boot_full_rate())
-        }
-
-        pub(crate) fn enable_q3(&self) {
-            Q3_VERIFIED.store(true, Release);
-            arm_q3().unwrap();
-        }
-
         pub(crate) fn booted(asked: Option<bool>) -> Self {
             let serial = title_guard::serial();
             let mock = title_guard::Guarded::new(0x0880_0000);
@@ -1699,10 +1690,6 @@ pub(crate) mod testing {
 
         pub(crate) fn frame_reset(&self) {
             unsafe { on_sr_reset(std::ptr::null_mut()) };
-        }
-
-        pub(crate) fn recreates(&self) {
-            self.frame_reset();
         }
 
         pub(crate) fn tile_lists(&self) -> [[u64; 3]; 4] {

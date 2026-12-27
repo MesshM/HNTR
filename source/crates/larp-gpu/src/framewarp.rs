@@ -31,7 +31,7 @@ fn parse_mode_with_alias(value: Option<&str>, alias: Option<&str>, reflex: Optio
 fn parse_mode(value: Option<&str>) -> Mode {
     let value = value.map(|v| v.trim().to_ascii_lowercase());
     match value.as_deref() {
-        Some("1" | "on" | "true" | "native" | "yes" | "ngx" | "reflex2") => Mode::Native,
+        Some("1" | "on" | "true" | "native" | "yes") => Mode::Native,
         _ => Mode::Off,
     }
 }
@@ -225,7 +225,6 @@ const ROTATE: u32 = 4;
 const RESERVOIR: u32 = 8;
 const SCRGB: u32 = 16;
 const UPDATE_RESERVOIR: u32 = 32;
-const COMPOSITE_ONLY: u32 = 64;
 const CLEAR_SPLAT: u32 = 128;
 
 type Resources<'a, const N: usize> = [Option<(&'a ID3D12Resource, DXGI_FORMAT)>; N];
@@ -968,7 +967,7 @@ mod tests {
     #[test]
     fn mode_aliases_match_case_insensitively_and_stay_opt_in() {
         assert_eq!(parse_mode(None), Mode::Off);
-        for value in ["On", "TRUE", " Native ", "NGX"] {
+        for value in ["On", "TRUE", " Native "] {
             assert_eq!(parse_mode(Some(value)), Mode::Native);
         }
         for value in ["Off", "0"] {

@@ -37,18 +37,13 @@ fn nanoseconds(d: Duration) -> u64 {
     u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)
 }
 
-/// Gives `plan`'s interval to the frame clock, and says how many generated
-/// frames the interval then in force leaves room for.
+/// Gives `plan`'s interval to the frame clock.
 fn enforce(plan: &crate::pacing::CapPlan) {
-    let clock = plan.clock_override();
-    crate::frame::set_pacing_override(clock);
-    let enforced = nanoseconds(crate::frame::title_schedule()).max(clock.map_or(0, nanoseconds));
-    crate::pacing::arm(crate::pacing::armed_generated(plan, enforced));
+    crate::frame::set_pacing_override(plan.clock_override());
 }
 
 fn paced_tick() {
     crate::outputrate::on_tick();
-    crate::pacing::transitions::say_queued();
     let request = crate::pacing::request();
     let (plan, changed) = crate::pacing::refresh_plan(request, observed(), names());
     enforce(&plan);
@@ -101,9 +96,3 @@ pub(crate) fn present_begin() {
     larp_core::phase::present_begin();
 }
 
-#[cfg(test)]
-pub(crate) mod testing {
-    pub(crate) fn tick(plan: &crate::pacing::CapPlan) {
-        super::enforce(plan);
-    }
-}

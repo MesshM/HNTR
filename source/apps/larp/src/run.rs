@@ -1135,7 +1135,7 @@ mod menu_choice_tests {
             return;
         };
 
-        let (text, count, backend) = match case.as_str() {
+        let (text, count, _) = match case.as_str() {
             "canonical" => (
                 "[graphics]\nupscaler = \"fsr\"\nfg_backend = \"mvfg\"\nfg_multiplier = \"3x\"\n",
                 2,
@@ -1262,7 +1262,7 @@ fn quiet_title_watchdog(base: usize, hash: &blake3::Hash) -> Option<QuietTitleWa
 
 #[cfg(test)]
 mod v070_ux_tests {
-    use super::{SHEET_VARS, is_native_ultrawide, resolve_match_monitor};
+    use super::{is_native_ultrawide, resolve_match_monitor};
 
     #[test]
     fn match_monitor_keeps_series_s_capped_at_1440p_on_4k_and_1440p_monitors() {

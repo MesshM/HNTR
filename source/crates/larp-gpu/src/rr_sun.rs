@@ -1,3 +1,7 @@
+
+// Dormant: no ray denoiser of this build reads these signals. They are what AMD's
+// FSR Ray Regeneration would be fed from.
+#![allow(dead_code)]
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 

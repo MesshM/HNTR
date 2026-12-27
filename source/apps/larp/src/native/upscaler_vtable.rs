@@ -658,18 +658,6 @@ mod tests {
         assert_eq!(TABLE_BYTES, 0x88);
     }
 
-    fn centered_discrepancy(points: &[[f64; 2]]) -> f64 {
-        let n = points.len() as f64;
-        let off = |v: f64| (v - 0.5).abs();
-        let alone = |p: &[f64; 2]| p.iter().map(|&v| 1.0 + 0.5 * off(v) - 0.5 * off(v) * off(v)).product::<f64>();
-        let paired = |p: &[f64; 2], q: &[f64; 2]| {
-            (0..2).map(|i| 1.0 + 0.5 * off(p[i]) + 0.5 * off(q[i]) - 0.5 * (p[i] - q[i]).abs()).product::<f64>()
-        };
-        let singles: f64 = points.iter().map(alone).sum();
-        let pairs: f64 = points.iter().flat_map(|p| points.iter().map(move |q| paired(p, q))).sum();
-        ((13.0_f64 / 12.0).powi(2) - 2.0 / n * singles + pairs / (n * n)).sqrt()
-    }
-
     #[test]
     fn upscalers_keep_the_title_s_endless_sequence() {
         assert_eq!(phase_jitter(true, 0, 32), [0.0, 0.0]);

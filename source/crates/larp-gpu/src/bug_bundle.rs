@@ -858,7 +858,6 @@ fn make(request: u64, rx: &Receiver<Shot>) -> BundleNotice {
     let anomalies = detect_summary_anomalies(
         diff_report.as_ref(),
         &mini_pix.anomalies,
-        &host_meta,
         &vars,
     );
 
@@ -1171,7 +1170,6 @@ fn collect(zip: &mut Zip, places: &Places, scrub: &Scrub, shot: Result<&Picture,
 fn detect_summary_anomalies(
     diff: Option<&crate::burst_diff::BurstDiffReport>,
     mp: &crate::mini_pix::MiniPixAnomalies,
-    host_meta: &HostRuntimeMeta,
     vars: &[(String, String)],
 ) -> Vec<String> {
     let mut out = Vec::new();
@@ -4085,7 +4083,7 @@ mod tests {
         let fg_text = String::from_utf8_lossy(&fg.raw);
         assert!(!fg_text.to_ascii_lowercase().contains("quintessa"), "frame_graph not scrubbed: {fg_text}");
 
-        let anomalies = detect_summary_anomalies(None, &mp.anomalies, &host_meta, &[]);
+        let anomalies = detect_summary_anomalies(None, &mp.anomalies, &[]);
 
         let text = summary_v2(
             1_765_826_700,

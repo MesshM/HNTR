@@ -150,8 +150,6 @@ pub(crate) const BIND_PLAN: &str = "LARP_BIND_PLAN";
 pub(crate) const DESC_BATCH_32: &str = "LARP_DESC_BATCH_32";
 pub(crate) const CONST_RAW_SRV_CACHE: &str = "LARP_CONST_RAW_SRV_CACHE";
 pub(crate) const PLACED_WORDS_FAST: &str = "LARP_PLACED_WORDS_FAST";
-pub(crate) const RT_NVAPI_NATIVE: &str = "LARP_RT_NVAPI_NATIVE";
-pub(crate) const RT_NVAPI_ELIDE_COPIES: &str = "LARP_RT_NVAPI_ELIDE_COPIES";
 pub(crate) const SAFECOPY_AVX512: &str = "LARP_SAFECOPY_AVX512";
 pub(crate) const PIPELINE_READY_FAST: &str = "LARP_PIPELINE_READY_FAST";
 pub(crate) const PLACED_BUFFER_FAST: &str = "LARP_PLACED_BUFFER_FAST";
@@ -250,39 +248,6 @@ fn env_bool_default_off_init(cell: &OnceLock<bool>, var: &'static str, label: &s
     *cell.get_or_init(|| {
         let on = flag_on_default_off(std::env::var_os(var).as_deref());
         tracing::info!(on, "perf: {label} ({var}, default off)");
-        on
-    })
-}
-
-#[inline]
-pub(crate) fn env_bool_default_if(
-    cell: &OnceLock<bool>,
-    var: &'static str,
-    default_on: fn() -> bool,
-    label: &str,
-) -> bool {
-    #[cfg(test)]
-    if let Some(on) = forced_flag(var) {
-        return on;
-    }
-    if let Some(&on) = cell.get() {
-        return on;
-    }
-    env_bool_default_if_init(cell, var, default_on(), label)
-}
-
-#[cold]
-#[inline(never)]
-fn env_bool_default_if_init(
-    cell: &OnceLock<bool>,
-    var: &'static str,
-    default_on: bool,
-    label: &str,
-) -> bool {
-    *cell.get_or_init(|| {
-        let on = flag_on_with_default(std::env::var(var).ok().as_deref(), default_on);
-        let default_note = if default_on { "default on" } else { "default off on wine or under PIX" };
-        tracing::info!(on, "perf: {label} ({var}, {default_note})");
         on
     })
 }
@@ -763,96 +728,6 @@ mod tests {
     }
 
     #[test]
-    fn rt_nvapi_flags_default_by_wine_and_honor_overrides() {
-        let default_on = !crate::host::on_wine();
-        for (var, getter) in [
-            (super::RT_NVAPI_NATIVE, super::rt_nvapi_native as fn() -> bool),
-            (super::RT_NVAPI_ELIDE_COPIES, super::rt_nvapi_elide_copies as fn() -> bool),
-        ] {
-            let raw = std::env::var(var).ok();
-            assert_eq!(getter(), super::flag_on_with_default(raw.as_deref(), default_on), "{var}");
-            if raw.is_none() {
-                assert_eq!(getter(), default_on, "{var} default mismatch (on_wine={})", !default_on);
-            }
-            super::with_forced(var, false, || assert!(!getter(), "{var} forced off"));
-            super::with_forced(var, true, || assert!(getter(), "{var} forced on"));
-        }
-
-        // Pure parser matrix: Wine/Proton (default_on=false) defaults OFF and honors explicit =1.
-        for unset_or_off in [None, Some(""), Some("  "), Some("0"), Some("off"), Some("FALSE"), Some("no"), Some("auto")] {
-            assert!(!super::flag_on_with_default(unset_or_off, false), "wine {unset_or_off:?}");
-        }
-        for explicit_on in ["1", " 1 ", "on", "ON", "true", "True", "yes"] {
-            assert!(super::flag_on_with_default(Some(explicit_on), false), "wine override {explicit_on}");
-        }
-        // Native Windows (default_on=true) defaults ON and honors explicit =0.
-        for unset_or_on in [None, Some(""), Some("1"), Some("on"), Some("true"), Some("yes")] {
-            assert!(super::flag_on_with_default(unset_or_on, true), "native {unset_or_on:?}");
-        }
-        for explicit_off in ["0", " 0 ", "off", "OFF", "false", "no"] {
-            assert!(!super::flag_on_with_default(Some(explicit_off), true), "native override {explicit_off}");
-        }
-    }
-
-    #[test]
-    fn rt_nvapi_flags_default_off_with_the_pix_gpu_capturer_and_honor_overrides() {
-        use super::{flag_on_with_default, rt_nvapi_default_with};
-        for (gpu_capturer_loaded, on_wine, default_on) in
-            [(false, false, true), (false, true, false), (true, false, false), (true, true, false)]
-        {
-            let default = rt_nvapi_default_with(gpu_capturer_loaded, on_wine);
-            assert_eq!(default, default_on, "pix={gpu_capturer_loaded} wine={on_wine}");
-            assert_eq!(flag_on_with_default(None, default), default_on, "pix={gpu_capturer_loaded} wine={on_wine}");
-            assert!(flag_on_with_default(Some("1"), default), "pix={gpu_capturer_loaded} wine={on_wine}");
-            assert!(!flag_on_with_default(Some("0"), default), "pix={gpu_capturer_loaded} wine={on_wine}");
-        }
-    }
-
-    #[test]
-    fn rt_nvapi_flags_honor_explicit_env_override_under_wine() {
-        const CHILD: &str = "LARP_TEST_RT_NVAPI_WINE_CHILD";
-        match std::env::var(CHILD).ok().as_deref() {
-            Some("unset") => {
-                let expect = !crate::host::on_wine();
-                assert_eq!(super::rt_nvapi_native(), expect);
-                assert_eq!(super::rt_nvapi_elide_copies(), expect);
-            }
-            Some("on") => {
-                assert!(super::rt_nvapi_native());
-                assert!(super::rt_nvapi_elide_copies());
-            }
-            Some("off") => {
-                assert!(!super::rt_nvapi_native());
-                assert!(!super::rt_nvapi_elide_copies());
-            }
-            _ => {
-                let exe = std::env::current_exe().unwrap();
-                for (mode, envs) in [
-                    ("unset", vec![]),
-                    ("on", vec![(super::RT_NVAPI_NATIVE, "1"), (super::RT_NVAPI_ELIDE_COPIES, "1")]),
-                    ("off", vec![(super::RT_NVAPI_NATIVE, "0"), (super::RT_NVAPI_ELIDE_COPIES, "0")]),
-                ] {
-                    let mut cmd = std::process::Command::new(&exe);
-                    cmd.args(["--exact", "perf_flags::tests::rt_nvapi_flags_honor_explicit_env_override_under_wine"])
-                        .env(CHILD, mode)
-                        .env_remove(super::RT_NVAPI_NATIVE)
-                        .env_remove(super::RT_NVAPI_ELIDE_COPIES);
-                    for (k, v) in envs {
-                        cmd.env(k, v);
-                    }
-                    let out = cmd.output().unwrap();
-                    assert!(
-                        out.status.success(),
-                        "mode={mode}: {} {}",
-                        String::from_utf8_lossy(&out.stdout),
-                        String::from_utf8_lossy(&out.stderr)
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
     fn pack4_subrender_flags_default_on_and_honor_opt_out() {
         for (var, getter) in [
             (super::BIND_PLAN, super::bind_plan as fn() -> bool),
@@ -1005,42 +880,6 @@ pub(crate) fn const_raw_srv_cache() -> bool {
 pub(crate) fn placed_words_fast() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     env_bool_default_on(&ON, PLACED_WORDS_FAST, "single-hash placed view record words")
-}
-
-fn rt_nvapi_default_on() -> bool {
-    rt_nvapi_default_with(crate::pix::gpu_capturer_loaded(), crate::host::on_wine())
-}
-
-fn rt_nvapi_default_with(gpu_capturer_loaded: bool, on_wine: bool) -> bool {
-    !gpu_capturer_loaded && !on_wine
-}
-
-/// Native NVAPI op98 RT triangle-vertex fetch (`LARP_RT_NVAPI_NATIVE`, default ON on
-/// native Windows, default OFF under Wine/Proton; auto-gated in `nvapi::qualify_rt_positions`
-/// on native NVIDIA D3D12 + RT + 0-ULP probe).
-#[inline]
-pub(crate) fn rt_nvapi_native() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    env_bool_default_if(
-        &ON,
-        RT_NVAPI_NATIVE,
-        rt_nvapi_default_on,
-        "native NVAPI op98 RT triangle-vertex fetch",
-    )
-}
-
-/// Elide BLAS triangle-position copies when NVAPI op98 is active and shader replacements are off
-/// (`LARP_RT_NVAPI_ELIDE_COPIES`, default ON on native Windows, default OFF under Wine/Proton;
-/// still requires active op98 + `LARP_SHADER_REPLACE=0`).
-#[inline]
-pub(crate) fn rt_nvapi_elide_copies() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    env_bool_default_if(
-        &ON,
-        RT_NVAPI_ELIDE_COPIES,
-        rt_nvapi_default_on,
-        "elide BLAS position copies under NVAPI op98",
-    )
 }
 
 #[inline]
@@ -1266,8 +1105,6 @@ pub(crate) fn snapshot() -> Vec<PerfFlagEntry> {
         PerfFlagEntry { name: DESC_BATCH_32, label: "batched 32-slot descriptor record reads", default_on: true, value: desc_batch_32() },
         PerfFlagEntry { name: CONST_RAW_SRV_CACHE, label: "per-list constant raw SRV dedup cache", default_on: true, value: const_raw_srv_cache() },
         PerfFlagEntry { name: PLACED_WORDS_FAST, label: "single-hash placed view record words", default_on: true, value: placed_words_fast() },
-        PerfFlagEntry { name: RT_NVAPI_NATIVE, label: "native NVAPI op98 RT triangle-vertex fetch", default_on: rt_nvapi_default_on(), value: rt_nvapi_native() },
-        PerfFlagEntry { name: RT_NVAPI_ELIDE_COPIES, label: "elide BLAS position copies under NVAPI op98", default_on: rt_nvapi_default_on(), value: rt_nvapi_elide_copies() },
         PerfFlagEntry { name: SAFECOPY_AVX512, label: "cached AVX-512 guarded copies (512+ bytes)", default_on: false, value: safecopy_avx512() },
         PerfFlagEntry { name: PIPELINE_READY_FAST, label: "settled pipeline lookups", default_on: true, value: pipeline_ready_fast() },
         PerfFlagEntry { name: PLACED_BUFFER_FAST, label: "zero-Arc placed buffer view writes", default_on: true, value: placed_buffer_fast() },

@@ -724,6 +724,24 @@ fn retired_ownership_keys_are_dropped_and_neighbours_survive() {
 }
 
 #[test]
+fn only_the_two_known_addons_can_be_declared_as_bought() {
+    let mut doc = LmbDoc::parse(
+        "[addons]\nultimate_edition = true\nvice_city_pack = false\nextra_ids = [\"LEGACYID\"]\nother = true\n",
+    );
+    migrate_in_place(&mut doc);
+    assert_eq!(doc.get("addons", "ultimate_edition"), Some(&LmbValue::Bool(true)));
+    assert_eq!(doc.get("addons", "vice_city_pack"), Some(&LmbValue::Bool(false)));
+    assert_eq!(doc.get("addons", "extra_ids"), None);
+    assert_eq!(doc.get("addons", "other"), None);
+
+    let imported = import_preset(
+        "[addons]\nultimate_edition = true\n[graphics]\nupscaler = \"fsr\"\n",
+    )
+    .unwrap();
+    assert_eq!(imported.preset.settings.get("addons", "ultimate_edition"), None);
+}
+
+#[test]
 fn presets_strip_paths_machine_fields_unknowns_and_overrides() {
     let input = r#"
 [meta]
@@ -751,7 +769,8 @@ LARP_UPSCALER = "off"
 LARP_RR_MODE = "off"
 "#;
     let imported = import_preset(input).unwrap();
-    assert!(!imported.stripped_keys.iter().any(|key| key.starts_with("addons.")));
+    assert!(imported.stripped_keys.contains(&"addons.ultimate_edition".into()));
+    assert!(!imported.stripped_keys.contains(&"addons.extra_ids".into()));
     for stripped in [
         "meta.cache_dir",
         "graphics.fg_camera",

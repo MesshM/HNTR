@@ -17,6 +17,10 @@
 //! ([`presented`], from `crate::framegen`) takes the first copy submitted
 //! for it since the target's last present.
 
+// The capture of the interface plane is dormant: no generator of this build reads it yet
+// (FSR takes one as its own interface input).
+#![allow(dead_code)]
+
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -128,7 +132,6 @@ fn release_interface() {
     *lock(&UI_TEXTURES) = None;
     *lock(&UI_PRESENTED) = None;
     lock(&HUD_SUBMITTED).iter_mut().for_each(|copied| copied.hud = Hud::Unknown);
-    crate::ui_coverage::release();
 }
 
 #[inline]
@@ -284,7 +287,6 @@ pub(crate) fn estimated_vram_bytes() -> u64 {
     u64::from(t.size[0]) * u64::from(t.size[1]) * bpp * (t.textures.len() as u64)
         + scratch
         + interface
-        + crate::ui_coverage::vram_bytes()
 }
 
 fn texel_bytes(format: i32) -> u64 {
@@ -1673,7 +1675,6 @@ pub(crate) mod tests {
             assert!(matches!(hud_of(&frames.shown.host.texture), Hud::Unknown));
             assert!(presented(&frames.shown.host.texture).is_some());
             assert!(lock(&PREPARED).is_none());
-            assert_eq!(crate::ui_coverage::vram_bytes(), 0);
         });
     }
 
@@ -1728,7 +1729,6 @@ pub(crate) mod tests {
             for _ in 0..2 {
                 present_plane();
                 assert_eq!(held(), (false, false, false));
-                assert_eq!(crate::ui_coverage::vram_bytes(), 0);
                 composed(false);
                 assert!(matches!(frames.hud(), Hud::Unknown));
             }

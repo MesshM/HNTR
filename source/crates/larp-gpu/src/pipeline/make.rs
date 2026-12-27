@@ -3815,20 +3815,15 @@ fn amd_glass_left_out(shaders: &[Arc<Shader>]) -> bool {
     if *KEEP.get_or_init(|| std::env::var_os("LARP_AMD_GLASS_PREPASS").is_some_and(|v| v == "1")) {
         return false;
     }
-    static IS_AMD: OnceLock<bool> = OnceLock::new();
-    let is_amd = *IS_AMD.get_or_init(|| crate::host::host().is_some_and(|h| h.is_amd()));
-    is_amd && shaders.iter().any(|s| s.hash.eq_ignore_ascii_case(AMD_GLASS_PREPASS))
+    shaders.iter().any(|s| s.hash.eq_ignore_ascii_case(AMD_GLASS_PREPASS))
 }
 
-/// Parses `LARP_AMD_LEAVE_OUT` on an AMD host:
-/// - unset / empty / `default`: [`AMD_EXPLOSION_MESH`] on native Windows AMD, empty otherwise;
+/// Parses `LARP_AMD_LEAVE_OUT`:
+/// - unset / empty / `default`: [`AMD_EXPLOSION_MESH`] on native Windows, empty under Wine;
 /// - `0` / `off` / `none` / `false` / `no`: empty;
-/// - `1` / `on`: [`AMD_EXPLOSION_MESH`] on any AMD host;
+/// - `1` / `on`: [`AMD_EXPLOSION_MESH`] anywhere;
 /// - comma-separated list of `default`, `on`/`1`, and 16-hex shader hashes (optional `0x` prefix).
-fn parse_amd_leave_out(value: Option<&str>, is_amd: bool, is_amd_win: bool) -> Vec<String> {
-    if !is_amd {
-        return Vec::new();
-    }
+fn parse_amd_leave_out(value: Option<&str>, windows: bool) -> Vec<String> {
     let raw = value.map(str::trim).filter(|v| !v.is_empty()).unwrap_or("default");
     if matches!(
         raw.to_ascii_lowercase().as_str(),
@@ -3845,7 +3840,7 @@ fn parse_amd_leave_out(value: Option<&str>, is_amd: bool, is_amd_win: bool) -> V
         let add = match token.as_str() {
             "default" => {
                 accepted = true;
-                if is_amd_win {
+                if windows {
                     AMD_EXPLOSION_MESH.to_owned()
                 } else {
                     continue;
@@ -3873,7 +3868,7 @@ fn parse_amd_leave_out(value: Option<&str>, is_amd: bool, is_amd_win: bool) -> V
             list.push(add);
         }
     }
-    if !accepted && is_amd_win {
+    if !accepted && windows {
         list.push(AMD_EXPLOSION_MESH.to_owned());
     }
     list
@@ -3882,9 +3877,7 @@ fn parse_amd_leave_out(value: Option<&str>, is_amd: bool, is_amd_win: bool) -> V
 fn amd_leave_out_hashes() -> &'static [String] {
     static HASHES: OnceLock<Vec<String>> = OnceLock::new();
     HASHES.get_or_init(|| {
-        let is_amd = crate::host::host().is_some_and(|h| h.is_amd());
-        let is_amd_win = is_amd && !crate::host::on_wine();
-        parse_amd_leave_out(std::env::var("LARP_AMD_LEAVE_OUT").ok().as_deref(), is_amd, is_amd_win)
+        parse_amd_leave_out(std::env::var("LARP_AMD_LEAVE_OUT").ok().as_deref(), !crate::host::on_wine())
     })
 }
 
@@ -6414,39 +6407,35 @@ mod leave_out_tests {
 
     #[test]
     fn amd_leave_out_supports_default_off_on_and_custom_hash_lists() {
-        // Non-AMD always empty regardless of env.
-        assert!(super::parse_amd_leave_out(None, false, false).is_empty());
-        assert!(super::parse_amd_leave_out(Some("on,4cc64e0e379e2541"), false, false).is_empty());
-
         // Native Windows AMD defaults to explosion mesh hash.
-        assert_eq!(super::parse_amd_leave_out(None, true, true), vec![super::AMD_EXPLOSION_MESH]);
-        assert_eq!(super::parse_amd_leave_out(Some("default"), true, true), vec![super::AMD_EXPLOSION_MESH]);
-        assert!(super::parse_amd_leave_out(Some("default"), true, false).is_empty());
-        assert_eq!(super::parse_amd_leave_out(Some("on"), true, false), vec![super::AMD_EXPLOSION_MESH]);
+        assert_eq!(super::parse_amd_leave_out(None, true), vec![super::AMD_EXPLOSION_MESH]);
+        assert_eq!(super::parse_amd_leave_out(Some("default"), true), vec![super::AMD_EXPLOSION_MESH]);
+        assert!(super::parse_amd_leave_out(Some("default"), false).is_empty());
+        assert_eq!(super::parse_amd_leave_out(Some("on"), false), vec![super::AMD_EXPLOSION_MESH]);
 
         // Off disables everything.
         for off in ["0", "off", "none", "false", "no"] {
-            assert!(super::parse_amd_leave_out(Some(off), true, true).is_empty(), "{off}");
+            assert!(super::parse_amd_leave_out(Some(off), true).is_empty(), "{off}");
         }
 
         // Custom hash list + default merges and deduplicates case-insensitively.
         assert_eq!(
-            super::parse_amd_leave_out(Some("default,4CC64E0E379E2541,0x4cc64e0e379e2541"), true, true),
+            super::parse_amd_leave_out(Some("default,4CC64E0E379E2541,0x4cc64e0e379e2541"), true),
             vec![super::AMD_EXPLOSION_MESH, "4cc64e0e379e2541"]
         );
         assert_eq!(
-            super::parse_amd_leave_out(Some("4cc64e0e379e2541"), true, true),
+            super::parse_amd_leave_out(Some("4cc64e0e379e2541"), true),
             vec!["4cc64e0e379e2541"]
         );
 
         // Unrecognized/typo values preserve the native Windows AMD default instead of silently disabling it.
         for bad in ["yes", "true", "not-a-hash", "0x1234"] {
             assert_eq!(
-                super::parse_amd_leave_out(Some(bad), true, true),
+                super::parse_amd_leave_out(Some(bad), true),
                 vec![super::AMD_EXPLOSION_MESH],
                 "typo {bad:?} must keep default AMD TDR workaround"
             );
-            assert!(super::parse_amd_leave_out(Some(bad), true, false).is_empty());
+            assert!(super::parse_amd_leave_out(Some(bad), false).is_empty());
         }
     }
 

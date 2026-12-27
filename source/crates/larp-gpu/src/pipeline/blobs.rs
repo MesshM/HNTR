@@ -1233,15 +1233,15 @@ unsafe extern "C" {
 pub(crate) static FAULTS: AtomicU64 = AtomicU64::new(0);
 
 /// Whether `Create*PipelineState` calls are guarded (`LARP_COMPILER_GUARD`:
-/// `1`/`on`, `0`/`off`; on by default on AMD and Intel GPUs where driver
-/// compiler AVs can otherwise kill the process).
+/// `1`/`on`, `0`/`off`; on by default: a driver
+/// compiler AV can otherwise kill the process).
 fn compiler_guard_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = match std::env::var("LARP_COMPILER_GUARD").ok().as_deref().map(str::trim) {
             Some(v) if ["1", "on", "true", "yes"].iter().any(|w| v.eq_ignore_ascii_case(w)) => true,
             Some(v) if ["0", "off", "false", "no"].iter().any(|w| v.eq_ignore_ascii_case(w)) => false,
-            _ => crate::host::host().is_some_and(|h| h.is_amd() || h.is_intel()),
+            _ => true,
         };
         tracing::info!(
             on,

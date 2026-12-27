@@ -13,6 +13,9 @@
 //! it against the title's encoding as its pixel shaders do it. Keep the two
 //! alike.
 
+// Dormant: no ray denoiser of this build reads these signals. They are what AMD's
+// FSR Ray Regeneration would be fed from.
+#![allow(dead_code)]
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock};
 

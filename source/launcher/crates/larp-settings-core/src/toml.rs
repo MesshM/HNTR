@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) mod migration;
-pub use migration::{MigrationReport, migrate_in_place};
+pub use migration::{MigrationReport, is_retired_ownership_setting, migrate_in_place};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum LmbValue {

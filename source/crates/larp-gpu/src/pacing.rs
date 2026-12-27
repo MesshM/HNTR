@@ -1,7 +1,7 @@
 //! Shown-frame cap (`LARP_FRAME_CAP`): one owner paces the base frame so
 //! base x (generated + 1) stays at the shown limit, by the frame clock.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -418,64 +418,6 @@ pub(crate) fn note_accepted(accepted: u32, dynamic: bool) {
     note_fg(|c| FgCounts { accepted, dynamic, ..c });
 }
 
-pub(crate) fn note_off() {
-    note_fg(|_| FgCounts { requested: 0, accepted: 0, dynamic: false });
-}
-
-pub(crate) fn fg() -> FgCounts {
-    FgCounts::unpack(FG.load(Relaxed))
-}
-
-pub(crate) const ARMED_ANY: u32 = u32::MAX;
-const HOLD_REPORT_PRESENTS: u32 = 4;
-static ARMED: AtomicU32 = AtomicU32::new(0);
-static HELD: AtomicU32 = AtomicU32::new(0);
-static HELD_RECENT: Mutex<transitions::Recent> = Mutex::new(transitions::Recent::new());
-
-pub(crate) fn armed_generated(p: &CapPlan, enforced_ns: u64) -> u32 {
-    match (p.owner, p.resolved) {
-        (Owner::Off, _) | (_, Err(_)) => ARMED_ANY,
-        (_, Ok(r)) if enforced_ns >= r.fallback_ns => r.multiplier - 1,
-        _ => 0,
-    }
-}
-
-pub(crate) fn arm(generated: u32) {
-    ARMED.store(generated, Relaxed);
-}
-
-pub(crate) fn gate_upshift(accepted: u32, wanted: u32) -> u32 {
-    if wanted <= accepted || !active() || ARMED.load(Relaxed) >= wanted {
-        HELD.store(0, Relaxed);
-        return wanted;
-    }
-    if HELD.fetch_add(1, Relaxed) + 1 == HOLD_REPORT_PRESENTS {
-        report_held(accepted, wanted);
-    }
-    accepted
-}
-
-fn report_held(accepted: u32, wanted: u32) {
-    let narrow = |n: u32| u8::try_from(n).unwrap_or(u8::MAX);
-    let frame = crate::frame::current();
-    let record = transitions::Record {
-        cause: transitions::Cause::Held,
-        ok: false,
-        prior: narrow(accepted),
-        attempted: narrow(wanted),
-        accepted: narrow(accepted),
-        prior_streak: 0,
-        new_streak: 0,
-        grace: 0,
-        frame,
-        code: 0,
-        status: 0,
-    };
-    if let Ok(mut recent) = HELD_RECENT.try_lock() {
-        transitions::RING.push(&record, &mut recent, frame);
-    }
-}
-
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 
 type Names = (&'static str, &'static str);
@@ -517,194 +459,6 @@ pub(crate) fn say_plan(request: CapRequest, names: Names, p: &CapPlan) {
 
 pub(crate) fn boot_said() -> bool {
     BOOT_SAID.load(Relaxed)
-}
-
-pub(crate) mod transitions {
-    use std::sync::atomic::{AtomicU64, Ordering::{Acquire, Relaxed, Release}};
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    #[repr(u8)]
-    pub(crate) enum Cause {
-        Enabled = 0,
-        Toggle = 1,
-        TagGap = 2,
-        ApiRejected = 3,
-        Reset = 4,
-        Readback = 5,
-        Multiplier = 6,
-        Held = 7,
-    }
-
-    impl Cause {
-        #[cfg(test)]
-        pub(crate) const ALL_FOR_TESTS: [Self; 8] = Self::ALL;
-        const ALL: [Self; 8] = [Self::Enabled, Self::Toggle, Self::TagGap, Self::ApiRejected, Self::Reset, Self::Readback, Self::Multiplier, Self::Held];
-
-        fn as_str(self) -> &'static str {
-            match self {
-                Self::Enabled => "enabled",
-                Self::Toggle => "toggle",
-                Self::TagGap => "tag_gap",
-                Self::ApiRejected => "api_rejected",
-                Self::Reset => "reset",
-                Self::Readback => "readback",
-                Self::Multiplier => "multiplier",
-                Self::Held => "upshift_held",
-            }
-        }
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub(crate) struct Record {
-        pub cause: Cause,
-        pub ok: bool,
-        pub prior: u8,
-        pub attempted: u8,
-        pub accepted: u8,
-        pub prior_streak: u8,
-        pub new_streak: u8,
-        pub grace: u8,
-        pub frame: u64,
-        pub code: i32,
-        pub status: u32,
-    }
-
-    impl Record {
-        pub(crate) fn signature(&self) -> u64 {
-            self.pack()[2] & 0xFFFF_FFFF
-        }
-
-        fn pack(&self) -> [u64; 3] {
-            [
-                self.frame,
-                u64::from(self.code as u32) | u64::from(self.status) << 32,
-                self.cause as u64
-                    | u64::from(self.ok) << 7
-                    | u64::from(self.prior) << 8
-                    | u64::from(self.attempted) << 16
-                    | u64::from(self.accepted) << 24
-                    | u64::from(self.prior_streak) << 32
-                    | u64::from(self.new_streak) << 40,
-            ]
-        }
-
-        fn unpack(w: [u64; 3], grace: u8) -> Self {
-            Self {
-                cause: Cause::ALL[(w[2] & 0x7F) as usize % Cause::ALL.len()],
-                ok: w[2] >> 7 & 1 != 0,
-                prior: (w[2] >> 8) as u8,
-                attempted: (w[2] >> 16) as u8,
-                accepted: (w[2] >> 24) as u8,
-                prior_streak: (w[2] >> 32) as u8,
-                new_streak: (w[2] >> 40) as u8,
-                grace,
-                frame: w[0],
-                code: w[1] as u32 as i32,
-                status: (w[1] >> 32) as u32,
-            }
-        }
-    }
-
-    fn multiplier(generated: u8) -> String {
-        if generated == 0 { "off".to_owned() } else { format!("{}x", u32::from(generated) + 1) }
-    }
-
-    pub(crate) fn line(r: &Record, repeats: u64) -> String {
-        format!(
-            "{} reason={} prior={} attempted={} accepted={} untagged_streak={}->{} grace={} frame={} code={} status={:#x} repeats={repeats}",
-            if r.ok { "fg_transition" } else { "fg_transition_failed" },
-            r.cause.as_str(),
-            multiplier(r.prior),
-            multiplier(r.attempted),
-            multiplier(r.accepted),
-            r.prior_streak,
-            r.new_streak,
-            r.grace,
-            r.frame,
-            r.code,
-            r.status,
-        )
-    }
-
-    const SLOTS: usize = 16;
-    const WINDOW: u64 = 240;
-
-    pub(crate) struct Ring {
-        slots: [[AtomicU64; 4]; SLOTS],
-        head: AtomicU64,
-        tail: AtomicU64,
-        dropped: AtomicU64,
-        coalesced: AtomicU64,
-    }
-
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub(crate) struct Recent {
-        signatures: [u64; 2],
-        at: u64,
-        seen: bool,
-    }
-
-    impl Recent {
-        pub(crate) const fn new() -> Self {
-            Self { signatures: [0; 2], at: 0, seen: false }
-        }
-    }
-
-    impl Ring {
-        pub(crate) const fn new() -> Self {
-            Self {
-                slots: [const { [const { AtomicU64::new(0) }; 4] }; SLOTS],
-                head: AtomicU64::new(0),
-                tail: AtomicU64::new(0),
-                dropped: AtomicU64::new(0),
-                coalesced: AtomicU64::new(0),
-            }
-        }
-
-        pub(crate) fn push(&self, r: &Record, recent: &mut Recent, presents: u64) -> bool {
-            let signature = r.signature();
-            if recent.seen && presents.saturating_sub(recent.at) < WINDOW && recent.signatures.contains(&signature) {
-                self.coalesced.fetch_add(1, Relaxed);
-                return false;
-            }
-            *recent = Recent { signatures: [recent.signatures[1], signature], at: presents, seen: true };
-            let head = self.head.load(Relaxed);
-            if head - self.tail.load(Acquire) >= SLOTS as u64 {
-                self.dropped.fetch_add(1, Relaxed);
-                return false;
-            }
-            let slot = &self.slots[(head % SLOTS as u64) as usize];
-            let [a, b, c] = r.pack();
-            slot[0].store(a, Relaxed);
-            slot[1].store(b, Relaxed);
-            slot[2].store(c, Relaxed);
-            slot[3].store(u64::from(r.grace) | self.coalesced.swap(0, Relaxed) << 8, Relaxed);
-            self.head.store(head + 1, Release);
-            true
-        }
-
-        pub(crate) fn drain(&self, mut each: impl FnMut(Record, u64)) -> u64 {
-            let head = self.head.load(Acquire);
-            let mut tail = self.tail.load(Relaxed);
-            while tail < head {
-                let slot = &self.slots[(tail % SLOTS as u64) as usize];
-                let extra = slot[3].load(Relaxed);
-                each(Record::unpack([slot[0].load(Relaxed), slot[1].load(Relaxed), slot[2].load(Relaxed)], extra as u8), extra >> 8);
-                tail += 1;
-            }
-            self.tail.store(tail, Release);
-            self.dropped.swap(0, Relaxed)
-        }
-    }
-
-    pub(crate) static RING: Ring = Ring::new();
-
-    pub(crate) fn say_queued() {
-        let dropped = RING.drain(|r, repeats| tracing::info!("{}", line(&r, repeats)));
-        if dropped != 0 {
-            tracing::warn!(dropped, "fg_transition: records dropped while the queue was full");
-        }
-    }
 }
 
 #[cfg(test)]
@@ -767,22 +521,18 @@ pub(crate) mod testing {
         super::EPOCH.store(0, super::Relaxed);
         super::REFRESH.store(0, super::Relaxed);
         super::FG.store(0, super::Relaxed);
-        super::ARMED.store(0, super::Relaxed);
-        super::HELD.store(0, super::Relaxed);
         super::BOOT_SAID.store(false, super::Relaxed);
-        *super::HELD_RECENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = super::transitions::Recent::new();
     }
 
-    pub(crate) fn drain_records() -> Vec<super::transitions::Record> {
-        let mut records = Vec::new();
-        super::transitions::RING.drain(|r, _| records.push(r));
-        records
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fg() -> FgCounts {
+        FgCounts::unpack(FG.load(Relaxed))
+    }
 
     fn auto(hz: Refresh, m: u32) -> Resolved {
         resolve_cap(CapRequest::Auto, Some(hz), m, CapPolicy::default()).unwrap()
@@ -1018,96 +768,17 @@ mod tests {
     }
 
     #[test]
-    fn an_upshift_waits_until_the_slower_base_is_enforced_and_reports_the_delay_once() {
-        let _one = testing::TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-        testing::reset();
-        testing::drain_records();
-        testing::force(Some(CapRequest::Auto));
-        let at = |m: u32| plan(CapRequest::Auto, Observed { refresh: Some(Refresh::hz(240)), ..seen(m - 1, m - 1, 1_000_000) }, 1, CapPolicy::default());
-        let three = at(3);
-        let three_ns = three.resolved.unwrap().fallback_ns;
-        let two_ns = at(2).resolved.unwrap().fallback_ns;
-        assert!(two_ns < three_ns);
-        assert_eq!(gate_upshift(0, 1), 0);
-        arm(armed_generated(&three, two_ns));
-        assert_eq!(armed_generated(&three, two_ns), 0);
-        let held: Vec<u32> = (0..64).map(|_| gate_upshift(1, 2)).collect();
-        assert_eq!(held, [1; 64]);
-        let delays: Vec<_> = testing::drain_records().into_iter().filter(|r| r.cause == transitions::Cause::Held).collect();
-        assert_eq!(delays.len(), 1);
-        assert_eq!((delays[0].ok, delays[0].prior, delays[0].attempted, delays[0].accepted), (false, 1, 2, 1));
-        assert_eq!(transitions::line(&delays[0], 0).split(' ').take(4).collect::<Vec<_>>(), ["fg_transition_failed", "reason=upshift_held", "prior=2x", "attempted=3x"]);
-        arm(armed_generated(&three, three_ns));
-        assert_eq!(gate_upshift(1, 2), 2);
-        assert_eq!(gate_upshift(2, 1), 1);
-        arm(0);
-        assert_eq!(gate_upshift(1, 2), 1);
-        arm(armed_generated(&plan(CapRequest::Off, seen(1, 1, 1_000_000), 1, CapPolicy::default()), 0));
-        assert_eq!(gate_upshift(1, 2), 2);
-        testing::force(Some(CapRequest::Off));
-        arm(0);
-        assert_eq!(gate_upshift(0, 3), 3);
-        testing::force(None);
-        testing::reset();
-    }
-
-    fn record(cause: transitions::Cause, frame: u64) -> transitions::Record {
-        transitions::Record { cause, ok: true, prior: 1, attempted: 0, accepted: 0, prior_streak: 0, new_streak: 3, grace: 2, frame, code: 0, status: 0 }
-    }
-
-    #[test]
-    fn transitions_queue_without_formatting_coalesce_alternation_and_drop_when_full() {
-        use transitions::{Cause, Recent, Ring, line};
-        let ring = Ring::new();
-        let mut recent = Recent::new();
-        assert!(ring.push(&record(Cause::TagGap, 10), &mut recent, 10));
-        let on = transitions::Record { cause: Cause::Enabled, prior: 0, attempted: 1, accepted: 1, ..record(Cause::Enabled, 11) };
-        assert!(ring.push(&on, &mut recent, 11));
-        for f in 12..40 {
-            let r = if f % 2 == 0 { record(Cause::TagGap, f) } else { on };
-            assert!(!ring.push(&r, &mut recent, f));
-        }
-        let up = transitions::Record { cause: Cause::Multiplier, prior: 1, attempted: 2, accepted: 2, ..on };
-        assert!(ring.push(&up, &mut recent, 41));
-        assert!(ring.push(&record(Cause::TagGap, 400), &mut recent, 400));
-        let mut lines = Vec::new();
-        assert_eq!(ring.drain(|r, repeats| lines.push(line(&r, repeats))), 0);
-        assert_eq!(lines, [
-            "fg_transition reason=tag_gap prior=2x attempted=off accepted=off untagged_streak=0->3 grace=2 frame=10 code=0 status=0x0 repeats=0",
-            "fg_transition reason=enabled prior=off attempted=2x accepted=2x untagged_streak=0->3 grace=2 frame=11 code=0 status=0x0 repeats=0",
-            "fg_transition reason=multiplier prior=2x attempted=3x accepted=3x untagged_streak=0->3 grace=2 frame=11 code=0 status=0x0 repeats=28",
-            "fg_transition reason=tag_gap prior=2x attempted=off accepted=off untagged_streak=0->3 grace=2 frame=400 code=0 status=0x0 repeats=0",
-        ]);
-        let failed = transitions::Record { cause: Cause::Reset, ok: false, prior: 2, attempted: 0, accepted: 2, code: -7, ..record(Cause::Reset, 5) };
-        let mut recent = Recent::new();
-        for f in 0..20 {
-            let r = transitions::Record { cause: Cause::ALL_FOR_TESTS[f % Cause::ALL_FOR_TESTS.len()], frame: f as u64, ..failed };
-            ring.push(&r, &mut recent, 1_000 * f as u64);
-        }
-        let mut seen = Vec::new();
-        assert_eq!(ring.drain(|r, _| seen.push(r)), 4);
-        assert_eq!(seen.len(), 16);
-        assert_eq!(seen[0], transitions::Record { cause: Cause::Enabled, frame: 0, ..failed });
-        assert_eq!(line(&seen[4], 0), "fg_transition_failed reason=reset prior=3x attempted=off accepted=3x untagged_streak=0->3 grace=2 frame=4 code=-7 status=0x0 repeats=0");
-    }
-
-    #[test]
     fn the_present_side_of_the_cap_never_allocates() {
         let _one = testing::TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
         testing::reset();
-        let ring = transitions::Ring::new();
-        let mut recent = transitions::Recent::new();
-        let up = transitions::Record { cause: transitions::Cause::Multiplier, prior: 1, attempted: 2, accepted: 2, ..record(transitions::Cause::Multiplier, 7) };
         let mut allocations = Vec::with_capacity(2);
         for request in [CapRequest::Off, CapRequest::Auto] {
             testing::force(Some(request));
-            let warm = (fg(), gate_upshift(1, 2));
+            let warm = fg();
             let (_, counted) = counting::allocations(|| {
                 note_requested(2);
                 note_accepted(1, false);
-                let gated = gate_upshift(fg().accepted, fg().requested);
-                let queued = (0..40).map(|f| ring.push(&up, &mut recent, f)).filter(|&q| q).count();
-                (gated, queued, policy_generated(request, Some(Refresh::hz(144)), 2, 60))
+                policy_generated(request, Some(Refresh::hz(144)), 2, 60)
             });
             allocations.push((request, counted, warm));
         }
@@ -1115,8 +786,6 @@ mod tests {
         testing::reset();
         let counted: Vec<_> = allocations.iter().map(|&(request, counted, _)| (request, counted)).collect();
         assert_eq!(counted, [(CapRequest::Off, 0), (CapRequest::Auto, 0)], "{allocations:?}");
-        let (_, control) = counting::allocations(|| transitions::line(&up, 0));
-        assert!(control > 0);
     }
 
     #[test]

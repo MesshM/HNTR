@@ -550,7 +550,6 @@ pub(crate) fn record(list: &HostList, state: &mut crate::draw::State, target: Ou
     }
     #[cfg(feature = "diagnostics")]
     list.note_op(|| match mode {
-        Mode::Nis => format!("NIS sharpening (ours)").to_owned(),
         Mode::Cas => "FidelityFX CAS sharpening (ours)".to_owned(),
     });
     let l = list.list();

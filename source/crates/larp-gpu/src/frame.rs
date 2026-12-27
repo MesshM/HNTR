@@ -1490,13 +1490,6 @@ pub(crate) mod tests {
         assert_eq!(pacer.smooth_last, Some(t0 + Duration::from_millis(5) + limit));
     }
 
-    pub(crate) fn title_wait() -> (Duration, bool) {
-        SLEPT.with(|s| s.borrow_mut().clear());
-        assert_eq!(wait_for(2, 200, 0, |_| {}), S_OK);
-        assert_eq!(wait_for(2, 200, 0, |_| {}), S_OK);
-        SLEPT.with(|s| s.borrow_mut().pop()).expect("the title's wait is recorded")
-    }
-
     pub(crate) fn calm_schedule() {
         set_pacing_override(None);
         apply_unfocused_fps(None);

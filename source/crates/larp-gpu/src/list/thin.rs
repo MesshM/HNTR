@@ -1673,15 +1673,6 @@ fn finish_rr_prefix(slots: &[Option<Arc<Recording>>]) {
     }
 }
 
-pub(crate) fn retain_until_translated(this: This, resources: &[This]) {
-    if is_front(this) {
-        let mut front = locked_front(this);
-        for &resource in resources {
-            front.retain(resource);
-        }
-    }
-}
-
 fn overlay_tail_layouts(back: This, layouts: &mut PlaneLayouts) {
     for host in super::host_lists_of(back) {
         host.overlay_layouts0(layouts);

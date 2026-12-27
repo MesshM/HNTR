@@ -947,6 +947,7 @@ pub fn read_wet(request: impl FnOnce() -> Option<Material>) {
     READABLE.set(render.and_then(|(_, id)| request().map(|m| (m, id, epoch))));
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn ticket(frame: &crate::upscaler::TitleFrame, carried: bool) -> Option<Ticket> {
     let readable = READABLE.take();
     if !active() && (!reads_material() || readable.is_none()) {

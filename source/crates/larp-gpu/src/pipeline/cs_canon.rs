@@ -1024,9 +1024,6 @@ mod tests {
         .expect("out-of-order bindings must canonicalize");
         assert_eq!(unordered, map_a.key.samplers);
 
-        let seeded = super::super::samplers::seed_samplers(false);
-        let mut made = seeded.clone();
-        let title_linear = [b"sampler places".as_slice(), &1u32.to_le_bytes()].concat();
         let fields: [(&str, fn(&mut StaticSampler, f32)); 3] = [
             ("MipLODBias", |s, v| s.mip_lod_bias = v),
             ("MinLOD", |s, v| s.min_lod = v),
@@ -1038,14 +1035,6 @@ mod tests {
             set(&mut neg, -0.0);
             let pos = canonical_static_samplers(&[pos], false);
             let neg = canonical_static_samplers(&[neg], false);
-            let (pos_name, pos_own) = super::super::samplers::places_in(&mut made, seeded.len(), &pos, |_| {});
-            let (neg_name, neg_own) = super::super::samplers::places_in(&mut made, seeded.len(), &neg, |_| {});
-            assert_eq!(neg_name, pos_name, "{field}");
-            assert_eq!(neg_own, pos_own, "{field}");
-            if field != "MaxLOD" {
-                assert_eq!(neg_name, title_linear, "{field}");
-                assert!(!neg_own, "{field}");
-            }
             assert_eq!(neg, pos, "{field}");
         }
 
@@ -1113,23 +1102,7 @@ mod tests {
         }
     }
 
-    const KIND_CBV: u32 = 0;
-    const KIND_SRV: u32 = 1;
-    const KIND_UAV: u32 = 2;
-
-    #[cfg(feature = "runtime-shader-compiler")]
-    fn single_bank<R>(single_root: bool, f: impl FnOnce() -> R) -> R {
-        larp_shader::emit::with_cs_bank0(larp_shader::emit::CsBank0::resolve(true, single_root), f)
-    }
-
-    #[cfg(feature = "runtime-shader-compiler")]
-    fn emitted(bytes: &[u8], single_root: bool) -> HostShader {
-        single_bank(single_root, || larp_shader::emit::translate(bytes)).unwrap()
-    }
-
     struct Declared {
-        #[cfg_attr(not(feature = "runtime-shader-compiler"), expect(dead_code, reason = "only the compiler PSV test checks register declarations"))]
-        registers: std::collections::HashSet<(u32, u32, u32)>,
         samplers: Vec<CanonStaticSampler>,
     }
 
@@ -1164,67 +1137,12 @@ mod tests {
             .unwrap();
             ID3D12VersionedRootSignatureDeserializer::from_raw(made)
         };
-        let mut registers = std::collections::HashSet::new();
         let samplers = unsafe {
             let desc = &*deserializer.GetRootSignatureDescAtVersion(D3D_ROOT_SIGNATURE_VERSION_1_1).unwrap();
             let desc = &desc.Anonymous.Desc_1_1;
-            for param in std::slice::from_raw_parts(desc.pParameters, desc.NumParameters as usize) {
-                let descriptor = |kind| (kind, param.Anonymous.Descriptor.RegisterSpace, param.Anonymous.Descriptor.ShaderRegister);
-                match param.ParameterType {
-                    D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS => {
-                        let constants = param.Anonymous.Constants;
-                        registers.insert((KIND_CBV, constants.RegisterSpace, constants.ShaderRegister));
-                    }
-                    D3D12_ROOT_PARAMETER_TYPE_CBV => {
-                        registers.insert(descriptor(KIND_CBV));
-                    }
-                    D3D12_ROOT_PARAMETER_TYPE_SRV => {
-                        registers.insert(descriptor(KIND_SRV));
-                    }
-                    D3D12_ROOT_PARAMETER_TYPE_UAV => {
-                        registers.insert(descriptor(KIND_UAV));
-                    }
-                    _ => {
-                        let table = param.Anonymous.DescriptorTable;
-                        for range in std::slice::from_raw_parts(table.pDescriptorRanges, table.NumDescriptorRanges as usize) {
-                            let kind = match range.RangeType {
-                                D3D12_DESCRIPTOR_RANGE_TYPE_SRV => KIND_SRV,
-                                D3D12_DESCRIPTOR_RANGE_TYPE_UAV => KIND_UAV,
-                                other => panic!("unexpected descriptor table range type {other:?}"),
-                            };
-                            for reg in range.BaseShaderRegister..range.BaseShaderRegister + range.NumDescriptors {
-                                registers.insert((kind, range.RegisterSpace, reg));
-                            }
-                        }
-                    }
-                }
-            }
             (0..desc.NumStaticSamplers as usize).map(|n| of_desc(&*desc.pStaticSamplers.add(n))).collect()
         };
-        Declared { registers, samplers }
-    }
-
-    #[cfg(feature = "runtime-shader-compiler")]
-    fn undeclared(t: &HostShader, declared: &Declared) -> Vec<[u32; 4]> {
-        let container = larp_shader::Container::parse(&t.dxil).unwrap();
-        let psv = container.part(larp_shader::FourCC::PSV0).unwrap().data;
-        let word = |at: usize| u32::from_le_bytes(psv[at..at + 4].try_into().unwrap());
-        let count_at = 4 + word(0) as usize;
-        let count = word(count_at) as usize;
-        let stride = if count == 0 { 0 } else { word(count_at + 4) as usize };
-        (0..count)
-            .map(|n| count_at + 8 + n * stride)
-            .map(|at| [word(at), word(at + 4), word(at + 8), word(at + 12)])
-            .filter(|&[kind, space, lower, upper]| {
-                let there = match kind {
-                    1 => declared.samplers.iter().any(|s| (s.register_space, s.shader_register) == (space, lower)),
-                    2 => declared.registers.contains(&(KIND_CBV, space, lower)),
-                    3..=5 => declared.registers.contains(&(KIND_SRV, space, lower)),
-                    _ => declared.registers.contains(&(KIND_UAV, space, lower)),
-                };
-                lower != upper || !there
-            })
-            .collect()
+        Declared { samplers }
     }
 
     fn static_with(filter: u32, max_anisotropy: u32) -> StaticSampler {
@@ -1294,65 +1212,6 @@ mod tests {
         assert_eq!(cs_root_class(Some(&rt), false), CS_ROOT_RT);
         assert_eq!(cs_root_class(None, false), 0);
         assert_eq!(cs_root_class(None, true), CS_ROOT_REPLACED);
-    }
-
-    #[cfg(feature = "runtime-shader-compiler")]
-    #[test]
-    #[ignore = "offline census: LARP_CS_CORPUS_DIR is the private shader corpus"]
-    fn every_corpus_compute_shader_takes_one_of_two_global_roots() {
-        larp_shader::emit::set_host_max_wave(32);
-        larp_shader::emit::set_host_nvidia(true);
-        let dir = std::env::var_os("LARP_CS_CORPUS_DIR").unwrap();
-        let mut files: Vec<_> = std::fs::read_dir(dir)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .filter(|p| p.extension().is_some_and(|e| e == "dxbc"))
-            .collect();
-        files.sort();
-        let roots = [CsCanonKind::Standard, CsCanonKind::ExtendedRt]
-            .map(|kind| (kind, declared_by(&global_root(kind, false).blob().unwrap().0)));
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let rows = Mutex::new(Vec::new());
-        std::thread::scope(|scope| {
-            for _ in 0..16 {
-                std::thread::Builder::new()
-                    .stack_size(256 << 20)
-                    .spawn_scoped(scope, || {
-                        while let Some(path) = files.get(next.fetch_add(1, Relaxed)) {
-                            let bytes = std::fs::read(path).unwrap();
-                            let t = emitted(&bytes, true);
-                            if t.stage != HwStage::Cs {
-                                continue;
-                            }
-                            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-                            let keyed = emitted(&bytes, false);
-                            let keyed = map_declared(&keyed, false);
-                            let mapped = map_compute_stage_global(&t).unwrap_or_else(|e| panic!("{name}: {e:?}"));
-                            let (_, declared) = roots.iter().find(|(kind, _)| *kind == mapped.key.kind).unwrap();
-                            assert_eq!(undeclared(&t, declared), Vec::<[u32; 4]>::new(), "{name}");
-                            for (n, s) in t.static_samplers.iter().enumerate() {
-                                assert_eq!(declared.samplers[t.sampler_register(n) as usize].words, s.d3d12_words(), "{name}: {n}");
-                            }
-                            let eligible = global_title_eligible(&t, false);
-                            rows.lock().unwrap().push((mapped.key.kind, eligible, keyed.unwrap().key));
-                        }
-                    })
-                    .unwrap();
-            }
-        });
-        let rows = rows.into_inner().unwrap();
-        let count = |kind| rows.iter().filter(|r| r.0 == kind).count();
-        let keyed: std::collections::HashSet<_> = rows.iter().map(|r| &r.2).collect();
-        println!(
-            "CENSUS cs={} std={} rt={} ineligible={} keyed_roots={} global_roots={}",
-            rows.len(),
-            count(CsCanonKind::Standard),
-            count(CsCanonKind::ExtendedRt),
-            rows.iter().filter(|r| !r.1).count(),
-            keyed.len(),
-            rows.iter().map(|r| global_root(r.0, false)).collect::<std::collections::HashSet<_>>().len()
-        );
-        assert!(rows.iter().all(|r| r.1));
     }
 
     #[test]

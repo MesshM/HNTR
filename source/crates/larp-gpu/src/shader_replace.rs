@@ -173,8 +173,6 @@ struct File {
     interface: Option<Interface>,
     /// Same program and interface compiled for the 2M-slot descriptor heap.
     wide: Option<Box<File>>,
-    /// Sidecar `-Od` build for drivers whose compiler OOMs on the `-O3` binary.
-    od: Option<Box<File>>,
     /// Same program compiled at shader model 6.10 (`6_10` in the folder),
     /// used where the host device runs that model ([`code`]).
     at_6_10: Option<Box<File>>,
@@ -266,7 +264,7 @@ fn read_positions_in(folder: Option<&Result<HashMap<(ReplacementHash, &'static s
 
 fn reads_positions_in_any_variant(file: &File) -> bool {
     reads_positions(file)
-        || [&file.wide, &file.od, &file.at_6_10].into_iter().flatten().any(|variant| reads_positions_in_any_variant(variant))
+        || [&file.wide, &file.at_6_10].into_iter().flatten().any(|variant| reads_positions_in_any_variant(variant))
 }
 
 /// Programs replaced; files refused (when the folder was read, or at a
@@ -277,19 +275,11 @@ static UNTRANSLATED: AtomicU64 = AtomicU64::new(0);
 /// Programs replaced without a translation (an interface from the layout and the file).
 static WITHOUT: AtomicU64 = AtomicU64::new(0);
 static REFUSED_NAMES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-static EXCLUDED_NVIDIA_NAMES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 fn record_refused(entry: String) {
     let mut list = REFUSED_NAMES.lock().unwrap_or_else(|e| e.into_inner());
     if !list.contains(&entry) && list.len() < 512 {
         list.push(entry);
-    }
-}
-
-fn record_excluded_nvidia(hash: &str) {
-    let mut list = EXCLUDED_NVIDIA_NAMES.lock().unwrap_or_else(|e| e.into_inner());
-    if !list.iter().any(|h| h == hash) && list.len() < 128 {
-        list.push(hash.to_owned());
     }
 }
 
@@ -532,7 +522,7 @@ fn file_identity(hash: &mut blake3::Hasher, file: Option<&File>) {
     ]);
     hash.update(&(file.bytes.len() as u64).to_le_bytes());
     hash.update(&file.bytes);
-    for variant in [&file.wide, &file.od, &file.at_6_10] {
+    for variant in [&file.wide, &file.at_6_10] {
         file_identity(hash, variant.as_deref());
     }
 }
@@ -600,43 +590,6 @@ fn candidates(at: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Replacements left out when the host GPU is NVIDIA's, with what goes
-/// wrong: the translation of the title's program is used instead.
-///
-/// Note: `191ecaed66eea3b1` (`CS_ShadowRenderTiledCascades`) is intentionally NOT
-/// listed here because [`nvidia_shadow_policy`] handles Blackwell `-Od` selection
-/// while preserving `-O3` on Ada/Ampere/Turing.
-const NOT_ON_NVIDIA: &[(&str, &str)] = &[
-    // The projected-decal programs: with these on NVIDIA, car paint took
-    // stripes and ribs of other decals, specks, and blocky ground tyre marks.
-    // Leaving only these four out restores clean paint while keeping smooth shadows.
-    ("1f1fbd86759b3da2", DECALS), // CS_ProjDecalReduceClassification_Scalarized
-    ("b96880482a17f632", DECALS), // CS_ProjDecalReduceClassification_Vectorized
-    ("c4183d3cbee28e8e", DECALS), // CS_ProjDecalResolve_Vectorized
-    ("e4a9f58e3acfcf7b", DECALS), // CS_ProjDecalResolve_Scalarized
-];
-
-const DECALS: &str = "projected decals came out on the wrong surfaces: striped or green car paint, blocky tyre marks";
-
-/// `LARP_SHADER_REPLACE_NVIDIA=all`: [`NOT_ON_NVIDIA`] is used on NVIDIA
-/// too, to try them with another driver.
-fn keep_all_on_nvidia() -> bool {
-    std::env::var("LARP_SHADER_REPLACE_NVIDIA").is_ok_and(|v| v.trim().eq_ignore_ascii_case("all"))
-}
-
-/// Whether the GPU the host device is made on is NVIDIA's: DXGI's first
-/// adapter, which `D3D12CreateDevice` takes with no adapter given.
-fn nvidia_host() -> bool {
-    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
-    // SAFETY: read-only DXGI queries.
-    unsafe {
-        CreateDXGIFactory1::<IDXGIFactory1>()
-            .and_then(|factory| factory.EnumAdapters1(0))
-            .and_then(|adapter| adapter.GetDesc1())
-            .is_ok_and(|desc| desc.VendorId == 0x10de)
-    }
-}
-
 fn read(dir: &Path) -> Result<HashMap<(String, &'static str), File>, String> {
     let (files, refused) = read_with_effects(
         dir,
@@ -687,31 +640,9 @@ fn read_with_effects(
     if paths.is_empty() {
         return Ok((files, refused));
     }
-    let mut excluded: std::collections::HashSet<&str> = std::collections::HashSet::new();
-    if nvidia_host() && !keep_all_on_nvidia() {
-        for &(hash, what) in NOT_ON_NVIDIA {
-            if excluded.insert(hash) {
-                record_excluded_nvidia(hash);
-                tracing::info!(
-                    hash,
-                    "shader replacement left out on an NVIDIA GPU: {what}; the translation is used \
-                     (LARP_SHADER_REPLACE_NVIDIA=all keeps it)"
-                );
-            }
-        }
-    }
     paths.sort();
     // The names as this pass saw them, for the warning below (no second listing).
     let names = file_names(&paths);
-    if !excluded.is_empty() {
-        paths.retain(|p| {
-            let prefix = p
-                .file_name()
-                .and_then(|n| n.to_str())
-                .and_then(|n| n.split('.').next());
-            !prefix.is_some_and(|h| excluded.contains(h))
-        });
-    }
     let (declarations, paths): (Vec<PathBuf>, Vec<PathBuf>) =
         paths.into_iter().partition(|p| p.extension().is_some_and(|e| e == "views"));
     let (interfaces, paths): (Vec<PathBuf>, Vec<PathBuf>) =
@@ -981,16 +912,6 @@ fn attach_variants(dir: &Path, files: &mut HashMap<(String, &'static str), File>
                     .map(Box::new);
             Box::new(wide)
         });
-        if let Some(mut od) = load_variant(&dir.join("nvidia-od").join(&fname), file, "-Od", refused) {
-            od.wide = load_variant(
-                &dir.join("nvidia-od").join("heap-2097152").join(&fname),
-                file,
-                "-Od wide",
-                refused,
-            )
-            .map(Box::new);
-            file.od = Some(Box::new(od));
-        }
     }
 }
 
@@ -1248,7 +1169,6 @@ fn load_bytes(path: PathBuf, stage: &'static str, kind: ShaderKind, mut bytes: V
         v1_table_abi: false,
         interface: None,
         wide: None,
-        od: None,
         at_6_10: None,
     })
 }
@@ -1624,53 +1544,6 @@ fn with_views(host: &HostShader, views: &[View], read: bool) -> Result<HostShade
     Ok(with)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NvidiaShadowPolicy {
-    UseO3,
-    UseOd,
-    SkipByOverride,
-    SkipMissingOd,
-}
-
-/// Selects how `191ecaed66eea3b1` (`CS_ShadowRenderTiledCascades`) is loaded:
-/// - Only NVIDIA Blackwell (`RTX 50xx`) on `616.00..621.00` triggers `ptxas` OOM
-///   (#249/#230/#520/#750); it automatically selects the `-Od` sidecar (falling back to
-///   `SkipMissingOd` if `nvidia-od/` is absent).
-/// - Ada/Ampere/Turing (`#1201`) keep the `-O3` replacement so blocky shadows do not regress.
-/// - `LARP_NVIDIA_SHADOW_REPLACE` overrides: `1`/`o3`/`on`, `od`, or `0`/`off`/`skip`.
-fn nvidia_shadow_policy(
-    hash: &str,
-    stage: &str,
-    env_override: Option<&str>,
-    driver_version: Option<u32>,
-    is_blackwell: bool,
-    has_od: bool,
-) -> NvidiaShadowPolicy {
-    if stage != "compute" || hash != "191ecaed66eea3b1" {
-        return NvidiaShadowPolicy::UseO3;
-    }
-    match env_override.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
-        Some("1" | "o3" | "on") => return NvidiaShadowPolicy::UseO3,
-        Some("od") => {
-            return if has_od {
-                NvidiaShadowPolicy::UseOd
-            } else {
-                NvidiaShadowPolicy::UseO3
-            };
-        }
-        Some("0" | "off" | "skip") => return NvidiaShadowPolicy::SkipByOverride,
-        _ => {}
-    }
-    if is_blackwell && driver_version.is_some_and(|v| (61600..62100).contains(&v)) {
-        return if has_od {
-            NvidiaShadowPolicy::UseOd
-        } else {
-            NvidiaShadowPolicy::SkipMissingOd
-        };
-    }
-    NvidiaShadowPolicy::UseO3
-}
-
 fn skipped_by_env(hash: &str) -> bool {
     static SKIP: OnceLock<Vec<String>> = OnceLock::new();
     let list = SKIP.get_or_init(|| {
@@ -1769,57 +1642,7 @@ pub(crate) fn apply_with_meta(hash: &str, stage: &str, host: &mut HostShader) ->
         return None;
     }
     let base = entry(hash, stage)?;
-    let o3_variant = pick_heap_variant(base);
-    let od_variant = base.od.as_deref().and_then(pick_heap_variant);
-    let env = std::env::var("LARP_NVIDIA_SHADOW_REPLACE").ok();
-    let file = if stage == "compute" && hash == "191ecaed66eea3b1" {
-        let host_info = crate::host::host();
-        let ver = host_info.and_then(|h| h.nvidia_driver_version());
-        let blackwell = host_info.is_some_and(|h| h.is_nvidia_blackwell());
-        match nvidia_shadow_policy(hash, stage, env.as_deref(), ver, blackwell, od_variant.is_some()) {
-            NvidiaShadowPolicy::SkipByOverride => {
-                tracing::warn!(hash, "shader replacement skipped by LARP_NVIDIA_SHADOW_REPLACE override");
-                return None;
-            }
-            NvidiaShadowPolicy::SkipMissingOd => {
-                if let Some(version) = ver {
-                    tracing::warn!(
-                        hash,
-                        driver = format_args!("{}.{:02}", version / 100, version % 100),
-                        "shader replacement skipped on NVIDIA Blackwell 616-620 driver (nvidia-od sidecar missing; set LARP_NVIDIA_SHADOW_REPLACE=1 to force)"
-                    );
-                } else {
-                    tracing::warn!(hash, "shader replacement skipped (nvidia-od sidecar missing)");
-                }
-                return None;
-            }
-            NvidiaShadowPolicy::UseOd => {
-                let driver = ver.map_or_else(|| "override".to_owned(), |v| format!("{}.{:02}", v / 100, v % 100));
-                tracing::info!(
-                    hash,
-                    driver = %driver,
-                    "shader replacement using -Od variant for 191ecaed66eea3b1 on NVIDIA Blackwell 616-620 driver to avoid compiler OOM (#249) while keeping shadow fixes (#1201/#1215)"
-                );
-                od_variant?
-            }
-            NvidiaShadowPolicy::UseO3 => {
-                if env
-                    .as_deref()
-                    .is_some_and(|v| v.trim().eq_ignore_ascii_case("od"))
-                    && od_variant.is_none()
-                {
-                    tracing::warn!(
-                        hash,
-                        stage,
-                        "LARP_NVIDIA_SHADOW_REPLACE=od requested, but nvidia-od variant is missing; falling back to default replacement"
-                    );
-                }
-                o3_variant?
-            }
-        }
-    } else {
-        o3_variant?
-    };
+    let file = pick_heap_variant(base)?;
     apply_file(hash, stage, host, file)
 }
 
@@ -2124,7 +1947,6 @@ pub(crate) fn report() {
 
 #[cfg(test)]
 mod tests {
-    use super::{NvidiaShadowPolicy, nvidia_shadow_policy};
 
     #[test]
     fn replacement_folder_is_looked_for_beside_the_exe_then_in_both_build_tree_layouts() {
@@ -2166,32 +1988,6 @@ mod tests {
         assert!(super::key("191ECAED66EEA3B1.compute.dxil", ".dxil").is_none());
     }
 
-    #[test]
-    fn nvidia_shadow_policy_scopes_oom_workaround_to_blackwell_and_selects_od() {
-        const H: &str = "191ecaed66eea3b1";
-        assert_eq!(nvidia_shadow_policy(H, "compute", None, Some(61742), false, true), NvidiaShadowPolicy::UseO3);
-        assert_eq!(nvidia_shadow_policy(H, "compute", None, Some(61692), false, false), NvidiaShadowPolicy::UseO3);
-
-        for drv in [61656, 61664, 61692, 61714] {
-            assert_eq!(nvidia_shadow_policy(H, "compute", None, Some(drv), true, true), NvidiaShadowPolicy::UseOd);
-            assert_eq!(
-                nvidia_shadow_policy(H, "compute", None, Some(drv), true, false),
-                NvidiaShadowPolicy::SkipMissingOd
-            );
-        }
-
-        assert_eq!(nvidia_shadow_policy(H, "compute", None, Some(62147), true, true), NvidiaShadowPolicy::UseO3);
-        assert_eq!(nvidia_shadow_policy(H, "compute", None, None, true, true), NvidiaShadowPolicy::UseO3);
-
-        assert_eq!(nvidia_shadow_policy(H, "compute", Some("1"), Some(61664), true, true), NvidiaShadowPolicy::UseO3);
-        assert_eq!(nvidia_shadow_policy(H, "compute", Some("o3"), Some(61664), true, true), NvidiaShadowPolicy::UseO3);
-        assert_eq!(nvidia_shadow_policy(H, "compute", Some("od"), Some(61742), false, true), NvidiaShadowPolicy::UseOd);
-        assert_eq!(nvidia_shadow_policy(H, "compute", Some("od"), Some(61742), false, false), NvidiaShadowPolicy::UseO3);
-        assert_eq!(nvidia_shadow_policy(H, "compute", Some("0"), Some(61742), false, true), NvidiaShadowPolicy::SkipByOverride);
-        assert_eq!(nvidia_shadow_policy(H, "compute", Some("off"), Some(62147), true, true), NvidiaShadowPolicy::SkipByOverride);
-        assert_eq!(nvidia_shadow_policy(H, "compute", Some("0"), Some(62147), true, true), NvidiaShadowPolicy::SkipByOverride);
-        assert_eq!(nvidia_shadow_policy("07c93bfb77fecebb", "compute", Some("0"), Some(61664), true, true), NvidiaShadowPolicy::UseO3);
-    }
 }
 
 #[cfg(test)]
@@ -2276,7 +2072,6 @@ mod manifest_abi_tests {
             v1_table_abi,
             interface: None,
             wide: None,
-            od: None,
             at_6_10: None,
         }
     }
@@ -2919,12 +2714,11 @@ mod flat_table_space_tests {
         let other = || binding(7, ROOT_CBV_SPACE, 0, 3);
         assert!(!reads_positions_in_any_variant(&replacement_file(vec![other()], false)));
         assert!(reads_positions_in_any_variant(&replacement_file(vec![pool()], false)));
-        for variant in 0..3 {
+        for variant in 0..2 {
             let mut file = replacement_file(vec![other()], false);
             let reader = Some(Box::new(replacement_file(vec![pool()], false)));
             match variant {
                 0 => file.wide = reader,
-                1 => file.od = reader,
                 _ => file.at_6_10 = reader,
             }
             assert!(reads_positions_in_any_variant(&file), "variant {variant}");
@@ -2962,7 +2756,6 @@ mod flat_table_space_tests {
             v1_table_abi,
             interface: None,
             wide: None,
-            od: None,
             at_6_10: None,
         }
     }
@@ -3145,7 +2938,6 @@ pub(crate) struct ShaderReplaceSnapshot {
     pub(crate) loaded: Vec<String>,
     pub(crate) refused: Vec<String>,
     pub(crate) skipped: Vec<String>,
-    pub(crate) excluded_nvidia: Vec<String>,
     pub(crate) native_bound: Vec<String>,
     pub(crate) native_fallback: Vec<String>,
 }
@@ -3188,8 +2980,6 @@ pub(crate) fn snapshot() -> ShaderReplaceSnapshot {
     };
     let mut refused = REFUSED_NAMES.lock().unwrap_or_else(|e| e.into_inner()).clone();
     refused.sort();
-    let mut excluded_nvidia = EXCLUDED_NVIDIA_NAMES.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    excluded_nvidia.sort();
     let mut skipped: Vec<String> = std::env::var("LARP_SHADER_REPLACE_SKIP")
         .unwrap_or_default()
         .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
@@ -3210,7 +3000,6 @@ pub(crate) fn snapshot() -> ShaderReplaceSnapshot {
         loaded,
         refused,
         skipped,
-        excluded_nvidia,
         native_bound: native::names(true),
         native_fallback: native::names(false),
     }
@@ -3225,7 +3014,7 @@ pub(crate) fn snapshot() -> ShaderReplaceSnapshot {
 /// - Zero legacy `space1..=4` (`t252`/`t253`/`t254`/`t255`, `space2`, `space3`, `space4`) bindings.
 /// - Complete retirement of legacy `.interface` / `without_translation` bypasses (all 5
 ///   `INDEPENDENT_COMPUTE` originals translate natively via `larp-shader`).
-/// - Universal 29-DWORD root validation for Blackwell `-Od` (`191ecaed66eea3b1`) and HDR composite
+/// - Universal 29-DWORD root validation for HDR composite
 ///   (`b13 space50`, Ordinal 6) replacements.
 pub mod pc_abi {
     use std::fmt;
@@ -3236,10 +3025,6 @@ pub mod pc_abi {
         PcDxilBindingAudit, UNIVERSAL_PC_ROOT_BLOB_SHA256, verify_pc_dxil_bindings_abi,
     };
 
-    use super::{NvidiaShadowPolicy, nvidia_shadow_policy};
-
-    /// Shadow compute shader hash requiring a Blackwell `-Od` variant on NVIDIA 616-620 drivers.
-    pub const PC_BLACKWELL_OD_SHADOW_HASH: &str = "191ecaed66eea3b1";
 
     /// Versioned manifest accompanying any Cut 1 PC-ABI replacement DXIL.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3248,17 +3033,15 @@ pub mod pc_abi {
         pub abi_digest: [u8; 32],
         pub root_blob_sha256: [u8; 32],
         pub link_hash: Option<[u8; 32]>,
-        pub is_od_variant: bool,
     }
 
     impl PcReplacementManifest {
-        pub const fn current(link_hash: Option<[u8; 32]>, is_od_variant: bool) -> Self {
+        pub const fn current(link_hash: Option<[u8; 32]>) -> Self {
             Self {
                 abi_version: PC_ABI_VERSION,
                 abi_digest: PC_ABI_DIGEST,
                 root_blob_sha256: UNIVERSAL_PC_ROOT_BLOB_SHA256,
                 link_hash,
-                is_od_variant,
             }
         }
     }
@@ -3267,7 +3050,6 @@ pub mod pc_abi {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct PcReplacementAudit {
         pub dxil_audit: PcDxilBindingAudit,
-        pub is_blackwell_od_shadow: bool,
         pub uses_hdr_layer_cbv: bool,
         pub uses_nvapi_op98: bool,
         pub uses_rect_draw_cbv: bool,
@@ -3320,8 +3102,6 @@ pub mod pc_abi {
     /// universal 29-DWORD PC root signature (`b0..=b5 space0`, `b13 space50`, `b0 space51`,
     /// `u127 space99`, `s0..=s26 space0`).
     pub fn validate_pc_replacement_dxil(
-        hash: &str,
-        stage: &str,
         dxil: &[u8],
         manifest: &PcReplacementManifest,
         expected_link_hash: Option<[u8; 32]>,
@@ -3345,52 +3125,12 @@ pub mod pc_abi {
         }
         let dxil_audit = verify_pc_dxil_bindings_abi(dxil)
             .map_err(PcReplacementError::LegacyRootBindingRejected)?;
-        let is_blackwell_od_shadow =
-            stage == "compute" && hash.eq_ignore_ascii_case(PC_BLACKWELL_OD_SHADOW_HASH) && manifest.is_od_variant;
         Ok(PcReplacementAudit {
             uses_hdr_layer_cbv: dxil_audit.uses_hdr_layer_cbv,
             uses_nvapi_op98: dxil_audit.uses_nvapi_op98,
             uses_rect_draw_cbv: dxil_audit.uses_rect_draw_cbv,
             dxil_audit,
-            is_blackwell_od_shadow,
         })
-    }
-
-    /// Selects and validates a PC universal-root replacement, honoring the Blackwell `-Od`
-    /// shadow policy for `191ecaed66eea3b1` and rejecting any legacy-root DXIL.
-    #[allow(clippy::too_many_arguments)]
-    pub fn select_pc_replacement<'a>(
-        hash: &str,
-        stage: &str,
-        o3_candidate: Option<(&'a [u8], &PcReplacementManifest)>,
-        od_candidate: Option<(&'a [u8], &PcReplacementManifest)>,
-        expected_link_hash: Option<[u8; 32]>,
-        env_override: Option<&str>,
-        nvidia_driver_version: Option<u32>,
-        is_nvidia_blackwell: bool,
-    ) -> Result<Option<(&'a [u8], PcReplacementAudit)>, PcReplacementError> {
-        let chosen = if stage == "compute" && hash.eq_ignore_ascii_case(PC_BLACKWELL_OD_SHADOW_HASH) {
-            match nvidia_shadow_policy(
-                hash,
-                stage,
-                env_override,
-                nvidia_driver_version,
-                is_nvidia_blackwell,
-                od_candidate.is_some(),
-            ) {
-                NvidiaShadowPolicy::SkipByOverride | NvidiaShadowPolicy::SkipMissingOd => None,
-                NvidiaShadowPolicy::UseOd => od_candidate,
-                NvidiaShadowPolicy::UseO3 => o3_candidate,
-            }
-        } else {
-            o3_candidate
-        };
-        let Some((dxil, manifest)) = chosen else {
-            return Ok(None);
-        };
-        let audit =
-            validate_pc_replacement_dxil(hash, stage, dxil, manifest, expected_link_hash)?;
-        Ok(Some((dxil, audit)))
     }
 
     #[cfg(test)]
@@ -3405,25 +3145,25 @@ pub mod pc_abi {
                 Err(PcReplacementError::LegacyWithoutTranslationForbidden)
             );
 
-            let manifest = PcReplacementManifest::current(None, false);
+            let manifest = PcReplacementManifest::current(None);
             // Legacy t252 space1 (SLOT_TABLES)
             let legacy_t252 = synthetic_pc_dxil_for_test(6, 6, &[(2, 0, 0, 0), (4, 1, 252, 252)]);
             assert!(matches!(
-                validate_pc_replacement_dxil("deadbeef00000001", "compute", &legacy_t252, &manifest, None),
+                validate_pc_replacement_dxil(&legacy_t252, &manifest, None),
                 Err(PcReplacementError::LegacyRootBindingRejected(_))
             ));
 
             // Legacy space2 promo CBV
             let legacy_space2 = synthetic_pc_dxil_for_test(6, 6, &[(2, 2, 0, 0)]);
             assert!(matches!(
-                validate_pc_replacement_dxil("deadbeef00000002", "pixel", &legacy_space2, &manifest, None),
+                validate_pc_replacement_dxil(&legacy_space2, &manifest, None),
                 Err(PcReplacementError::LegacyRootBindingRejected(_))
             ));
 
             // Legacy space3 flat table CBV
             let legacy_space3 = synthetic_pc_dxil_for_test(6, 6, &[(2, 3, 0, 0)]);
             assert!(matches!(
-                validate_pc_replacement_dxil("deadbeef00000003", "compute", &legacy_space3, &manifest, None),
+                validate_pc_replacement_dxil(&legacy_space3, &manifest, None),
                 Err(PcReplacementError::LegacyRootBindingRejected(_))
             ));
 
@@ -3432,65 +3172,28 @@ pub mod pc_abi {
             let mut bad_ver = manifest;
             bad_ver.abi_version = 1;
             assert_eq!(
-                validate_pc_replacement_dxil("deadbeef00000004", "compute", &valid_dxil, &bad_ver, None),
+                validate_pc_replacement_dxil(&valid_dxil, &bad_ver, None),
                 Err(PcReplacementError::AbiVersionMismatch { actual: 1, expected: PC_ABI_VERSION })
             );
             let mut bad_root = manifest;
             bad_root.root_blob_sha256[0] ^= 0xff;
             assert_eq!(
-                validate_pc_replacement_dxil("deadbeef00000004", "compute", &valid_dxil, &bad_root, None),
+                validate_pc_replacement_dxil(&valid_dxil, &bad_root, None),
                 Err(PcReplacementError::RootBlobDigestMismatch)
             );
         }
 
         #[test]
-        fn pc_abi_validates_blackwell_od_and_hdr_composite_universal_root_replacements() {
+        fn pc_abi_validates_hdr_composite_universal_root_replacements() {
             let link_hash = [0x42u8; 32];
-            let od_dxil = synthetic_pc_dxil_for_test(6, 6, &[(2, 0, 2, 2), (2, 0, 4, 4), (2, 0, 5, 5)]);
-            let od_manifest = PcReplacementManifest::current(Some(link_hash), true);
-            let o3_manifest = PcReplacementManifest::current(Some(link_hash), false);
-
-            // On NVIDIA Blackwell driver 618.00, 191ecaed66eea3b1 selects the PC universal-root -Od variant.
-            let selected = select_pc_replacement(
-                PC_BLACKWELL_OD_SHADOW_HASH,
-                "compute",
-                Some((&od_dxil, &o3_manifest)),
-                Some((&od_dxil, &od_manifest)),
-                Some(link_hash),
-                None,
-                Some(61_800),
-                true,
-            )
-            .expect("blackwell -Od valid")
-            .expect("should select -Od variant");
-            assert!(selected.1.is_blackwell_od_shadow);
-
-            // A legacy-root -Od variant for 191ecaed66eea3b1 MUST still be rejected!
-            let legacy_od_dxil = synthetic_pc_dxil_for_test(6, 6, &[(4, 1, 253, 253)]);
-            assert!(matches!(
-                select_pc_replacement(
-                    PC_BLACKWELL_OD_SHADOW_HASH,
-                    "compute",
-                    None,
-                    Some((&legacy_od_dxil, &od_manifest)),
-                    Some(link_hash),
-                    None,
-                    Some(61_800),
-                    true,
-                ),
-                Err(PcReplacementError::LegacyRootBindingRejected(_))
-            ));
-
             // HDR composite replacement binding b13 space50 (Ordinal 6) + b4 space0 + s0 space0 passes!
             let hdr_dxil = synthetic_pc_dxil_for_test(
                 6,
                 6,
                 &[(2, 0, 2, 2), (2, 0, 4, 4), (2, 50, 13, 13), (1, 0, 0, 0)],
             );
-            let hdr_manifest = PcReplacementManifest::current(Some(link_hash), false);
+            let hdr_manifest = PcReplacementManifest::current(Some(link_hash));
             let hdr_audit = validate_pc_replacement_dxil(
-                "abcdef0123456789",
-                "pixel",
                 &hdr_dxil,
                 &hdr_manifest,
                 Some(link_hash),

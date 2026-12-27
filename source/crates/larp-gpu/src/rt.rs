@@ -2393,45 +2393,14 @@ fn resolve_structure_action(has_built_tlas: bool, title: Option<u64>, drop_unbui
     }
 }
 
-fn drops_unbuilt_default_for_vendor(vendor: Option<u32>) -> bool {
-    matches!(vendor, Some(AMD_VENDOR_ID | INTEL_VENDOR_ID))
-}
-
-fn drops_unbuilt_for(raw: Option<&str>, vendor: Option<u32>) -> bool {
-    switch_or(raw, drops_unbuilt_default_for_vendor(vendor))
-}
-
 /// Whether a program bound to a top level that is not built yet is dropped instead of
-/// running over the empty one: auto-enabled on AMD (`0x1002`) and Intel (`0x8086`),
-/// where pre-TLAS world-entry dispatches hang or remove the device; off by default
-/// on NVIDIA (`0x10de`). `LARP_RT_DROP_UNBUILT=0/1` overrides.
+/// running over the empty one: on by default, since dispatches at world entry before the top
+/// level hang or remove an AMD device. `LARP_RT_DROP_UNBUILT=0` turns it off.
 fn drops_unbuilt() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    if let Some(&on) = ON.get() {
-        return on;
-    }
-    let raw = std::env::var("LARP_RT_DROP_UNBUILT").ok();
-    if let Some(explicit) = parse_switch_word(raw.as_deref()) {
-        return *ON.get_or_init(|| {
-            tracing::info!(
-                on = explicit,
-                override_env = true,
-                "host ray tracing: programs wait for their top level (LARP_RT_DROP_UNBUILT)"
-            );
-            explicit
-        });
-    }
-    let Some(host) = crate::host::host_if_initialized() else {
-        return false;
-    };
-    let vendor = host.adapter_vendor();
     *ON.get_or_init(|| {
-        let on = drops_unbuilt_for(raw.as_deref(), vendor);
-        tracing::info!(
-            on,
-            vendor = format_args!("{:#06x}", vendor.unwrap_or(0)),
-            "host ray tracing: programs wait for their top level (LARP_RT_DROP_UNBUILT)"
-        );
+        let on = switch_or(std::env::var("LARP_RT_DROP_UNBUILT").ok().as_deref(), true);
+        tracing::info!(on, "host ray tracing: programs wait for their top level (LARP_RT_DROP_UNBUILT)");
         on
     })
 }
@@ -4850,43 +4819,15 @@ fn post_asks(n: Option<u32>, at: Option<u64>) -> Vec<u64> {
     asks
 }
 
-const AMD_VENDOR_ID: u32 = 0x1002;
-const INTEL_VENDOR_ID: u32 = 0x8086;
-
-/// Whether to compact rehydrated static bottom levels after their build.
+/// Whether to compact rehydrated static bottom levels after their build
+/// (`LARP_RT_OWN_COMPACTION`, off unless asked for).
 pub(crate) fn own_compaction() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    if let Some(&on) = ON.get() {
-        return on;
-    }
-    let raw = std::env::var("LARP_RT_OWN_COMPACTION").ok();
-    let dedicated = crate::heaps::dedicated();
-    let vendor_id = crate::host::host_if_initialized().and_then(|h| h.is_amd().then_some(AMD_VENDOR_ID));
-    if dedicated == 0 {
-        return own_compaction_without_dedicated_memory(&ON, raw.as_deref());
-    }
     *ON.get_or_init(|| {
-        let on = switch_or(raw.as_deref(), own_compaction_default(vendor_id == Some(AMD_VENDOR_ID)));
-        tracing::info!(
-            on,
-            amd = vendor_id == Some(AMD_VENDOR_ID),
-            "host ray tracing: static BLAS compaction (LARP_RT_OWN_COMPACTION)"
-        );
+        let on = switch_or(std::env::var("LARP_RT_OWN_COMPACTION").ok().as_deref(), false);
+        tracing::info!(on, "host ray tracing: static BLAS compaction (LARP_RT_OWN_COMPACTION)");
         on
     })
-}
-
-#[cold]
-#[inline(never)]
-fn own_compaction_without_dedicated_memory(on: &OnceLock<bool>, raw: Option<&str>) -> bool {
-    let Some(host) = crate::host::host_if_initialized() else {
-        return switch_or(raw, false);
-    };
-    *on.get_or_init(|| switch_or(raw, own_compaction_default(host.is_amd())))
-}
-
-fn own_compaction_default(amd: bool) -> bool {
-    !amd && !crate::pix::gpu_capturer_loaded()
 }
 
 fn parse_switch_word(raw: Option<&str>) -> Option<bool> {
@@ -4919,28 +4860,10 @@ fn static_compaction_respects_explicit_overrides() {
 
 #[cfg(test)]
 #[test]
-fn pre_tlas_guard_vendor_defaults_and_state_transitions() {
+fn pre_tlas_guard_state_transitions() {
     assert!(names_unbuilt(Some(0x3_b214_0000)));
     assert!(!names_unbuilt(Some(0)));
     assert!(!names_unbuilt(None));
-
-    // Vendor defaults: ON for AMD (0x1002) and Intel (0x8086); OFF for NVIDIA (0x10de), WARP, unknown.
-    for unset in [None, Some(""), Some("auto"), Some(" AUTO "), Some("typo")] {
-        assert!(drops_unbuilt_for(unset, Some(AMD_VENDOR_ID)), "AMD {unset:?}");
-        assert!(drops_unbuilt_for(unset, Some(INTEL_VENDOR_ID)), "Intel {unset:?}");
-        assert!(!drops_unbuilt_for(unset, Some(0x10de)), "NVIDIA {unset:?}");
-        assert!(!drops_unbuilt_for(unset, Some(0x1414)), "WARP {unset:?}");
-        assert!(!drops_unbuilt_for(unset, None), "None {unset:?}");
-    }
-    // Explicit env overrides win for every vendor.
-    for vendor in [Some(AMD_VENDOR_ID), Some(INTEL_VENDOR_ID), Some(0x10de), None] {
-        for on in ["1", "on", " true ", "YES"] {
-            assert!(drops_unbuilt_for(Some(on), vendor), "{vendor:?} {on}");
-        }
-        for off in ["0", "off", " false ", "NO"] {
-            assert!(!drops_unbuilt_for(Some(off), vendor), "{vendor:?} {off}");
-        }
-    }
 
     // State transition: before TLAS is built, AMD/Intel drop named views; null views keep empty TLAS;
     // once TLAS is built, all vendors bind the host TLAS.
@@ -8274,7 +8197,7 @@ fn record_direct_job_builds(
     narrow_rt: bool, lean: bool, parallel_rt: bool, parallel_mode: bool, pure_tlas: bool, rt_ranges: &[(u64, u64)],
     barriers: &mut Vec<D3D12_RESOURCE_BARRIER>, writes: &[(usize, Arc<Range>)],
 ) -> bool {
-    let mut recorded = true;
+    let recorded = true;
     // SAFETY: an open list; the structures, scratch and inputs live while
     // the list holds them. Geometry descriptions live through the calls.
     unsafe {

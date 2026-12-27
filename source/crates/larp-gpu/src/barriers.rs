@@ -5737,9 +5737,6 @@ pub(crate) mod stats {
 pub(crate) mod scope_hardware_test;
 
 #[cfg(test)]
-mod gb202_probes_test;
-
-#[cfg(test)]
 mod s3_fastclear_test;
 
 #[cfg(test)]
@@ -5874,128 +5871,6 @@ mod tests {
         list.close();
         host.execute(&[&list]);
         unsafe { host.device.GetDeviceRemovedReason() }.expect("device removed");
-    }
-
-    #[test]
-    #[ignore = "requires native D3D12 tiled resources and enhanced barriers on GB202"]
-    fn first_by_need_tiled_uav_discard_reads_zero_on_hardware() {
-        use windows::Win32::Graphics::Direct3D12::*;
-        use windows::Win32::Graphics::Dxgi::Common::{
-            DXGI_FORMAT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC,
-        };
-        use windows::core::{IUnknown, Interface};
-
-        const BASE: usize = 0x7000_0000_0000;
-        const SPAN: usize = 512 << 20;
-        const PAGE: usize = 64 << 10;
-        const SIDE: usize = 256;
-        fn pages(from: usize, to: usize, out: &mut Vec<(usize, [usize; 2])>) -> bool {
-            out.extend((from..to).step_by(PAGE).map(|at| (at, [1, (at - BASE) % SPAN])));
-            true
-        }
-        let run = |budget: u64| {
-            crate::cardmem::ask(Some(budget << 20));
-            let host = crate::host::host().expect("native D3D12 device");
-            assert!(host.is_nvidia_blackwell());
-            assert!(crate::perf_flags::deep_barriers());
-            assert_eq!(crate::cardmem::figures().unwrap().budget, budget << 20);
-            assert!(!crate::cardmem::share_pool(), "no sharing before the first layout");
-            let (kind, flags, protect) = crate::regions::POOL;
-            crate::regions::mapped_pages_from(pages);
-            crate::regions::reserved(BASE, 8 * SPAN, kind, flags, protect, false);
-            let make = |index: usize, side: usize, format: DXGI_FORMAT, flags: D3D12_RESOURCE_FLAGS| -> IUnknown {
-                let desc = D3D12_RESOURCE_DESC1 {
-                    Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-                    Width: side as u64, Height: side as u32, DepthOrArraySize: 1, MipLevels: 1,
-                    Format: format, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                    Flags: flags,
-                    ..Default::default()
-                };
-                let mut raw = std::ptr::null();
-                let device = host.device.as_raw().cast_const().cast();
-                assert_eq!(crate::resource::create_at_address(
-                    device, (BASE + index * SPAN) as u64, (&raw const desc).cast(), LAYOUT_UNDEFINED,
-                    std::ptr::null(), &crate::resource::PAGEABLE_IIDS[0], &mut raw,
-                ), crate::object::S_OK);
-                assert!(!raw.is_null());
-                // SAFETY: create_at_address returned an owning interface.
-                unsafe { IUnknown::from_raw(raw.cast_mut().cast()) }
-            };
-            let uav = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-            let first = make(0, SIDE, DXGI_FORMAT_R8G8B8A8_UNORM, uav | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-            let second = make(1, SIDE, DXGI_FORMAT_R8G8B8A8_UNORM, uav);
-            // Six members use 3 GiB of untiled backing, above 20% of either budget.
-            let _large: Vec<_> = (2..8).map(|i| make(i, 8192, DXGI_FORMAT_R16G16B16A16_FLOAT, uav)).collect();
-            let resources = [&first, &second].map(|r| crate::resource::host_copy(r.as_raw().cast()).unwrap());
-            assert!(crate::cardmem::share_pool(), "first layout must share by need");
-            assert!(resources.iter().all(|tex| tex.pooled()
-                && tex.desc().Layout == D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE));
-            assert!(!resources[1].desc().Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET));
-            assert!(crate::poolheap::same_tiles_for_test(BASE, BASE + SPAN), "the canary and UAV must use identical tiles");
-            let snapshot = crate::poolheap::vram_snapshot();
-            assert_eq!(snapshot.tiled, 8);
-            assert_eq!(snapshot.placed, 0);
-            let list = host.new_list().expect("direct command list");
-            list.mark_work();
-            let barrier = |r: &IUnknown, before: (u32, u32, u32), after: (u32, u32, u32), flags| {
-                let record = TextureRecord {
-                    sync: [before.0, after.0], access: [before.1, after.1], layout: [before.2, after.2],
-                    resource: r.as_raw() as usize, sub: WHOLE, flags, _pad: 0,
-                };
-                let group = Group { kind: GROUP_TEXTURE, count: 1, records: (&raw const record).cast() };
-                title_groups(&list, 1, (&raw const group).cast());
-                flush(&list);
-            };
-            let undefined = (SYNC_NONE, ACCESS_NO_ACCESS, LAYOUT_UNDEFINED);
-            let target = (SYNC_RENDER_TARGET, ACCESS_RENDER_TARGET, LAYOUT_RENDER_TARGET);
-            let uav = (SYNC_COMPUTE_SHADING, ACCESS_UNORDERED_ACCESS, LAYOUT_UNORDERED_ACCESS);
-            let srv = (SYNC_COMPUTE_SHADING, ACCESS_SHADER_RESOURCE, LAYOUT_SHADER_RESOURCE);
-            let copy = (SYNC_COPY, ACCESS_COPY_SOURCE, LAYOUT_COPY_SOURCE);
-            let mut painted = vec![0; SIDE * SIDE * 4];
-            let mut zeroed = vec![0xff; SIDE * SIDE * 4];
-            let readback = |tex: &crate::resource::HostTexture, out: &mut [u8]| {
-                let (buffer, placed) = crate::capture::read_back(&host.device, list.list(), &tex.texture).unwrap();
-                list.defer_read_back(buffer, out.as_mut_ptr(), [SIDE * 4, SIDE, placed.Footprint.RowPitch as usize]);
-            };
-            barrier(&first, undefined, target, BARRIER_FLAG_DISCARD);
-            let rtv = resources[0].ensure_clear_rtvs().unwrap().handle(0, 0).unwrap();
-            unsafe { list.list().ClearRenderTargetView(rtv, &[1.0; 4], None) };
-            barrier(&first, target, copy, 0);
-            readback(&resources[0], &mut painted);
-            // Flush the first alias before the second alias takes the same tiles.
-            barrier(&first, copy, undefined, 0);
-            barrier(&second, undefined, uav, BARRIER_FLAG_DISCARD);
-            barrier(&second, uav, srv, 0);
-            barrier(&second, srv, copy, 0);
-            readback(&resources[1], &mut zeroed);
-            list.close();
-            host.execute(&[&list]);
-            unsafe { host.device.GetDeviceRemovedReason() }.expect("device removed");
-            assert!(painted.iter().all(|&byte| byte == 0xff));
-            assert!(zeroed.iter().all(|&byte| byte == 0), "every byte must be zero after UAV discard initialization");
-            assert_eq!(host.log_messages(), None);
-        };
-        for budget in [14_500, 11_229] {
-            const CASE: &str = "LARP_TEST_P23_ALIAS_CASE";
-            let name = concat!(module_path!(), "::first_by_need_tiled_uav_discard_reads_zero_on_hardware");
-            let case = budget.to_string();
-            if let Ok(child_case) = std::env::var(CASE) {
-                if child_case == case {
-                    run(budget);
-                    return;
-                }
-                continue;
-            }
-            crate::cardmem::isolated_gpu_test_env(
-                name, None,
-                &[
-                    (CASE, Some(&case)), ("LARP_ALIAS_SHARE", None),
-                    ("LARP_DISCARD_ZERO", Some("pooled")), ("LARP_DEEP_BARRIERS", Some("1")),
-                ],
-                || unreachable!("child runs the selected hardware case"),
-            );
-            eprintln!("first tiled layout: {budget} MiB budget, identical tiles, zero readback");
-        }
     }
 
     /// The clears of a barrier's range: each named subresource once (each

@@ -32,9 +32,6 @@ use larp_game::settings::When as EngineWhen;
 use larp_gpu::upscaling;
 use larp_gpu::hot_swap::{self, LiveProbe};
 use larp_gpu::mv_flicker;
-use larp_gpu::rrdecode;
-use larp_gpu::rrhit;
-use larp_gpu::sampler;
 use larp_ingame_ui::SettingId as UiSettingId;
 use larp_ingame_ui::settings::value as ui_value;
 use larp_settings_core::presets::{BUILTIN_PRESETS, apply_preset};
@@ -44,7 +41,6 @@ use larp_settings_core::toml::{LmbValue, parse_tolerant_bool};
 use super::overlay;
 use super::{State, lmb_config, state, store};
 use crate::modules::gameinput::mouse;
-use crate::rtultra::ReflectionRate;
 
 pub const SCHEMA: &str = "larp.settings_inbox.v1";
 pub const ENV_VAR: &str = "LARP_SETTINGS_INBOX";
@@ -1187,7 +1183,7 @@ pub(super) fn apply_batch(batch: &ParsedBatch, mut state: Option<&mut State>) ->
     (results, expect)
 }
 
-fn apply_diag(diag: DiagKey, raw: &str, state: Option<&mut State>, expect: &mut ResetExpectations) -> SettingResult {
+fn apply_diag(diag: DiagKey, raw: &str, _state: Option<&mut State>, expect: &mut ResetExpectations) -> SettingResult {
     let key = diag.canonical_name();
     match diag {
         DiagKey::Counters => apply_counters(key, raw),
@@ -2700,7 +2696,7 @@ fn apply_live_or_reset_setting(
                 Err(err) => SettingResult::bad(key, raw, err),
             }
         }
-        CoreId::CheckUpdates | CoreId::UpdateChannel => {
+        CoreId::CheckUpdates | CoreId::UpdateChannel | CoreId::UltimateEdition | CoreId::ViceCityPack => {
             if persist
                 && let Some(val) = typed_registry_value(def, norm)
                 && let Err(err) = persist_canonical_entry(Some(s), def.section, def.key, Some(val))
@@ -2990,7 +2986,7 @@ bad_line_without_equals
         let live_count = REGISTRY.iter().filter(|d| d.when == CoreWhen::Live).count();
         let reset_count = REGISTRY.iter().filter(|d| d.when == CoreWhen::FrameReset).count();
         let restart_count = REGISTRY.iter().filter(|d| d.when == CoreWhen::Restart).count();
-        assert_eq!(REGISTRY.len(), 97);
+        assert_eq!(REGISTRY.len(), 99);
         assert_eq!(live_count, 62);
         assert_eq!(reset_count, 16);
         assert_eq!(restart_count, 19);
@@ -3311,7 +3307,7 @@ bad_line_without_equals
             .find(|(key, _)| key == "manual_mip_bias").unwrap().1;
         assert!(super::super::take_saved(&mut state.opts[option], &saved_token));
         super::super::apply_startup_with(&mut state.opts[option..=option], super::super::ours);
-        assert_eq!(sampler::manual_mip_bias(), -0.5);
+        assert_eq!(larp_gpu::sampler::manual_mip_bias(), -0.5);
 
         let (updates, expect) = apply_batch(
             &parse_batch("@persist = false\nraw_block.manual_mip_bias = 1\n"),
@@ -3319,7 +3315,7 @@ bad_line_without_equals
         );
         assert_eq!(updates[0].status, ApplyStatus::Now);
         assert!(!expect.any_reset);
-        assert_eq!(sampler::manual_mip_bias(), 1.0);
+        assert_eq!(larp_gpu::sampler::manual_mip_bias(), 1.0);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "[raw_block]\nmanual_mip_bias = -0.5\n");
 
         let (bad, _) = apply_batch(
@@ -3327,17 +3323,17 @@ bad_line_without_equals
             Some(&mut state),
         );
         assert_eq!(bad[0].status, ApplyStatus::Bad);
-        assert_eq!(sampler::manual_mip_bias(), 1.0);
+        assert_eq!(larp_gpu::sampler::manual_mip_bias(), 1.0);
 
         assert_eq!(overlay::apply(&mut state, UiSettingId::RawManualMipBias, 1), Ok(larp_ingame_ui::When::Now));
-        assert_eq!(sampler::manual_mip_bias(), -2.0);
+        assert_eq!(larp_gpu::sampler::manual_mip_bias(), -2.0);
 
         let (reset, _) = apply_batch(
             &parse_batch("@persist = true\nraw_block.manual_mip_bias = default\n"),
             Some(&mut state),
         );
         assert_eq!(reset[0].status, ApplyStatus::Now);
-        assert_eq!(sampler::manual_mip_bias(), 0.0);
+        assert_eq!(larp_gpu::sampler::manual_mip_bias(), 0.0);
         let saved = lmb_config::canonical_snapshot(&path).unwrap();
         assert!(saved.get("raw_block", "manual_mip_bias").is_none());
         std::fs::remove_dir_all(dir).unwrap();

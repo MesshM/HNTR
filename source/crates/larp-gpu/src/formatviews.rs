@@ -49,11 +49,7 @@ pub(crate) fn keeps_concrete(format: u32, flags: u32) -> bool {
     if casting().is_none() {
         return false;
     }
-    if flags & DEPTH != 0 {
-        crate::host::host().is_some_and(|host| !host.is_amd())
-    } else {
-        crate::descriptor::host::typed_store(casts[1])
-    }
+    flags & DEPTH == 0 && crate::descriptor::host::typed_store(casts[1])
 }
 
 /// The host device to make castable textures with: if the host has

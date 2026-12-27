@@ -2322,7 +2322,6 @@ impl HostPipeline {
         }
 
         let mut bound = Vec::with_capacity(stages.len());
-        let mut places = Vec::new();
         let mut rect_draw_param: Option<u32> = None;
         let mut canon_made: Option<(ID3D12RootSignature, Arc<[u8]>)> = None;
         let aniso16 = super::samplers::aniso16_enabled();
@@ -2350,7 +2349,6 @@ impl HostPipeline {
                 let flags = root_flags(false, mapped.kind.mesh(), true, !mapped.kind.mesh(), host.mesh_shaders());
                 let samplers = super::gfx_canon::shared_samplers(aniso16);
                 if let Ok(root) = root_signature(&host.device, &params, &samplers, flags) {
-                    places = super::samplers::places(&host.device, &super::cs_canon::title_static_samplers(aniso16));
                     for (i, mapped) in mapped.stages.into_iter().enumerate() {
                         let (shader, _, quad) = stages[i];
                         let translated = resolve_stage(&stages, &specialized_stages, i, fallback)?;
@@ -2393,12 +2391,11 @@ impl HostPipeline {
             let translated = resolve_stage(&stages, &specialized_stages, 0, fallback)?;
             let t = &translated.host;
             let global = cs_single_root && super::cs_canon::global_title_eligible(t, translated.replaced);
-            let (promoted_samplers, mapped) = if global {
-                (super::cs_canon::title_static_samplers(aniso16), super::cs_canon::map_compute_stage_global(t))
+            let mapped = if global {
+                super::cs_canon::map_compute_stage_global(t)
             } else {
                 let (registers, promoted) = super::cs_canon::declared_static_samplers(t, aniso16);
-                let mapped = super::cs_canon::map_compute_stage_with_samplers(t, &registers, &promoted);
-                (promoted, mapped)
+                super::cs_canon::map_compute_stage_with_samplers(t, &registers, &promoted)
             };
             let root_key = |key: super::cs_canon::CsCanonKey| {
                 if global {
@@ -2415,7 +2412,6 @@ impl HostPipeline {
                 Ok((key, mapped)) => match key.blob() {
                     Ok((bytes, _hash)) => match key.root(&host.device, &bytes) {
                         Ok(root) => {
-                            places = super::samplers::places(&host.device, &promoted_samplers);
                             let promo_window = t.user_data.iter().any(|u| {
                                 u.root == larp_shader::RootType::Other(larp_shader::emit::USER_PROMO_DELTAS_WIDE)
                             });
@@ -2484,7 +2480,6 @@ impl HostPipeline {
                 samplers.clear();
                 bound.clear();
                 rect_draw_param = None;
-                places.clear();
                 shared_sys_srvs.clear();
                 let both_use_sys_srv = |slot: u8| {
                     compute.is_none()
@@ -2693,7 +2688,6 @@ impl HostPipeline {
                         }
                     }
                     let (registers, declared_desc) = super::cs_canon::declared_static_samplers(t, aniso16);
-                    places.extend(super::samplers::places(&host.device, &declared_desc));
                     for (register, s) in registers.into_iter().zip(declared_desc) {
                         samplers.push(D3D12_STATIC_SAMPLER_DESC {
                             Filter: D3D12_FILTER(s.filter as i32),
@@ -2813,14 +2807,7 @@ impl HostPipeline {
             }
         };
         // Only names the cached blobs from here on.
-        let root_blob: std::borrow::Cow<'_, [u8]> = if places.is_empty() {
-            std::borrow::Cow::Borrowed(&root_blob)
-        } else {
-            let mut blob = Vec::with_capacity(root_blob.len() + places.len());
-            blob.extend_from_slice(&root_blob);
-            blob.extend(places);
-            std::borrow::Cow::Owned(blob)
-        };
+        let root_blob: std::borrow::Cow<'_, [u8]> = std::borrow::Cow::Borrowed(&root_blob);
         // Lease all present stages through descriptor hashing and the final
         // driver call. Only an absent optional stage gets a null descriptor.
         let mut bytecode = Vec::with_capacity(stages.len());
@@ -4749,7 +4736,3 @@ mod static_param_mask_tests {
     }
 }
 
-#[cfg(test)]
-#[cfg(all(test, feature = "runtime-shader-compiler"))]
-#[path = "rect_hw_test.rs"]
-mod rect_hw_test;
