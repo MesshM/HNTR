@@ -11,12 +11,22 @@ Todo nace apagado. Nada de esto está medido ni probado todavía en el juego. La
 
 Las barreras no tienen interruptor: el cambio da el mismo resultado que antes (hay prueba que compara los dos métodos).
 
+## Cómo se comporta
+
+- **Anti-Lag 2** se apaga solo cuando deja de haber partida (más de ocho imágenes presentadas sin un paso del juego, como en las pantallas de carga y algunos menús) y al quitarlo desde el menú, sin esperar; vuelve a encenderse con el siguiente paso. Las imágenes de un mismo grupo (generada y real) se marcan todas o ninguna. Con XeSS FG queda apagado.
+- **`LARP_MAX_FRAME_LATENCY`:** hay una espera antes de cada imagen, de 50 ms como mucho, en el hilo que la presenta. Tras tres esperas vencidas seguidas se deja de esperar y se avisa en el registro. Comprobado contra DXGI en la RX 9060 XT con una ventana pequeña: devuelve exactamente un turno por imagen, con 1 y 2, con y sin desgarro. En el juego no está probado.
+- **`LARP_FG_REAL_AHEAD=1`:** solo espera cuando se va a generar otro grupo; en pausa o en el mapa no.
+
 ## Qué mirar en el juego
 
-- **Anti-Lag 2:** en el registro, `Anti-Lag 2 on`. Con el monitor de AMD (`Alt+Mayús+L`) la latencia debe bajar y no debe verse en gris oscuro (eso significaría que no se llama cada cuadro). Probar con FSR ×2 puesto, encender y apagar desde F10 en plena partida y comprobar que no aparecen `refused` ni tirones.
-- **`LARP_MAX_FRAME_LATENCY`:** en el registro, `swap chain: maximum frame latency asked for`. No debe aparecer `swap-chain latency wait failed or timed out`. Mirar `msUntilDisplayed` en PresentMon; con desgarro o VRR puede que no cambie nada.
-- **`LARP_FG_REAL_AHEAD=1`:** mirar FPS base y 1 % más lento antes que la latencia: es la que más puede costar.
+- **Anti-Lag 2:** en el registro, `Anti-Lag 2 on`. Con el monitor de AMD (`Alt+Mayús+L`) la latencia debe bajar y no debe verse en gris oscuro (eso significaría que no se llama cada cuadro). Al pasar una pantalla de carga debe salir `Anti-Lag 2 off` y luego `on` al volver, una vez cada vez (en el mapa solo si el juego deja de dar pasos); si se alternan durante la conducción, está mal. Encender y apagar desde F10, dentro y fuera de partida, sin `refused` ni tirones.
+- **`LARP_MAX_FRAME_LATENCY`:** en el registro, `swap chain: maximum frame latency asked for`. No debe aparecer `latency wait failed or timed out`. Probar con mapa, carga y Alt+Intro, sin pausas de imagen. Mirar `msUntilDisplayed` en PresentMon; con desgarro o VRR puede que no cambie nada.
+- **`LARP_FG_REAL_AHEAD=1`:** mirar FPS base y 1 % más lento antes que la latencia: es la que más puede costar. Abrir y cerrar el mapa sin tirón.
 - **`LARP_THIN_OLDEST_FIRST=1`:** en el registro, `pick=Oldest`. Comparar el tiempo de envío con `LARP_THIN_TRACE_MS`.
+
+## Prueba de DXGI
+
+`host::latency_tests::d3d12_dxgi_hands_one_count_back_for_each_present_on_hardware` está marcada como ignorada porque necesita la gráfica y abre una ventana un momento. Para ejecutarla, el ejecutable de pruebas tiene que pedir la misma versión de `D3D12Core.dll` que hay instalada (hoy pide 621 y la instalada es 620).
 
 ## Limitador de FPS
 
