@@ -436,7 +436,7 @@ fn texture(device: &ID3D12Device, [w, h]: [u32; 2], format: DXGI_FORMAT, state: 
 }
 
 /// What was written in unordered access is there for the next to read or write it so.
-fn settled() -> D3D12_RESOURCE_BARRIER {
+pub(crate) fn settled() -> D3D12_RESOURCE_BARRIER {
     D3D12_RESOURCE_BARRIER {
         Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
         Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,

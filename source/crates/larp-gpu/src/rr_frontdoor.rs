@@ -2590,6 +2590,11 @@ fn record<const N: usize, const R: usize, const W: usize>(
             // SAFETY: the open list the resolve was just recorded on, whose state is set again below.
             let recorded = inputs.ok_or_else(|| "an input is missing".to_owned()).and_then(|inputs| unsafe { frame.record(list.list(), &inputs) });
             refused = recorded.is_err();
+            if refused {
+                // The title's passes write over what was resolved, on this same list and in the same state,
+                // the mirror too: they may not begin before those writes are done.
+                unsafe { list.list().ResourceBarrier(&[crate::denoiser::settled()]) };
+            }
         }
         pairs.emit(list, 1);
     });
