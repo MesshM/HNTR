@@ -14,14 +14,6 @@ bin\msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll
     Microsoft Visual C++ Redistributable 14.50. Microsoft Software License Terms for Visual Studio
     (distributable code): https://visualstudio.microsoft.com/license-terms/
 
-bin\dlss\nvngx_dlss.dll, nvngx_dlssd.dll, nvngx_dlssg.dll
-    NVIDIA DLSS 310.9.16 (Super Resolution, Ray Reconstruction, Frame Generation). NVIDIA's licence:
-    see https://github.com/NVIDIA/DLSS and bin\streamline\nvngx_dlss.license.txt
-
-bin\streamline\sl.*.dll, nvngx_dlss.dll, nvngx_dlssg.dll
-    NVIDIA Streamline SDK 2.14.16 and Reflex. NVIDIA's licences:
-    see https://github.com/NVIDIA-RTX/Streamline and bin\streamline\license.txt, reflex.license.txt, nis.license.txt
-
 bin\fsr\amd_fidelityfx_*_dx12.dll
     AMD FidelityFX SDK (loader 2.3, upscaler 4.1.2, frame generation 4.0.2, build 4555). MIT licence,
     see https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK
