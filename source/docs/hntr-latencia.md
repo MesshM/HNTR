@@ -5,7 +5,6 @@ Todo nace apagado. Nada de esto está medido ni probado todavía en el juego. La
 | Mejora | Interruptor | Valores | Sin definir |
 |---|---|---|---|
 | Anti-Lag 2 | `graphics.anti_lag_2` (F10, lanzador) o `LARP_ANTI_LAG_2` | `on`/`off`, `1`/`0` | apagado |
-| Latencia máxima de la cadena | `LARP_MAX_FRAME_LATENCY` | `1`, `2` | como antes |
 | Cuadros reales en cola con generación | `LARP_FG_REAL_AHEAD` | `1`, `2` | como antes (2) |
 | Traductor: primero la más antigua | `LARP_THIN_OLDEST_FIRST` | `1` | primero la más grande |
 
@@ -13,20 +12,16 @@ Las barreras no tienen interruptor: el cambio da el mismo resultado que antes (h
 
 ## Cómo se comporta
 
-- **Anti-Lag 2** se apaga solo cuando deja de haber partida (más de ocho imágenes presentadas sin un paso del juego, como en las pantallas de carga y algunos menús) y al quitarlo desde el menú, sin esperar; vuelve a encenderse con el siguiente paso. Las imágenes de un mismo grupo (generada y real) se marcan todas o ninguna. Con XeSS FG queda apagado.
-- **`LARP_MAX_FRAME_LATENCY`:** hay una espera antes de cada imagen, de 50 ms como mucho, en el hilo que la presenta. Tras tres esperas vencidas seguidas se deja de esperar y se avisa en el registro. Comprobado contra DXGI en la RX 9060 XT con una ventana pequeña: devuelve exactamente un turno por imagen, con 1 y 2, con y sin desgarro. En el juego no está probado.
+- **Anti-Lag 2** se enciende y se apaga en un solo sitio, al presentar cada imagen. Se apaga al quitarlo desde el menú, con XeSS FG y cuando deja de haber partida (más de 8 imágenes y 250 ms sin un paso del juego). El apagado espera a que no quede ninguna imagen marcada por mostrar. El registro dice el motivo: `Anti-Lag 2 off: turned off`, `no game ticks`, `XeSS frame generation`.
 - **`LARP_FG_REAL_AHEAD=1`:** solo espera cuando se va a generar otro grupo; en pausa o en el mapa no.
+
+**`LARP_MAX_FRAME_LATENCY` se ha quitado.** Con generación de cuadros exigía esperar en dos hilos, con fallos de concurrencia sin arreglo corto, y en la prueba con la RX 9060 XT esas esperas duraron 0,2 ms como mucho: con desgarro no hay cola que acortar.
 
 ## Qué mirar en el juego
 
-- **Anti-Lag 2:** en el registro, `Anti-Lag 2 on`. Con el monitor de AMD (`Alt+Mayús+L`) la latencia debe bajar y no debe verse en gris oscuro (eso significaría que no se llama cada cuadro). Al pasar una pantalla de carga debe salir `Anti-Lag 2 off` y luego `on` al volver, una vez cada vez (en el mapa solo si el juego deja de dar pasos); si se alternan durante la conducción, está mal. Encender y apagar desde F10, dentro y fuera de partida, sin `refused` ni tirones.
-- **`LARP_MAX_FRAME_LATENCY`:** en el registro, `swap chain: maximum frame latency asked for`. No debe aparecer `latency wait failed or timed out`. Probar con mapa, carga y Alt+Intro, sin pausas de imagen. Mirar `msUntilDisplayed` en PresentMon; con desgarro o VRR puede que no cambie nada.
+- **Anti-Lag 2:** en el registro, `Anti-Lag 2 on`. Con el monitor de AMD (`Alt+Mayús+L`) la latencia debe bajar y no debe verse en gris oscuro (eso significaría que no se llama cada cuadro). En una pantalla de carga debe salir `off: no game ticks` y luego `on`, una vez cada vez; si sale conduciendo, el umbral está mal. Encender y apagar desde F10, dentro y fuera de partida, sin `refused` ni tirones.
 - **`LARP_FG_REAL_AHEAD=1`:** mirar FPS base y 1 % más lento antes que la latencia: es la que más puede costar. Abrir y cerrar el mapa sin tirón.
 - **`LARP_THIN_OLDEST_FIRST=1`:** en el registro, `pick=Oldest`. Comparar el tiempo de envío con `LARP_THIN_TRACE_MS`.
-
-## Prueba de DXGI
-
-`host::latency_tests::d3d12_dxgi_hands_one_count_back_for_each_present_on_hardware` está marcada como ignorada porque necesita la gráfica y abre una ventana un momento. Para ejecutarla, el ejecutable de pruebas tiene que pedir la misma versión de `D3D12Core.dll` que hay instalada (hoy pide 621 y la instalada es 620).
 
 ## Limitador de FPS
 
