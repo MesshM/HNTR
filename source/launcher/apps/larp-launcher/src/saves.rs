@@ -930,6 +930,12 @@ pub fn restore_backup(root: &Path, title_id: &str, backup_dir: &Path) -> Result<
         canon_b.parent() == Some(backups_root.as_path()),
         "Backup must reside under data/{title_id}/save-backups"
     );
+    ensure!(
+        !canon_b
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(PARTIAL_BACKUP)),
+        "This backup was interrupted and is incomplete"
+    );
     let dst_saves = inside(root, &import_destination(title_id)?)?;
     ensure_apart(&canon_b, &dst_saves)?;
     let files = save_files(&canon_b).context("Cannot read this backup")?;
@@ -999,6 +1005,7 @@ mod tests {
         let left = done.with_file_name(format!("{PARTIAL_BACKUP}abc"));
         fs::create_dir_all(left.join("saves").join(XUID))?;
         assert_eq!(list_backups(root, TID)?, [done.clone()]);
+        assert!(restore_backup(root, TID, &left).is_err());
         assert_eq!(files(&done)?, files(&root.join("data").join(TID).join("saves"))?);
         Ok(())
     }

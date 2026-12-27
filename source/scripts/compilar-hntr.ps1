@@ -24,9 +24,9 @@ if ($faltan) { throw "Faltan en ${Destino}: $($faltan -join ', '). En el README 
 # Zen 3 o Zen 4 (familia 25) se compila a medida; cualquier otro, para AVX2.
 if (-not $Cpu) { $Cpu = if ((Get-CimInstance Win32_Processor | Select-Object -First 1).Caption -match 'AMD64 Family 25 ') { 'znver3' } else { 'x86-64-v3' } }
 $marca = Join-Path $build '.compilacion-hntr'
-if ((Test-Path -LiteralPath $build) -and -not (Test-Path -LiteralPath $marca)) { throw "$build ya existe y no es de HNTR. Muévela y vuelve a probar." }
+if ((Test-Path -LiteralPath $build) -and ((Get-Content -LiteralPath $marca -Raw -ErrorAction SilentlyContinue) -ne $Destino -or (Get-Item -LiteralPath $build).LinkType)) { throw "$build ya existe y no es de HNTR. Muévela y vuelve a probar." }
 New-Item -ItemType Directory -Force $build, $tools | Out-Null
-New-Item -ItemType File -Force $marca | Out-Null
+Set-Content -LiteralPath $marca -Value $Destino -NoNewline
 
 function Compilar($Carpeta, $Salida, [string[]]$Extra, $Flags) {
     $env:CARGO_TARGET_DIR = Join-Path $build $Salida; $env:RUSTFLAGS = $Flags
@@ -81,9 +81,12 @@ Compilar "$fuente\launcher-hntr\src-tauri" 'lanzador' @() ''
 
 # Se guarda lo que se va a cambiar: si algo falla, vuelve la versión anterior.
 $copia = Join-Path $build 'anterior'
-New-Item -ItemType Directory -Force $copia | Out-Null
-Copy-Item -LiteralPath $tools $copia -Recurse -Force
-'HNTR.exe', 'shader_tune_table.json', 'LICENSE' | Where-Object { Test-Path -LiteralPath (Join-Path $Destino $_) } | ForEach-Object { Copy-Item -LiteralPath (Join-Path $Destino $_) $copia -Force }
+if (Test-Path -LiteralPath $copia) { Remove-Item -LiteralPath $copia -Recurse -Force }
+New-Item -ItemType Directory -Force "$copia\raiz", "$copia\cache" | Out-Null
+Copy-Item -LiteralPath $tools "$copia\tools" -Recurse -Force
+Get-ChildItem -LiteralPath $Destino -File | Copy-Item -Destination "$copia\raiz" -Force
+$shaders = Join-Path $Destino 'cache\baked\shaders'
+if (Test-Path -LiteralPath $shaders) { Copy-Item -LiteralPath $shaders "$copia\cache\shaders" -Recurse -Force }
 try {
 Copy-Item $hal, $gut, "$build\convert\release\larp-convert.exe", "$build\baker\release\larp-baker.exe", "$build\motor\release\larp-shader-baker.exe", "$build\motor\release\larp_runtime.dll" $tools -Force
 Copy-Item $json $tools -Force
@@ -96,8 +99,17 @@ $p = Start-Process "$Destino\HNTR.exe" -ArgumentList '--preparar', "`"$Juego`"" 
 Get-Content $registro, "$registro.err"
 if ($p.ExitCode) { throw "La preparación falló ($($p.ExitCode))." }
 } catch {
-    Get-ChildItem -LiteralPath $copia | Copy-Item -Destination $Destino -Recurse -Force
-    throw "Se ha restaurado la versión anterior. $_"
+    $fallo = $_
+    $sinVolver = @()
+    try { Remove-Item -LiteralPath $tools -Recurse -Force; Copy-Item -LiteralPath "$copia\tools" $tools -Recurse -Force } catch { $sinVolver += 'tools' }
+    foreach ($archivo in Get-ChildItem -LiteralPath "$copia\raiz" -File) {
+        try { Copy-Item -LiteralPath $archivo.FullName $Destino -Force } catch { $sinVolver += $archivo.Name }
+    }
+    if (Test-Path -LiteralPath "$copia\cache\shaders") {
+        try { Copy-Item -Path "$copia\cache\shaders\*" $shaders -Force } catch { $sinVolver += 'shaders' }
+    }
+    if ($sinVolver) { throw "Falló: $fallo. No se pudo restaurar: $($sinVolver -join ', '). La copia está en $copia" }
+    throw "Se ha restaurado la versión anterior. Falló: $fallo"
 }
 if (-not $Conservar) { Remove-Item -LiteralPath $build -Recurse -Force }
 "HNTR instalado en $Destino"

@@ -1051,10 +1051,9 @@ pub fn play_with_options(
     let _slot = claim_cache_slot(root, slot)?;
 
     // Once, before the first modded launch. The game must not start while its saves are being read.
-    if auto_backup_saves
-        && let Err(e) = saves::backup_saves_with_prefix(root, &title_id, "pre-mods-")
-    {
-        launcher_log(root, &format!("Pre-mod save backup skipped: {e:#}"));
+    if auto_backup_saves {
+        saves::backup_saves_with_prefix(root, &title_id, "pre-mods-")
+            .context("The saves could not be backed up before playing with mods")?;
     }
 
     // Crash-safe Clean Launch proxy stash with unconditional Drop restoration

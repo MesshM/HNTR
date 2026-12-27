@@ -243,11 +243,12 @@ impl RollbackGuard {
 impl Drop for RollbackGuard {
     fn drop(&mut self) {
         if !self.committed {
-            for p in self.created.iter().rev() {
-                let _ = remove_path_safe(p);
-            }
+            // Contents first: a file this import made may also have been replaced by it.
             for (path, bytes) in self.replaced.iter().rev() {
                 let _ = atomic(path, bytes);
+            }
+            for p in self.created.iter().rev() {
+                let _ = remove_path_safe(p);
             }
         }
     }
@@ -953,6 +954,10 @@ pub fn import_paths(root: &Path, paths: &[PathBuf], cfg: &LmbConfig) -> Result<I
 
         if ext == "zip" {
             if vise::is_vise_bundle_zip(p) {
+                ensure!(
+                    paths.len() == 1,
+                    "Install VISE on its own first, then the other mods"
+                );
                 let res = vise::install_vise_from_zip(root, p, cfg)?;
                 summary.vise_installed_version = Some(res.version.clone());
                 summary.installed.push(InstalledItem {
@@ -1041,7 +1046,9 @@ mod tests {
         guard.commit();
         let mut guard = RollbackGuard::new();
         write_routed_file(root, rel, b"new", &mut guard)?;
-        write_routed_file(root, Path::new("bin/scripts/other.lua"), b"x", &mut guard)?;
+        let other = Path::new("bin/scripts/other.lua");
+        write_routed_file(root, other, b"x", &mut guard)?;
+        write_routed_file(root, other, b"y", &mut guard)?;
         drop(guard);
         assert_eq!(fs::read(root.join(rel))?, b"old");
         assert!(!root.join("bin/scripts/other.lua").exists());
