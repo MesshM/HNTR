@@ -2619,20 +2619,31 @@ fn global_subsumes(big: Global, small: Global) -> bool {
         && access_covers(big.access[1], small.access[1])
 }
 
-/// Drops any global barrier already subsumed by a wider global in `globals`.
+/// Drops any global barrier already subsumed by a wider global in `globals`,
+/// in place: the list's vector keeps its memory from flush to flush.
 fn subsume_globals(globals: &mut Vec<Global>) {
     if globals.len() <= 1 {
         return;
     }
-    let mut kept: Vec<Global> = Vec::with_capacity(globals.len());
-    for g in globals.drain(..) {
-        if kept.iter().any(|&prev| global_subsumes(prev, g)) {
+    // `globals[..kept]` are those kept so far, never more than the `at` read.
+    let mut kept = 0;
+    for at in 0..globals.len() {
+        let g = globals[at];
+        if globals[..kept].iter().any(|&prev| global_subsumes(prev, g)) {
             continue;
         }
-        kept.retain(|&prev| !global_subsumes(g, prev));
-        kept.push(g);
+        let mut stay = 0;
+        for i in 0..kept {
+            let prev = globals[i];
+            if !global_subsumes(g, prev) {
+                globals[stay] = prev;
+                stay += 1;
+            }
+        }
+        globals[stay] = g;
+        kept = stay + 1;
     }
-    *globals = kept;
+    globals.truncate(kept);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -8165,5 +8176,62 @@ mod lent_ray_depth_release_tests {
         let mut released = captured_with_kind_4.to_vec();
         released.push((DIRECT_READ, SRV, 1));
         assert_eq!(net(&released), [0; 4]);
+    }
+}
+
+#[cfg(test)]
+mod subsume_tests {
+    use super::*;
+
+    /// What [`subsume_globals`] did with a vector of its own.
+    fn by_a_second_vector(globals: &[Global]) -> Vec<Global> {
+        let mut kept: Vec<Global> = Vec::new();
+        for &g in globals {
+            if kept.iter().any(|&prev| global_subsumes(prev, g)) {
+                continue;
+            }
+            kept.retain(|&prev| !global_subsumes(g, prev));
+            kept.push(g);
+        }
+        kept
+    }
+
+    #[test]
+    fn in_place_keeps_what_a_second_vector_kept_in_the_same_order() {
+        let syncs = [SYNC_NONE, SYNC_ALL, SYNC_COPY, SYNC_ALL_SHADING, SYNC_COMPUTE_SHADING];
+        let accesses = [ACCESS_COMMON, ACCESS_COPY_DEST, ACCESS_SHADER_RESOURCE, ACCESS_UNORDERED_ACCESS];
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        let (mut dropped, mut whole) = (0, 0);
+        for round in 0..20_000 {
+            let globals: Vec<Global> = (0..round % 9)
+                .map(|_| Global {
+                    sync: [syncs[next(syncs.len())], syncs[next(syncs.len())]],
+                    access: [accesses[next(accesses.len())], accesses[next(accesses.len())]],
+                })
+                .collect();
+            let mut got = globals.clone();
+            subsume_globals(&mut got);
+            let want = by_a_second_vector(&globals);
+            assert_eq!(got, want, "{globals:?}");
+            dropped += usize::from(got.len() < globals.len());
+            whole += usize::from(got.len() == globals.len());
+        }
+        assert!(dropped > 1000 && whole > 1000, "both outcomes are exercised: {dropped} {whole}");
+    }
+
+    #[test]
+    fn the_vector_keeps_its_memory() {
+        let wide = Global { sync: [SYNC_ALL, SYNC_ALL], access: [ACCESS_COMMON, ACCESS_COMMON] };
+        let mut globals = Vec::with_capacity(32);
+        globals.extend([wide; 4]);
+        let at = globals.as_ptr();
+        subsume_globals(&mut globals);
+        assert_eq!((globals.len(), globals.capacity(), globals.as_ptr()), (1, 32, at));
     }
 }
