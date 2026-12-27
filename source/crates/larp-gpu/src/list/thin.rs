@@ -623,10 +623,45 @@ fn early_priority() -> bool {
     *ENABLED.get_or_init(|| default_on_flag(std::env::var("LARP_THIN_EARLY_PRIORITY").ok().as_deref()))
 }
 
-fn largest_first() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| default_on_flag(std::env::var("LARP_THIN_LARGEST_FIRST").ok().as_deref()))
+/// Which of the required recordings the workers and the submitting thread
+/// translate first, after the list's class.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pick {
+    /// As they stand in the ready queue (`LARP_THIN_LARGEST_FIRST=0`).
+    Queued,
+    /// The one with the most words still to translate (the default).
+    Largest,
+    /// The one the title submitted first (`LARP_THIN_OLDEST_FIRST=1`): what
+    /// the queue is waiting on.
+    Oldest,
 }
+
+impl Pick {
+    fn of(oldest_asked: Option<&str>, largest_asked: Option<&str>) -> Self {
+        let oldest = oldest_asked.map(str::trim).is_some_and(|v| {
+            v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")
+        });
+        match (oldest, default_on_flag(largest_asked)) {
+            (true, _) => Self::Oldest,
+            (false, true) => Self::Largest,
+            (false, false) => Self::Queued,
+        }
+    }
+}
+
+fn pick() -> Pick {
+    static PICK: OnceLock<Pick> = OnceLock::new();
+    *PICK.get_or_init(|| {
+        Pick::of(
+            std::env::var("LARP_THIN_OLDEST_FIRST").ok().as_deref(),
+            std::env::var("LARP_THIN_LARGEST_FIRST").ok().as_deref(),
+        )
+    })
+}
+
+/// The places given to submitted recordings, in the order the title submitted
+/// them; 0 is none yet.
+static SUBMITTED: AtomicU64 = AtomicU64::new(0);
 
 fn trace_us() -> u64 {
     static US: OnceLock<u64> = OnceLock::new();
@@ -927,28 +962,29 @@ fn wake_workers(wake_count: usize) {
 }
 
 #[inline]
-fn work_key(rec: &Recording, by_size: bool) -> (u8, u64) {
+fn work_key(rec: &Recording, pick: Pick) -> (u8, u64) {
     // Non-direct lists (e.g., async compute `kind == 2`) get top priority;
     // within the same class, largest pending word count first reduces tail waits.
     let class = u8::from(rec.kind != 0);
-    let words = if by_size {
-        rec.handed_words.load(Relaxed).saturating_sub(rec.translated_words.load(Relaxed))
-    } else {
-        0
+    let within = match pick {
+        Pick::Queued => 0,
+        Pick::Largest => rec.handed_words.load(Relaxed).saturating_sub(rec.translated_words.load(Relaxed)),
+        // The earlier the place, the higher.
+        Pick::Oldest => u64::MAX - rec.submitted_at.load(Relaxed),
     };
-    (class, words)
+    (class, within)
 }
 
-fn take_required(ready: &mut VecDeque<Arc<Recording>>, by_size: bool) -> Option<Arc<Recording>> {
+fn take_required(ready: &mut VecDeque<Arc<Recording>>, pick: Pick) -> Option<Arc<Recording>> {
     let mut best: Option<(usize, (u8, u64))> = None;
     for (i, rec) in ready.iter().enumerate() {
         if !rec.required.load(Acquire) {
             continue;
         }
-        let key = work_key(rec, by_size);
+        let key = work_key(rec, pick);
         if best.is_none_or(|(_, b)| key > b) {
             best = Some((i, key));
-            if !by_size && key.0 != 0 {
+            if pick == Pick::Queued && key.0 != 0 {
                 break;
             }
         }
@@ -956,11 +992,11 @@ fn take_required(ready: &mut VecDeque<Arc<Recording>>, by_size: bool) -> Option<
     best.and_then(|(i, _)| ready.remove(i))
 }
 
-fn take_ready(ready: &mut VecDeque<Arc<Recording>>, submitting: bool, by_size: bool) -> Option<Arc<Recording>> {
-    if submitting && let Some(req) = take_required(ready, by_size) {
+fn take_ready(ready: &mut VecDeque<Arc<Recording>>, submitting: bool, pick: Pick) -> Option<Arc<Recording>> {
+    if submitting && let Some(req) = take_required(ready, pick) {
         return Some(req);
     }
-    if let Some(req) = take_required(ready, by_size) {
+    if let Some(req) = take_required(ready, pick) {
         return Some(req);
     }
     ready.pop_front()
@@ -969,12 +1005,12 @@ fn take_ready(ready: &mut VecDeque<Arc<Recording>>, submitting: bool, by_size: b
 fn handoff(
     ready: &mut VecDeque<Arc<Recording>>,
     current: &Arc<Recording>,
-    by_size: bool,
+    pick: Pick,
 ) -> Option<Arc<Recording>> {
     if current.required.load(Acquire) || current.waiters.load(Acquire) != 0 {
         return None;
     }
-    let next = take_required(ready, by_size)?;
+    let next = take_required(ready, pick)?;
     ready.push_back(current.clone());
     Some(next)
 }
@@ -1090,6 +1126,9 @@ pub(crate) struct Recording {
     inner: Mutex<Inner>,
     done: AtomicBool,
     required: AtomicBool,
+    /// Its place among submitted recordings ([`SUBMITTED`]), set before
+    /// `required`.
+    submitted_at: AtomicU64,
     waiters: std::sync::atomic::AtomicU32,
     back_ptr: AtomicUsize,
     moved: Condvar,
@@ -1109,6 +1148,7 @@ impl Recording {
             inner: Mutex::new(Inner::new()),
             done: AtomicBool::new(false),
             required: AtomicBool::new(false),
+            submitted_at: AtomicU64::new(0),
             waiters: std::sync::atomic::AtomicU32::new(0),
             back_ptr: AtomicUsize::new(0),
             moved: Condvar::new(),
@@ -1124,6 +1164,15 @@ impl Recording {
     #[inline]
     fn done(&self) -> bool {
         self.done.load(Acquire)
+    }
+
+    /// Marks it as one a submission waits for, with its place if it had none.
+    fn require(&self) {
+        if self.submitted_at.load(Relaxed) == 0 {
+            let place = SUBMITTED.fetch_add(1, Relaxed) + 1;
+            let _ = self.submitted_at.compare_exchange(0, place, Relaxed, Relaxed);
+        }
+        self.required.store(true, Release);
     }
 
     #[inline]
@@ -1228,7 +1277,7 @@ impl Recording {
             WORKER_SLOTS[s].boost_if_epoch(ep, true);
         }
 
-        let by_size = largest_first();
+        let pick = pick();
         let mut completed = 0usize;
         let mut prev: Option<(Vec<u64>, bool)> = None;
         let mut tracing = false;
@@ -1272,7 +1321,7 @@ impl Recording {
                             && !self.required.load(Acquire)
                             && self.waiters.load(Acquire) == 0;
                         if preempt && let Ok(mut ready) = READY.try_lock() {
-                            if let Some(next) = handoff(&mut ready.queue, self, by_size) {
+                            if let Some(next) = handoff(&mut ready.queue, self, pick) {
                                 super::clear_back_owner(back);
                                 if let Some(t) = inner.trace_mut() {
                                     t.handoffs += 1;
@@ -1463,7 +1512,7 @@ fn start() {
     let n = threads();
     let prio_mode = priority_mode();
     let fast_cores = fast_cores_enabled();
-    let by_size = largest_first();
+    let pick = pick();
     for i in 0..n {
         let worker = move || {
             let slot = i.min(MOST_THREADS - 1);
@@ -1482,7 +1531,7 @@ fn start() {
                     let mut tried_restore = false;
                     loop {
                         let submitting = SUBMITTING.load(Acquire) != 0;
-                        if let Some(r) = take_ready(&mut ready.queue, submitting, by_size) {
+                        if let Some(r) = take_ready(&mut ready.queue, submitting, pick) {
                             break r;
                         }
                         if !tried_restore && prio_mode.peak_priority() > 0 && WORKER_SLOTS[slot].is_boosted() {
@@ -1520,7 +1569,7 @@ fn start() {
         threads = n,
         chunk_pool_cap = CHUNK_POOL_CAP,
         early_priority = early_priority(),
-        largest_first = by_size,
+        pick = ?pick,
         priority = prio_mode.label(),
         disable_throttling = prio_mode.disable_throttling(),
         cores = if fast_cores { "fast" } else { "all" },
@@ -1724,10 +1773,10 @@ pub(crate) fn for_external_key(this: This) -> This {
 fn promote_pending(
     pending: &mut [Arc<Recording>],
     queue: &Mutex<ReadyQueue>,
-    by_size: bool,
+    pick: Pick,
 ) -> (Option<Arc<Recording>>, usize) {
-    if pending.len() > 1 && (by_size || pending.iter().any(|r| r.kind != 0)) {
-        pending.sort_by_cached_key(|r| std::cmp::Reverse(work_key(r, by_size)));
+    if pending.len() > 1 && (pick != Pick::Queued || pending.iter().any(|r| r.kind != 0)) {
+        pending.sort_by_cached_key(|r| std::cmp::Reverse(work_key(r, pick)));
     }
     if pending.len() >= 16 {
         let mut ranks = crate::host::FastMap::default();
@@ -1787,13 +1836,13 @@ fn promote_pending(
 }
 
 /// Closes any open thin fronts in `lists`, drains all pending translations
-/// (with largest-first promotion, demand boost, and submitter work-stealing),
+/// ([`Pick`] promotion, demand boost, and submitter work-stealing),
 /// and returns the host-backed lists in submission order.
 pub(crate) fn submitted(lists: &[This], graphics: bool) -> Vec<This> {
     let thin_t0 = std::time::Instant::now();
     let threshold = trace_us();
     let prioritize = early_priority();
-    let by_size = largest_first();
+    let pick = pick();
     let demand_boost = priority_mode() == PriorityMode::Demand;
     let mut priority = None;
     let mut inline_us = 0u64;
@@ -1812,7 +1861,7 @@ pub(crate) fn submitted(lists: &[This], graphics: bool) -> Vec<This> {
                 && !r.done()
             {
                 priority.get_or_insert_with(Submission::begin);
-                r.required.store(true, Release);
+                r.require();
             }
         }
     }
@@ -1826,7 +1875,7 @@ pub(crate) fn submitted(lists: &[This], graphics: bool) -> Vec<This> {
         let mut front = locked_front(l);
         if prioritize && let Some(r) = &front.recording && !r.done() {
             priority.get_or_insert_with(Submission::begin);
-            r.required.store(true, Release);
+            r.require();
         }
         front.close();
         front.submitted = true;
@@ -1879,7 +1928,7 @@ pub(crate) fn submitted(lists: &[This], graphics: bool) -> Vec<This> {
             }
         };
         let can_inline = !rewriting();
-        let (first, wake) = promote_pending(&mut pending, &READY, by_size);
+        let (first, wake) = promote_pending(&mut pending, &READY, pick);
         if let Some(rec) = first {
             if can_inline {
                 wake_workers(wake);
@@ -3703,5 +3752,71 @@ mod tests {
         assert_eq!(decoded[3], (Plain::DRAW_INDEXED as u64, vec![12, 1, 0, 0, 0]));
         assert_eq!(decoded[4], (Plain::EXECUTE_INDIRECT as u64, vec![0x1111, 1, 0x2222, 64, 0, 0]));
         assert_eq!(decoded[5], (Plain::DISPATCH as u64, vec![4, 2, 1]));
+    }
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use super::*;
+
+    fn recording(kind: u32, words: u64) -> Arc<Recording> {
+        let rec = Arc::new(Recording::new(kind));
+        rec.handed_words.store(words, Relaxed);
+        rec
+    }
+
+    #[test]
+    fn oldest_first_is_asked_for_and_largest_stays_the_default() {
+        assert_eq!(Pick::of(None, None), Pick::Largest);
+        assert_eq!(Pick::of(Some("0"), None), Pick::Largest);
+        assert_eq!(Pick::of(None, Some("0")), Pick::Queued);
+        assert_eq!(Pick::of(Some(" 1 "), None), Pick::Oldest);
+        assert_eq!(Pick::of(Some("on"), Some("0")), Pick::Oldest);
+    }
+
+    #[test]
+    fn the_required_recording_taken_follows_the_pick() {
+        // Submitted: small, then big; a compute list last. They stand in the
+        // ready queue the other way round.
+        let (small, big, compute) = (recording(0, 10), recording(0, 1000), recording(2, 1));
+        for rec in [&small, &big, &compute] {
+            rec.require();
+        }
+        let unrequired = recording(0, 5000);
+        let order = |pick: Pick| {
+            let mut ready: VecDeque<_> = [&unrequired, &big, &compute, &small].into_iter().cloned().collect();
+            let taken: Vec<_> = std::iter::from_fn(|| take_required(&mut ready, pick)).collect();
+            assert_eq!(ready.len(), 1, "only what a submission waits for is taken");
+            taken.iter().map(|r| r.handed_words.load(Relaxed)).collect::<Vec<_>>()
+        };
+        // The compute list's class goes first whatever the pick.
+        assert_eq!(order(Pick::Oldest), [1, 10, 1000]);
+        assert_eq!(order(Pick::Largest), [1, 1000, 10]);
+        assert_eq!(order(Pick::Queued), [1, 1000, 10]);
+    }
+
+    #[test]
+    fn a_recording_keeps_the_place_it_was_first_given() {
+        let (first, second) = (recording(0, 1), recording(0, 1));
+        first.require();
+        second.require();
+        let place = first.submitted_at.load(Relaxed);
+        first.require();
+        assert_eq!(first.submitted_at.load(Relaxed), place);
+        assert!(second.submitted_at.load(Relaxed) > place);
+    }
+
+    #[test]
+    fn oldest_first_sorts_what_a_submission_waits_for_by_its_place() {
+        let (small, big, compute) = (recording(0, 10), recording(0, 1000), recording(2, 1));
+        for rec in [&small, &big, &compute] {
+            rec.require();
+        }
+        let queue = Mutex::new(ReadyQueue::new());
+        let mut pending = vec![small.clone(), big.clone(), compute.clone()];
+        let _ = promote_pending(&mut pending, &queue, Pick::Oldest);
+        assert!(Arc::ptr_eq(&pending[0], &compute));
+        assert!(Arc::ptr_eq(&pending[1], &small));
+        assert!(Arc::ptr_eq(&pending[2], &big));
     }
 }
