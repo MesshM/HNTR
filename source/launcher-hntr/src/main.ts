@@ -279,10 +279,11 @@ async function guardar(id: string, nuevo: string): Promise<void> {
 
 async function preparar(origen: string): Promise<void> {
   if (!datos) return
-  try { await invoke('preparar', { origen }) } catch (error) { aviso(String(error), true); return }
+  // Antes de pedirla: puede terminar, o fallar, antes de que responda la orden.
   datos.preparando = true
   paso = undefined
   aviso()
+  try { await invoke('preparar', { origen }) } catch (error) { await recargar(); aviso(String(error), true); return }
   void ir('Play')
   pintar()
 }
@@ -296,11 +297,11 @@ async function principal(): Promise<void> {
   if (!datos) return
   if (datos.preparando) return void pedir('cancelar_preparacion')
   if (!datos.listo) return datos.juego ? preparar(datos.juego) : elegir()
-  try { await invoke('jugar') } catch (error) { aviso(String(error), true); return }
   datos.jugando = true
   desde = Date.now()
   carga = 'Abriendo el juego…'
   aviso()
+  try { await invoke('jugar') } catch (error) { await recargar(); aviso(String(error), true); return }
   pintar()
 }
 
@@ -374,6 +375,8 @@ async function empezar(): Promise<void> {
   pintar()
   void ir('Play')
   void document.fonts.ready.then(marcas)
+  await recargar()
+  await listen<string>('no-cerrar', e => aviso(e.payload, true))
   await listen<Paso>('preparar', e => { paso = e.payload; pintarEstado() })
   await listen<string | null>('preparado', async e => {
     await recargar()
@@ -386,7 +389,8 @@ async function empezar(): Promise<void> {
     if (error) aviso('El juego no se pudo abrir: ' + error, true)
     else if (codigo) aviso(`El juego se cerró con un error (${codigo}). Mira el registro en Sistema.`, true)
   })
+  // Por si algo cambió mientras se conectaban los avisos.
   await recargar()
 }
 
-void empezar()
+empezar().catch(error => aviso('HNTR no pudo conectar con su motor: ' + String(error), true))

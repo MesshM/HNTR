@@ -48,6 +48,14 @@ fn oculto(def: &SettingDef) -> bool {
     def.section == "updates"
 }
 
+/// El registro nombra perfiles que la biblioteca no sabe aplicar o que son otro con distinto nombre.
+fn sin_uso(def: &SettingDef, opcion: &str) -> bool {
+    let mut cfg = LmbConfig::default();
+    def.id == SettingId::GraphicsPreset
+        && (cfg.apply_profile(opcion).is_err()
+            || cfg.document().get(def.section, def.key).and_then(LmbValue::scalar_text).as_deref() != Some(opcion))
+}
+
 fn grupo(def: &SettingDef) -> &'static str {
     match def.tab {
         Tab::Graphics => "graficos",
@@ -88,7 +96,7 @@ fn de_registro(cfg: &larp_settings_core::toml::LmbDoc, def: &'static SettingDef)
         Kind::Bool => a.tipo = "interruptor",
         Kind::Enum(lista) => {
             a.tipo = "lista";
-            a.opciones = lista.iter().map(|c| c.text.into()).collect();
+            a.opciones = lista.iter().map(|c| c.text).filter(|t| !sin_uso(def, t)).map(Into::into).collect();
         }
         Kind::FloatStep { values } => {
             a.tipo = "lista";
@@ -161,7 +169,16 @@ pub fn cambiar(cfg: &mut LmbConfig, id: &str, valor: &str) -> Result<()> {
         .context("Ajuste desconocido")?;
     ensure!(def.accepts(valor), "Valor no admitido: {valor}");
     match def.id {
-        SettingId::GraphicsPreset if valor != "custom" => cfg.apply_profile(valor)?,
+        SettingId::GraphicsPreset => return cfg.apply_profile(valor),
+        // Guarda o repone VSync y quita el límite de FPS al entrar en VRR automático.
+        SettingId::FramePacing => {
+            cfg.set_frame_pacing(valor);
+            return Ok(());
+        }
+        SettingId::Resolution => {
+            cfg.set_resolution(valor);
+            return Ok(());
+        }
         SettingId::ControlPreset if valor != "custom" => cfg.apply_controls_preset(valor),
         _ => {}
     }
@@ -186,9 +203,6 @@ mod tests {
                 _ => continue,
             };
             for valor in valores {
-                if a.id == "meta.profile" {
-                    continue;
-                }
                 let mut cfg = base.clone();
                 if let Err(e) = cambiar(&mut cfg, &a.id, &valor) {
                     fallos.push(format!("{} = {valor}: {e}", a.id));
@@ -202,6 +216,17 @@ mod tests {
             }
         }
         assert!(fallos.is_empty(), "{fallos:#?}");
+    }
+
+    #[test]
+    fn el_vrr_automatico_guarda_y_repone_vsync() {
+        let valor = |cfg: &LmbConfig, id: &str| lista(cfg).into_iter().find(|a| a.id == id).unwrap().valor;
+        let mut cfg = LmbConfig::default();
+        cambiar(&mut cfg, "display.vsync", "on").unwrap();
+        cambiar(&mut cfg, "display.frame_pacing", "auto_vrr").unwrap();
+        assert_eq!(valor(&cfg, "display.vsync"), "off");
+        cambiar(&mut cfg, "display.frame_pacing", "manual").unwrap();
+        assert_eq!(valor(&cfg, "display.vsync"), "on");
     }
 
     #[test]

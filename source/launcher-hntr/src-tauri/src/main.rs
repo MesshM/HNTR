@@ -131,11 +131,10 @@ struct Fin {
 #[tauri::command(async)]
 fn jugar(handle: AppHandle, app: State<'_, App>) -> Salida<()> {
     app.libre().map_err(texto)?;
+    let hechos = serde_json::to_string(&app.hardware()).map_err(|e| e.to_string())?;
     if app.jugando.swap(true, Ordering::SeqCst) {
         return Err("El juego ya está abierto.".into());
     }
-    let hechos = serde_json::to_string(&app.hardware()).map_err(|e| e.to_string());
-    let hechos = hechos.inspect_err(|_| app.jugando.store(false, Ordering::SeqCst))?;
     std::thread::spawn(move || {
         let app = handle.state::<App>();
         let inicio = Instant::now();
@@ -347,6 +346,20 @@ fn main() -> Result<()> {
             lista_mods, alternar_mod, instalar_mods, abrir_carpeta, registro,
             preparar::preparar, preparar::cancelar_preparacion
         ])
+        .on_window_event(|ventana, evento| {
+            let tauri::WindowEvent::CloseRequested { api, .. } = evento else { return };
+            let app = ventana.state::<App>();
+            // El juego termina con el lanzador: cerrarlo aquí podría cortar un guardado.
+            let motivo = if app.jugando.load(Ordering::SeqCst) {
+                "Sal primero del juego. Si se cierra HNTR ahora, se podría dañar un guardado."
+            } else if app.preparando.load(Ordering::SeqCst) {
+                "Pausa la preparación antes de cerrar HNTR."
+            } else {
+                return;
+            };
+            api.prevent_close();
+            let _ = ventana.emit("no-cerrar", motivo);
+        })
         .setup(move |app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("HNTR")

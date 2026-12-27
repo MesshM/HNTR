@@ -5,12 +5,22 @@ que se borra al terminar. -Conservar la deja, para que la próxima compilación 
 Conserva partidas, ajustes, mods y texturas. DirectStorage, SDL3, D3D12Core, FSR y XeSS
 no están en el repositorio: deben estar ya en el destino.
 #>
+#Requires -Version 7.4
 param([Parameter(Mandatory)][string]$Destino, [string]$Juego, [string]$Cpu = 'znver3', [int]$Hilos = 12, [switch]$Conservar)
 $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
 $fuente = Split-Path $PSScriptRoot
 New-Item -ItemType Directory -Force $Destino | Out-Null
 $Destino = (Resolve-Path $Destino).Path; $build = Join-Path $Destino 'build\instalar'; $tools = Join-Path $Destino 'tools'
 if (Get-Process larp, HNTR -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Destino\*" }) { throw 'Cierra HNTR y el juego antes de compilar.' }
+if (-not $Juego) {
+    $anterior = Join-Path $Destino 'larp-game-dir.txt'
+    if (-not (Test-Path -LiteralPath $anterior)) { throw 'En una instalación nueva, indica la carpeta de tu juego con -Juego.' }
+    $Juego = (Get-Content -LiteralPath $anterior -Raw).Trim()
+}
+$titulo = 'game_scarlett_master.exe', 'scarlett.exe' | ForEach-Object { Join-Path $Juego $_ } | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $titulo) { throw "No encuentro el juego en $Juego" }
+$faltan = 'dstorage.dll', 'dstoragecore.dll', 'SDL3.dll', 'D3D12\D3D12Core.dll', 'bin\fsr\amd_fidelityfx_loader_dx12.dll' | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Destino $_)) }
+if ($faltan) { throw "Faltan en ${Destino}: $($faltan -join ', '). En el README está de dónde bajarlos." }
 New-Item -ItemType Directory -Force $build, $tools | Out-Null
 
 function Compilar($Carpeta, $Salida, [string[]]$Extra, $Flags) {
@@ -21,9 +31,9 @@ function Compilar($Carpeta, $Salida, [string[]]$Extra, $Flags) {
 
 # libdeflate de NVIDIA, en la versión que usa DirectStorage 1.3.
 $baker = Join-Path $build 'src\larp-baker'; $commit = '8ba9502fb30d2bf728592d121f0d402e40c8cb05'
+New-Item -ItemType Directory -Force (Split-Path $baker) | Out-Null
+Copy-Item "$fuente\tools\larp-baker" (Split-Path $baker) -Recurse -Force
 if (-not (Test-Path "$baker\vendor\libdeflate\lib")) {
-    New-Item -ItemType Directory -Force (Split-Path $baker) | Out-Null
-    Copy-Item "$fuente\tools\larp-baker" (Split-Path $baker) -Recurse -Force
     New-Item -ItemType Directory -Force "$baker\vendor\libdeflate" | Out-Null
     git -C "$baker\vendor\libdeflate" init -q
     git -C "$baker\vendor\libdeflate" fetch -q --depth 1 https://github.com/NVIDIA/libdeflate $commit
@@ -42,9 +52,6 @@ $json += 'm6_1_ring_rmw_detours', 'm6_1b_escaped_rmw_detours' | ForEach-Object {
 Copy-Item $json $tools -Force
 
 # La HAL sale del mismo plan de parches que aplica el conversor.
-if (-not $Juego) { $Juego = (Get-Content "$Destino\larp-game-dir.txt" -Raw).Trim() }
-$titulo = 'game_scarlett_master.exe', 'scarlett.exe' | ForEach-Object { Join-Path $Juego $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $titulo) { throw "No encuentro el juego en $Juego" }
 $plan = "$build\plan.json"
 Push-Location $tools
 try {

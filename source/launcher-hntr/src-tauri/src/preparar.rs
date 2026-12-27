@@ -54,8 +54,12 @@ pub fn preparar(handle: AppHandle, app: State<'_, App>, origen: PathBuf) -> Sali
         let mut avisar = |p: SetupProgress| {
             let _ = handle.emit("preparar", Paso::from(p));
         };
-        let fin = prepare_core(&pedido, &ProcessRunner, &app.cancelar, &mut avisar)
-            .and_then(|_| bake_texture_packs(&pedido, &ProcessRunner, &app.cancelar, &mut avisar));
+        // Pase lo que pase en el hilo, la ventana no se queda en «Preparando».
+        let fin = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            prepare_core(&pedido, &ProcessRunner, &app.cancelar, &mut avisar)
+                .and_then(|_| bake_texture_packs(&pedido, &ProcessRunner, &app.cancelar, &mut avisar))
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("La preparación falló de forma inesperada.")));
         app.preparando.store(false, Ordering::SeqCst);
         let error = fin.err().map(|e| {
             if e.is::<SetupCancelled>() { "Preparación en pausa. Al seguir, continúa donde quedó.".into() } else { texto(e) }
