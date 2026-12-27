@@ -30,6 +30,11 @@ Sustituye los tres pasos del filtro de reflejos opacos del juego: espacial (`0x3
 - Al volver al filtro del juego se limpia antes su historial. Si no se puede limpiar, se vuelve a intentar en el cuadro siguiente; mientras, el juego sigue desde la luz de esos mismos rayos ya filtrada por AMD.
 - Los rayos usan ruido blanco, distinto en cada cuadro, y muestreo sin sesgo solo mientras AMD filtra. Se decide con el cuadro anterior, porque los rayos se trazan antes: al cambiar de filtro hay un único cuadro con el ruido del otro. Las sombras del sol conservan su ruido.
 - En un corte de cámara no se usa nada del historial, tampoco para los píxeles sin rayo.
+- AMD recibe cada rayo tal como lo trazó el juego: sin recortar destellos, sin comprimir los brillos y sin mezclarlo con vecinos ni con la imagen anterior. Su documentación (`denoising.md`, 5.1) pide la señal con su ruido y no habla de recortar destellos; su muestra tampoco lo hace. En la tarjeta, con una décima parte de la luz en un rayo de cada 200, el error final es de un 2 %.
+- Un rayo tan brillante que no cabe en su formato (infinito) entra como el valor más alto, no como un hueco negro. La idea es de Bionov (petición 554 de larp-more-better, GPL-3.0), vista en Suspect; el código es propio.
+- Un píxel sin rayo toma entero el rayo más cercano de la misma superficie, a dos píxeles como mucho. AMD no dice qué hacer con ellos. En la tarjeta, con la cuarta parte sin rayo, el error es de un 1 % así y de un 15 % si se dejan en negro. Si no hay ninguno cerca, AMD no recibe luz ahí, lo trata como otro material y el píxel conserva lo que mostraba.
+- La luz va y vuelve en las unidades del juego. AMD admite hasta 65504 y el juego guarda hasta 65408. Con luz 1000 veces mayor queda algo más de ruido (un 3 % en vez de un 0,8 % en una luz lisa); no se corrige porque escalar con la exposición, que cambia, estropearía el historial de AMD.
+- Los brillos ya no se comprimen, así que las luces reflejadas pueden verse más intensas que con el filtro del juego.
 - Activarlo traza los reflejos a resolución completa y sin descartar superficies rugosas. **Eso cuesta FPS**, además del propio denoiser. AMD publica 2,57 ms a 1080p en una RX 9070 XT para esta señal.
 - La luz que da el juego ya viene sin el color de la superficie: no hay que dividir ni multiplicar nada. Es una deducción del código; se confirma mirando metales de color.
 - El umbral de desoclusión es 0,02 en vez del 0,01 de AMD. Con 0,01, una carretera a 30 m/s salía más de un tercio demasiado clara en la prueba.
@@ -44,6 +49,7 @@ Copiar `Kits/FidelityFX/signedbin/amd_fidelityfx_denoiser_dx12.dll` de la etique
 |---|---|---|
 | `LARP_RAY_REGENERATION` (`graphics.ray_regeneration`) | `1`, `0` | `0`, al reiniciar |
 | `LARP_RAY_REGENERATION_DEBUG` | `overview`, o `0` a `11` para una vista | apagado |
+| `LARP_RAY_REGENERATION_RAW` | `1`, `0` | `1`; con `0` AMD recibe los rayos recortados y comprimidos, como antes. Solo para comparar |
 | `LARP_RR_FULL_RATE` | `auto`, `full`, `grid`, `half` | `auto`: completa solo con Ray Regeneration |
 | `LARP_FSR_AUDIT` | `1`, `0` | `0` |
 

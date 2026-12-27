@@ -311,7 +311,7 @@ const WRITE: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 
 const PREPARE_READS: usize = 8;
 const PREPARE_VIEWS: usize = PREPARE_READS + 6;
-const FINISH_VIEWS: usize = 3;
+const FINISH_VIEWS: usize = 4;
 const VIEWS: usize = PREPARE_VIEWS + FINISH_VIEWS;
 
 /// A shader-visible heap of one recording's own, back in the pool once its list has run.
@@ -493,7 +493,8 @@ impl Drop for Denoiser {
 pub(crate) struct Inputs<'a> {
     /// The resolved radiance, packed as the title packs it: read, and written denoised.
     pub(crate) reflections: &'a ID3D12Resource,
-    /// The rays' lengths as the bits of floats, 0 where there is none.
+    /// The rays' lengths as the bits of floats, 0 where there is no ray: what `reflections` has there is
+    /// not read, and stays.
     pub(crate) metres: Seen<'a>,
     pub(crate) depth: Seen<'a>,
     pub(crate) normal: Seen<'a>,
@@ -773,7 +774,11 @@ impl Denoiser {
                 &self.device,
                 heap.heap(),
                 PREPARE_VIEWS,
-                &[(Some(own(&t.denoised)), COLOUR), (inputs.stencil, stencil_format)],
+                &[
+                    (Some(own(&t.denoised)), COLOUR),
+                    (inputs.stencil, stencil_format),
+                    (Some(inputs.metres), DXGI_FORMAT_R32_UINT),
+                ],
                 &[Seen::new(inputs.reflections, DXGI_FORMAT_R32_UINT)],
             );
             cmd.ResourceBarrier(&[transition(&t.denoised, WRITE, READ)]);
@@ -794,7 +799,11 @@ impl Denoiser {
         let heap = Heap::new(&self.device)?;
         // SAFETY: as [`Self::record`].
         unsafe {
-            let reads = [(Some(Seen::new(debug, COLOUR)), COLOUR), (None, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT)];
+            let reads = [
+                (Some(Seen::new(debug, COLOUR)), COLOUR),
+                (None, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT),
+                (None, DXGI_FORMAT_R32_UINT),
+            ];
             let table = put_views(&self.device, heap.heap(), 0, &reads, &[picture]);
             cmd.ResourceBarrier(&[settled(), transition(debug, WRITE, READ)]);
             cmd.SetDescriptorHeaps(&[Some(heap.heap().clone())]);

@@ -1,5 +1,5 @@
 #define PREPARE "RootConstants(num32BitConstants=36, b0), DescriptorTable(SRV(t0, numDescriptors=8), UAV(u0, numDescriptors=6))"
-#define FINISH "RootConstants(num32BitConstants=2, b0), DescriptorTable(SRV(t0, numDescriptors=2), UAV(u0))"
+#define FINISH "RootConstants(num32BitConstants=2, b0), DescriptorTable(SRV(t0, numDescriptors=3), UAV(u0))"
 
 // What the resolve packs its radiance in: nine bits a channel, five of exponent.
 float3 unpack_rgb(uint word) {
@@ -113,13 +113,14 @@ void prepare(uint3 id : SV_DispatchThreadID) {
     float raw = depth_in[p];
     float z = metres_at(raw);
     uint2 stencil = stencil_in[p];
+    float hit = asfloat(metres_in[p]);
+    // What is there without a ray is the title's history, and no light to denoise.
+    bool lit = ray_traced(stencil) && isfinite(hit) && hit > 0.0;
     // Without a depth it goes through the denoiser as it is.
-    bool lit = ray_traced(stencil);
     bool traced = z > 0.0 && lit;
 
     float3 radiance = lit ? unpack_rgb(reflections[p]) : 0.0;
-    float hit = asfloat(metres_in[p]);
-    signal_out[p] = float4(radiance, traced && isfinite(hit) && hit > 0.0 ? min(hit, 65504.0) : 65504.0);
+    signal_out[p] = float4(radiance, traced ? min(hit, 65504.0) : 65504.0);
     if (!(z > 0.0)) {
         depth_out[p] = side * 2.0 * sky;
         motion_out[p] = 0.0;
@@ -179,13 +180,15 @@ void prepare(uint3 id : SV_DispatchThreadID) {
 cbuffer Constants : register(b0) { uint2 size; };
 Texture2D<float4> denoised : register(t0);
 Texture2D<uint2> stencil_in : register(t1);
+Texture2D<uint> metres_in : register(t2);
 RWTexture2D<uint> reflections : register(u0);
 
 [RootSignature(FINISH)]
 [numthreads(8, 8, 1)]
 void finish(uint3 id : SV_DispatchThreadID) {
     uint2 p = id.xy;
-    if (any(p >= size) || !ray_traced(stencil_in[p])) return;
+    // With no ray of its own nor beside it, a texel keeps what it showed.
+    if (any(p >= size) || !ray_traced(stencil_in[p]) || metres_in[p] == 0u) return;
     float3 c = denoised[p].rgb;
     // Written over what the resolve left, which stays where the denoiser gives no number.
     if (all(isfinite(c))) reflections[p] = pack_rgb(max(c, 0.0));
@@ -196,6 +199,7 @@ void finish(uint3 id : SV_DispatchThreadID) {
 cbuffer Constants : register(b0) { uint2 size; };
 Texture2D<float4> view_in : register(t0);
 Texture2D<uint2> unused : register(t1);
+Texture2D<uint> unused_too : register(t2);
 RWTexture2D<float4> shown : register(u0);
 
 [RootSignature(FINISH)]
