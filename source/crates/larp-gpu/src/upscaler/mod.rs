@@ -1,3 +1,4 @@
+mod audit;
 pub(crate) mod camera;
 pub mod control;
 pub mod hosted_shim;
@@ -714,6 +715,10 @@ fn natively(
     state.after_foreign(list);
     drop(object);
     let evaluated = result.ok()?;
+    if audit::enabled() {
+        list.foreign(|| audit::frame(list, [found.depth, found.vectors], frame, config));
+        state.after_foreign(list);
+    }
     if crate::mv_flicker::enabled() {
         crate::mv_flicker::inspect_hdr(
             list,
