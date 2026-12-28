@@ -7084,13 +7084,13 @@ fn parse_rebuild_scratch(value: Option<&str>) -> bool {
 }
 
 /// Whether job `k` updates a bottom level that is in no structure of the layer: none stands at its destination (`m`), and
-/// no job before it in the call makes one.
-fn updates_nothing<T>(m: Option<&BTreeMap<u64, T>>, jobs: &[Job], k: usize) -> bool {
+/// no job before it in the call makes one (one that is `refused` does not).
+fn updates_nothing<T>(m: Option<&BTreeMap<u64, T>>, jobs: &[Job], refused: &[bool], k: usize) -> bool {
     let job = &jobs[k];
     !job.top
         && job.flags & 0x20 != 0
         && !m.is_some_and(|m| m.contains_key(&job.dest))
-        && jobs[..k].iter().all(|earlier| earlier.dest != job.dest)
+        && jobs[..k].iter().zip(refused).all(|(earlier, &refused)| refused || earlier.dest != job.dest)
 }
 
 /// The bytes of the layer's own scratch that a build wants in place of the title's (`title`, its address and bytes), of
@@ -7125,7 +7125,7 @@ fn lend_rebuild_scratch(l: &HostList, jobs: &mut [Job], pre_refused: &[bool]) {
             if pre_refused[k] || job.flags & 0x20 == 0 || job.scratch.is_none_or(|(_, range)| need <= range) {
                 continue;
             }
-            if let Some(bytes) = rebuild_scratch(updates_nothing(m.as_ref(), jobs, k), job.scratch, need, total) {
+            if let Some(bytes) = rebuild_scratch(updates_nothing(m.as_ref(), jobs, pre_refused, k), job.scratch, need, total) {
                 lent.push((k, total));
                 total += bytes;
             }
@@ -12560,9 +12560,11 @@ mod rebuild_scratch_tests {
             job(0x4000, false, 0x01), // no update
             job(0x4000, false, 0x21), // the job before makes it
         ];
-        let missing: Vec<bool> = (0..jobs.len()).map(|k| updates_nothing(Some(&standing), &jobs, k)).collect();
+        let missing: Vec<bool> = (0..jobs.len()).map(|k| updates_nothing(Some(&standing), &jobs, &[false; 5], k)).collect();
         assert_eq!(missing, [true, false, false, false, false]);
-        assert!(updates_nothing(None::<&BTreeMap<u64, ()>>, &jobs, 1), "no structure is known at all");
+        let refused = [false, false, false, true, false];
+        assert!(updates_nothing(Some(&standing), &jobs, &refused, 4), "the job before was refused and makes nothing");
+        assert!(updates_nothing(None::<&BTreeMap<u64, ()>>, &jobs, &[false; 5], 1), "no structure is known at all");
 
         let title = Some((0x20000, 256));
         assert_eq!(rebuild_scratch(true, title, 1025, 0), Some(1280));
