@@ -2060,18 +2060,21 @@ pub(crate) enum ThreeWaySync {
     Full,
 }
 
+/// `LARP_LIGHTING_3WAY_SYNC` (default `past46`; `none` waits for nothing): how far Part A2 is
+/// before Part C goes on. A2 reads `0x8d422a0` and `0x8d422b0` (from `0x15b57f2`, before marker
+/// `0x47`) and Part C writes them (from `0x15b64ff`): in the title the read always comes first.
+fn parse_3way_sync(raw: Option<&str>) -> ThreeWaySync {
+    match raw.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("none" | "0" | "off" | "false" | "no") => ThreeWaySync::None,
+        Some("past47" | "47") => ThreeWaySync::Past47,
+        Some("full" | "all") => ThreeWaySync::Full,
+        _ => ThreeWaySync::Past46,
+    }
+}
+
 pub(crate) fn lighting_3way_sync() -> ThreeWaySync {
     static MODE: OnceLock<ThreeWaySync> = OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("LARP_LIGHTING_3WAY_SYNC") {
-        Ok(val) => match val.trim().to_ascii_lowercase().as_str() {
-            "none" | "0" | "off" => ThreeWaySync::None,
-            "past46" | "46" => ThreeWaySync::Past46,
-            "past47" | "47" => ThreeWaySync::Past47,
-            "full" | "all" => ThreeWaySync::Full,
-            _ => ThreeWaySync::None,
-        },
-        Err(_) => ThreeWaySync::None,
-    })
+    *MODE.get_or_init(|| parse_3way_sync(std::env::var("LARP_LIGHTING_3WAY_SYNC").ok().as_deref()))
 }
 
 fn lighting_prof_enabled() -> bool {
@@ -3993,7 +3996,7 @@ pub(crate) extern "system" fn light_at_49b(a: usize, b: usize, c: usize, d: usiz
 
 /// Replaces `0x15b644a: call 0x369a50` (`Marker 0x4e`). In 2-way mode, Part B
 /// waits for `PART_A_DONE`; in 3-way mode, Part C syncs at `0x15b63b4` via
-/// `LARP_LIGHTING_3WAY_SYNC` (default `none`).
+/// `LARP_LIGHTING_3WAY_SYNC` ([`parse_3way_sync`]).
 pub(crate) extern "system" fn light_at_4e(ctx: usize, marker_id: u32) -> u64 {
     let role = TLS_LIGHT_ROLE.with(|c| c.get());
     if role == 2 || role == 3 {
@@ -5424,6 +5427,18 @@ mod tests {
         heard.recv_timeout(late).expect("no wait in 2-way");
         thread.join().unwrap();
         light_sync_release_all();
+    }
+
+    #[test]
+    fn part_c_waits_for_marker_47_unless_told_otherwise() {
+        for value in [None, Some(""), Some("past46"), Some(" 46 "), Some("typo")] {
+            assert_eq!(parse_3way_sync(value), ThreeWaySync::Past46, "{value:?}");
+        }
+        for value in ["none", "0", "OFF"] {
+            assert_eq!(parse_3way_sync(Some(value)), ThreeWaySync::None, "{value}");
+        }
+        assert_eq!(parse_3way_sync(Some("past47")), ThreeWaySync::Past47);
+        assert_eq!(parse_3way_sync(Some("full")), ThreeWaySync::Full);
     }
 
     #[test]
