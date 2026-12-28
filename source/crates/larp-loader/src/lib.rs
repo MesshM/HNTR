@@ -26,6 +26,7 @@ mod crash;
 mod detour;
 mod fixup_miss;
 mod hooks;
+mod kind_lookup;
 mod pool_wait;
 pub mod prepare;
 mod rea_full;
@@ -52,6 +53,7 @@ pub use crash::{
 };
 pub use after::call_after;
 pub use detour::{DetourError, MAX_DISPLACED, baked_entry, call_site, call_stub, detour, jmp_site, near_data, patch, replace};
+pub use kind_lookup::kind_lookup_guard_unless_off;
 pub use pool_wait::pool_wait_unless_off;
 pub use prepare::{PrepareError, PreparedImage, prepare};
 pub use relocate::{MoveError, Moved, function_ends, move_data};

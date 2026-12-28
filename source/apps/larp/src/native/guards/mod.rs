@@ -10,4 +10,6 @@
 /// `base` is the mapped title image, and no title code runs yet.
 pub unsafe fn install(blake3_hex: &str, base: usize) {
     larp_loader::pool_wait_unless_off(blake3_hex, base);
+    // SAFETY: by the contract.
+    unsafe { larp_loader::kind_lookup_guard_unless_off(blake3_hex, base) };
 }
