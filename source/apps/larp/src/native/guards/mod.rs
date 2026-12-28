@@ -10,6 +10,7 @@ mod instance_list;
 mod interior_bounds;
 mod model_check;
 mod page_transitions;
+mod script_rate;
 mod title_code;
 mod vehicle_lod_distances;
 mod water_glass;
@@ -33,6 +34,7 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     page_transitions::install(blake3_hex, base);
     model_check::install(blake3_hex, base);
     water_glass::install(blake3_hex, base);
+    script_rate::install(blake3_hex, base);
 }
 
 /// Once a frame.
