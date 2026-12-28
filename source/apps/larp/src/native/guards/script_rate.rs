@@ -23,8 +23,8 @@ const ASK: Site = Site {
 /// The title's function that answers the rate it runs for.
 const RATE: usize = 0x3EA_F5D0;
 const FASTEST_MODE: i32 = 60;
-/// The highest limit there is to set. No limit is 1,000 for the title.
-const HIGHEST_LIMIT: i32 = 300;
+/// What the title is told, and tells, without a limit.
+const NO_LIMIT: i32 = 1000;
 
 /// The address of the title's function, set before the hook goes in.
 static OWN: AtomicUsize = AtomicUsize::new(0);
@@ -33,7 +33,7 @@ unsafe extern "system" fn rate() -> i32 {
     static SAID: AtomicBool = AtomicBool::new(false);
     // SAFETY: the function the compared call went to: no arguments, a number back.
     let asked = unsafe { std::mem::transmute::<usize, unsafe extern "system" fn() -> i32>(OWN.load(Relaxed))() };
-    let told = if asked > HIGHEST_LIMIT { FASTEST_MODE } else { asked };
+    let told = if asked == NO_LIMIT { FASTEST_MODE } else { asked };
     if !SAID.swap(true, Relaxed) {
         tracing::info!("script rate: a script asked for the frame rate and was told {told}; the title runs for {asked}");
     }
@@ -96,7 +96,7 @@ mod tests {
         assert_eq!([30, 60, 1000].map(told), [30, 60, 1000]);
         // SAFETY: the test's own image.
         unsafe { place(image.base) }.unwrap();
-        assert_eq!([0, 30, 40, 60, 61, 120, 300, 999, 1000].map(told), [0, 30, 40, 60, 61, 120, 300, 60, 60]);
+        assert_eq!([0, 30, 60, 120, 300, 301, 360, 999, 1000].map(told), [0, 30, 60, 120, 300, 301, 360, 999, 60]);
         // SAFETY: as above.
         assert!(unsafe { place(image.base) }.is_err(), "placed once");
     }
