@@ -2,6 +2,7 @@
 //! it past. Each knows one build, compares the bytes it changes (and those around it) first, does nothing but say so
 //! when they differ, and has a switch of its own. What each does and what it says: `docs/hntr-estabilidad.md`.
 
+mod entity_components;
 mod event_pool;
 mod instance_list;
 mod interior_bounds;
@@ -23,4 +24,5 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     event_pool::install(blake3_hex, base);
     vehicle_lod_distances::install(blake3_hex, base);
     interior_bounds::install(blake3_hex, base);
+    entity_components::install(blake3_hex, base);
 }
