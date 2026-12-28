@@ -305,6 +305,7 @@ fn the_setting_is_off_unless_it_is_asked_for() {
         assert!(!asked(off));
     }
     assert!(asked(Some("1")) && asked(Some(" On ")));
+    assert!(granted(true, Some("1")) && !granted(false, Some("1")) && !granted(true, None));
     assert_eq!(debug_view_from(Some("overview")), Some(Shown::Overview));
     assert_eq!(debug_view_from(Some("11")), Some(Shown::Viewport(11)));
     assert_eq!([None, Some("12"), Some("off")].map(debug_view_from), [None; 3]);
