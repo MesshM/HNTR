@@ -585,17 +585,18 @@ mod tests {
         203.0 * (0.02 + (a + (b - a) * t * t * (3.0 - 2.0 * t)).powi(2))
     }
 
-    fn picture(time: f32) -> Vec<u8> {
+    /// `light`: 1 by day; by night the same picture with less of it.
+    fn picture(time: f32, light: f32) -> Vec<u8> {
         let texel = |x, y| {
-            let v = (crate::hdr::pq_encode(f64::from(nits(x, y, time))) * 1023.0).round() as u32;
+            let v = (crate::hdr::pq_encode(f64::from(light * nits(x, y, time))) * 1023.0).round() as u32;
             (v | v << 10 | v << 20 | 3 << 30).to_le_bytes()
         };
         (0..DISPLAY[1]).flat_map(|y| (0..DISPLAY[0]).flat_map(move |x| texel(x, y))).collect()
     }
 
     /// The last generated picture's mean error against the true one between its two, in PQ codes: the
-    /// left half's and the right half's.
-    fn generated(card: &crate::ffx_card::Card, luminance: [f32; 2], planes: [f32; 2]) -> (Vec<u8>, [f64; 2]) {
+    /// left half's and the right half's. `shots`: the title's frames, and the true picture last.
+    fn generated(card: &crate::ffx_card::Card, shots: &[Vec<u8>], luminance: [f32; 2], planes: [f32; 2]) -> (Vec<u8>, [f64; 2]) {
         use crate::ffx_card::{READ, WRITE, floats, halves};
         use windows::Win32::Graphics::Dxgi::Common::*;
         super::DESCRIBED.set(Some(luminance));
@@ -608,9 +609,9 @@ mod tests {
         let texels = || (0..RENDER[1]).flat_map(|y| (0..RENDER[0]).map(move |x| (x, y)));
         card.fill(&depth, READ, &floats(texels().map(|(_, y)| 0.15 / (20.0 + 3.0 * (RENDER[1] - y) as f32))));
         card.fill(&vectors, READ, &halves(texels().flat_map(|(x, _)| [if x < RENDER[0] / 2 { -4.0 } else { 0.0 }, 0.0])));
-        const FRAMES: u32 = 8;
-        for frame in 0..FRAMES {
-            card.fill(&shown, READ, &picture(frame as f32));
+        let (truth, frames) = shots.split_last().unwrap();
+        for (frame, picture) in frames.iter().enumerate() {
+            card.fill(&shown, READ, picture);
             let frame = super::Frame {
                 swap_chain: std::ptr::null_mut(),
                 depth: &depth,
@@ -636,7 +637,6 @@ mod tests {
         }
         super::DESCRIBED.set(None);
         let made = card.read(&output, WRITE);
-        let truth = picture(FRAMES as f32 - 1.5);
         let code = |b: &[u8]| f64::from(u32::from_le_bytes([b[0], b[1], b[2], b[3]]) >> 10 & 1023);
         let mut error = [0.0; 2];
         for (i, (a, b)) in made.chunks_exact(4).zip(truth.chunks_exact(4)).enumerate() {
@@ -649,20 +649,35 @@ mod tests {
         (made, error)
     }
 
-    /// Neither FSR 4's generation nor FSR 3.1's answers to either: the pictures come out the same to
-    /// the bit whichever way round the planes are and whatever the luminances of an HDR10 picture.
+    /// The title's frames and the true picture half way between the last two. In the ten after a reset the
+    /// runtime leaves its optical flow out (seen by Suspect's authors): it takes more than that to try it.
+    fn shots(frames: u32, light: f32) -> Vec<Vec<u8>> {
+        (0..frames).map(|frame| frame as f32).chain([frames as f32 - 1.5]).map(|time| picture(time, light)).collect()
+    }
+
+    /// The order of the planes changes no texel, and the luminances of an HDR10 picture none of FSR 4's
+    /// generation nor of FSR 3.1's by day. By night FSR 3.1's follows better what only its optical flow
+    /// sees if it is told a display's peak: an error of 1.45 and not 1.71, in PQ codes.
     #[test]
     #[ignore = "needs AMD's runtime in LARP_FSR_PATH"]
-    fn neither_the_order_of_the_planes_nor_the_luminances_change_a_texel_on_the_card() {
+    fn only_fsr_3_s_generation_minds_the_luminances_and_only_by_night_on_the_card() {
         let card = crate::ffx_card::Card::new();
         let (near, far) = (0.15, 10000.0);
-        for version in ["4.", "3."] {
-            crate::ffx_card::PINNED.set(Some(version));
-            let (as_given, [moved, _]) = generated(&card, [0.0, 10000.0], [near, far]);
-            assert!(moved < 1.0, "what has motion vectors is put halfway");
-            assert!(as_given == generated(&card, [0.0, 10000.0], [far, near]).0);
-            for display in [[0.001, 290.0], [0.0, 0.5]] {
-                assert!(as_given == generated(&card, display, [near, far]).0);
+        for light in [1.0, 0.05] {
+            let shots = shots(14, light);
+            for version in ["4.", "3."] {
+                crate::ffx_card::PINNED.set(Some(version));
+                let (as_given, [moved, flow]) = generated(&card, &shots, [0.0, 10000.0], [near, far]);
+                assert!(moved < 1.0, "what has motion vectors is put halfway");
+                assert!(as_given == generated(&card, &shots, [0.0, 10000.0], [far, near]).0);
+                for peak in [290.0, 1000.0] {
+                    let (told, [_, error]) = generated(&card, &shots, [0.0, peak], [near, far]);
+                    if version == "3." && light < 1.0 {
+                        assert!(error < flow);
+                    } else {
+                        assert!(told == as_given, "FSR {version} at {light}, told {peak}");
+                    }
+                }
             }
         }
     }

@@ -14,11 +14,11 @@ SDK oficial: `GPUOpen-LibrariesAndSDKs/FidelityFX-SDK`, etiqueta `v2.4.0` (commi
 | Máscaras reactiva y de composición | No se envían | Son opcionales. AMD dice que FSR 4 ya no las exige. Sin error que corregir. |
 | Reset | Correcto | Se pide al empezar, tras un fallo, tras un cuadro saltado, tras una pausa de más de un segundo y cuando lo pide el juego. En la generación, también con cortes de cámara y tirones. |
 | Planos del escalador | Fuera de regla, sin efecto | La muestra de AMD pasa cercano y lejano sin intercambiar; HNTR los intercambia. En la tarjeta la imagen es idéntica bit a bit en FSR 4.1.2 y 3.1.6. |
-| Planos de la generación | Correctos | Van como en la muestra. Intercambiarlos no cambia un bit en 4.0.2 ni en 3.1.6. |
+| Planos de la generación | Correctos | Van como en la muestra. Intercambiarlos no cambia un bit en 4.0.2 ni en 3.1.6, con el flujo óptico ya en marcha (14 cuadros). |
 | Profundidad infinita | Correcta hoy | El juego usa 0,15 a 10000, finita. La generación no conoce la marca de infinito; solo importaría si el juego cambiara. |
 | Nitidez | Correcta | Entre 0 y 1; a 0, la pasada no se pide. |
 | HDR del escalador | Correcto | Color lineal, con la marca HDR que da el juego. |
-| PQ y luminancias de la generación | Fuera de regla, sin efecto | AMD pide las de la imagen y HNTR envía 0 a 10000 nits. En la tarjeta la imagen es idéntica bit a bit con 0,001 a 290 nits, y hasta con 0 a 0,5. |
+| PQ y luminancias de la generación | Fuera de regla, sin efecto en la 4.0.2 | AMD pide las de la imagen y HNTR envía 0 a 10000 nits. En la tarjeta, con 14 cuadros, de día y de noche, la 4.0.2 da la misma imagen bit a bit con 290, 400 y 1000 nits. La 3.1.6 solo cambia de noche: el error donde solo ayuda el flujo óptico baja de 1,71 a 1,45. No se cambia porque la RX 9060 XT usa la 4.0.2. |
 
 No había nada demostrado que mejorase la imagen, así que el comportamiento de FSR no cambia.
 
