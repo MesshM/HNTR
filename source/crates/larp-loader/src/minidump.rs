@@ -37,6 +37,9 @@ use windows_sys::Win32::System::Threading::{
 
 /// The most the faulting thread waits for the dump, while it runs.
 pub(crate) const WAIT_LIMIT: Duration = Duration::from_secs(10);
+/// When, before that, this process ends the second one if it still works. So none is left that could
+/// end this process ([`WORK_LIMIT`]) once it has gone on from the crash.
+const CHILD_LIMIT: Duration = Duration::from_secs(9);
 
 /// The most the second process works on the dump. Past it the threads of the
 /// crashed one may be stopped for good, so it is ended from outside.
@@ -178,24 +181,46 @@ fn from_a_second_process(path: &Path, info: usize, code: u32, thread: u32) -> Re
     if duplicated == 0 {
         return Err(format!("no handle for the process that writes it ({})", std::io::Error::last_os_error()));
     }
+    // Whole or not there: written beside, and given its name once it is done.
+    let part = path.with_extension("dmp.part");
+    let started = std::time::Instant::now();
     let status = std::env::current_exe().and_then(|exe| {
         std::process::Command::new(exe)
             .args(BEFORE)
             .arg(COMMAND)
             .args([me as usize, thread as usize, info, code as usize].map(|n| n.to_string()))
-            .arg(path)
+            .arg(&part)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .creation_flags(CREATE_NO_WINDOW)
-            .status()
+            .spawn()
     });
+    let status = status.and_then(|child| ended_by(child, started + CHILD_LIMIT));
     // SAFETY: our duplicate, used no more.
     unsafe { CloseHandle(me) };
+    let written = matches!(&status, Ok(status) if status.success()) && std::fs::rename(&part, path).is_ok();
+    if !written {
+        let _ = std::fs::remove_file(&part);
+    }
     match status {
         Ok(status) if status.success() => std::fs::metadata(path).map(|m| m.len()).map_err(|e| e.to_string()),
         Ok(status) => Err(format!("the process that writes it ended with {:#x}", status.code().unwrap_or(-1))),
         Err(e) => Err(format!("the process that writes it did not start: {e}")),
+    }
+}
+
+/// Waits for `child` until `limit`, and ends it then.
+fn ended_by(mut child: std::process::Child, limit: std::time::Instant) -> std::io::Result<std::process::ExitStatus> {
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if std::time::Instant::now() >= limit {
+            let _ = child.kill();
+            return child.wait();
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
@@ -333,6 +358,21 @@ mod tests {
         assert!(stopped.try_wait().unwrap().is_none(), "it does not run");
         end(stopped.as_raw_handle() as usize, 0xC000_0005);
         assert_eq!(stopped.wait().unwrap().code(), Some(0xC000_0005_u32 as i32));
+    }
+
+    #[test]
+    fn a_second_process_that_does_not_end_is_ended() {
+        const CREATE_SUSPENDED: u32 = 4;
+        let stopped = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(BEFORE)
+            .stdout(Stdio::null())
+            .creation_flags(CREATE_SUSPENDED)
+            .spawn()
+            .unwrap();
+        let started = std::time::Instant::now();
+        let status = ended_by(stopped, started + Duration::from_millis(50)).unwrap();
+        assert!(!status.success() && started.elapsed() >= Duration::from_millis(50));
+        assert!(CHILD_LIMIT < WAIT_LIMIT);
     }
 
     #[test]

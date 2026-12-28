@@ -27,7 +27,7 @@ Una guarda de guiones evita el cierre, pero no asegura que la misión se pueda t
 ## Cuando el juego se cierra de todos modos
 
 - `LARP_CRASH_EXIT_S` (15): si el aviso de cierre del juego se queda colgado, el proceso termina a los 15 segundos. `0` lo deja como antes.
-- `LARP_CRASH_MINIDUMP`: guarda `crash.dmp` junto a `crashes.log`, uno solo y de 24 MB como mucho. Contiene la lista de hilos, sus registros, las direcciones de la pila y los nombres de los módulos sin su carpeta. No guarda la memoria del juego ni variables del sistema, y no se envía a ningún sitio.
+- `LARP_CRASH_MINIDUMP`: guarda `crash.dmp` junto a `crashes.log`, uno solo y de 24 MB como mucho. Contiene la lista de hilos, sus registros, las direcciones de la pila y los nombres de los módulos sin su carpeta. No guarda la memoria del juego ni variables del sistema, y no se envía a ningún sitio. Se queda en tu PC, pero puede contener datos de tu equipo: revísalo antes de compartirlo.
 
 ## Memoria, partidas e hilos
 
