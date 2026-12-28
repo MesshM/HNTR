@@ -24,6 +24,7 @@ use windows_sys::Win32::Foundation::EXCEPTION_ACCESS_VIOLATION;
 use windows_sys::Win32::System::Diagnostics::Debug::{CONTEXT, EXCEPTION_RECORD, WriteProcessMemory};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
+use crate::script_guard::gets_on;
 use crate::title_mem::{TITLE_HASH, read, word};
 
 /// `mov rdi, [r15] ; mov rcx, rdi ; vzeroupper`: the object's class read.
@@ -112,6 +113,9 @@ fn recover_call(base: usize, fault: &EXCEPTION_RECORD, ctx: &mut CONTEXT) -> boo
         tracing::warn!("script {script:#010x}: method {method} of type {kind:#x} called at {at:#x} on an object that is gone, answer not tested: left to crash");
         return false;
     }
+    if !goes_on(ctx, script) {
+        return false;
+    }
     let top = call.args + 8;
     let mut wrote = 0;
     // SAFETY: the kernel checks the place, which was read above as the script stack's top; the new top is inside the
@@ -143,11 +147,24 @@ fn recover_list(base: usize, fault: &EXCEPTION_RECORD, ctx: &mut CONTEXT) -> boo
     let program = word(ctx.Rsp as usize, 0x50);
     let script = program.and_then(|p| read(p.checked_add(0x10)?)).map_or(0, u32::from_le_bytes);
     let at = program.and_then(|p| (ctx.Rsi as usize).checked_sub(word(p, 0xe8)?)).unwrap_or(0);
+    if !goes_on(ctx, script) {
+        return false;
+    }
     ctx.Rip = (base + AFTER_LIST.0) as u64;
     if first_at(script, at) {
         tracing::warn!("script {script:#010x}: entry {} read at {at:#x} of a list that is not there, answered 0. The game goes on, but this mission may not: load an earlier save if it is stuck", ctx.Rdx as u32);
     }
     true
+}
+
+/// Whether the script gets on: false once this thread asks at one place over and over without a pause, as
+/// `script_guard.rs` counts it. The crash is then left as it is.
+fn goes_on(ctx: &CONTEXT, script: u32) -> bool {
+    let on = gets_on(ctx.Rsi as usize, std::time::Instant::now());
+    if !on {
+        tracing::warn!("script {script:#010x}: the same missing object asked for over and over: left to crash");
+    }
+    on
 }
 
 /// Whether this is the first answer at this place of this script: each is said once.
@@ -308,6 +325,13 @@ mod tests {
 
         assert!(recover_list(base, &fault, &mut ctx));
         assert_eq!((ctx.Rip as usize, stack), (base + AFTER_LIST.0, [7, 0, 3, 9]));
+        // Over and over at one place: given up, with nothing changed.
+        ctx.Rip = (base + LIST.0) as u64;
+        assert!((0..10_000).any(|_| {
+            ctx.Rip = (base + LIST.0) as u64;
+            !recover_list(base, &fault, &mut ctx)
+        }));
+        assert_eq!(ctx.Rip as usize, base + LIST.0);
     }
 
     #[test]

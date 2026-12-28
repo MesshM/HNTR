@@ -305,7 +305,7 @@ thread_local! {
 }
 
 /// Counts an answer for `place` on this thread. `false` if it repeats without the title getting on.
-fn gets_on(place: usize, now: Instant) -> bool {
+pub(crate) fn gets_on(place: usize, now: Instant) -> bool {
     REPEATS
         .try_with(|repeats| {
             let mut all = repeats.get();
