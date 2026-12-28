@@ -416,9 +416,10 @@ pub fn run(
     tracing::info!("larp: Windows bound {} HAL imports and the runtime registered 49 platform slots", 207 + extras + http_slots + bink_slots);
     #[cfg(windows)]
     let _display_awake = KeepDisplayAwake::begin();
-    // Reserve a virtual-only cushion below 4 GiB before the host D3D12 device
-    // (e.g. AMD `amdxc64.dll`) is created, so the title's 32-bit descriptor
-    // heap reservation always fits.
+    // The virtual-only cushion below 4 GiB, so the title's 32-bit descriptor
+    // heap reservation always fits. `direct` asked for it before any mod could
+    // cut the low addresses up; asked again before the host D3D12 device
+    // (`amdxc64.dll`) is created, which does nothing when that one got it.
     larp_hle::modules::xmem::reserve_low4g_cushion();
     // Release DualSense adaptive triggers and stop pad rumble if `run` returns
     // normally or unwinds after startup.

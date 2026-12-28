@@ -105,6 +105,8 @@ fn initialize(args: &NviDirectInitArgsV1, exe: &Path, title_args: &[String]) -> 
     set_default("LARP_REBAR_UPLOADED", "1");
     configure_directstorage(exe_dir);
     crate::initialize_process();
+    // Before mods and the driver can cut the addresses below 4 GiB up.
+    larp_hle::modules::xmem::reserve_low4g_cushion();
     let game_dir = game_dir(exe_dir)?;
     configure_direct(exe_dir)?;
     larp_core::i18n::initialize(None);
