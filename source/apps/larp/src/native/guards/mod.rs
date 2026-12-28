@@ -5,6 +5,7 @@
 mod event_pool;
 mod instance_list;
 mod title_code;
+mod vehicle_lod_distances;
 
 /// Puts every guard in the image at `base`, whose original's hash is `blake3_hex`. Call once, before the title runs
 /// and after the engine's own hooks: a place that one of those has changed is left alone.
@@ -19,4 +20,5 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     unsafe { larp_loader::kind_lookup_guard_unless_off(blake3_hex, base) };
     instance_list::install(blake3_hex, base);
     event_pool::install(blake3_hex, base);
+    vehicle_lod_distances::install(blake3_hex, base);
 }
