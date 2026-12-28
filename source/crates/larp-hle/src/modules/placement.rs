@@ -816,8 +816,11 @@ const CREATE_SUSPENDED: u32 = 4;
 /// can fix console-vs-PC priority inversions.
 static THREAD_ENTRY_RVA: Mutex<Option<std::collections::HashMap<usize, usize>>> = Mutex::new(None);
 
-fn record_thread_entry(thread: *mut c_void, start: *const c_void, parameter: *mut c_void) -> Option<usize> {
-    if thread.is_null() || parameter.is_null() {
+/// The title function a thread started with these will run, if the title starts
+/// it through its trampoline. Asked before the thread is made: it may free the
+/// block at `parameter` as soon as it runs.
+fn title_entry_rva(start: *const c_void, parameter: *mut c_void) -> Option<usize> {
+    if parameter.is_null() {
         return None;
     }
     let base = crate::runtime::main_image()?;
@@ -826,10 +829,22 @@ fn record_thread_entry(thread: *mut c_void, start: *const c_void, parameter: *mu
     }
     // SAFETY: title's thread-start wrapper block `[real_fn, real_arg, handle]`.
     let real_fn = unsafe { (parameter as *const usize).read_unaligned() };
-    let rva = real_fn.wrapping_sub(base);
+    Some(real_fn.wrapping_sub(base))
+}
+
+/// Keeps the entry of a new thread by its handle. Windows gives the handle of a
+/// closed thread out again, so a thread with no entry of its own drops what the
+/// handle's last one left: its priority would be changed as that one's.
+fn remember_thread_entry(thread: *mut c_void, rva: Option<usize>) {
+    if thread.is_null() {
+        return;
+    }
     let mut map = THREAD_ENTRY_RVA.lock().unwrap_or_else(|e| e.into_inner());
-    map.get_or_insert_with(std::collections::HashMap::new).insert(thread as usize, rva);
-    Some(rva)
+    let map = map.get_or_insert_with(std::collections::HashMap::new);
+    match rva {
+        Some(rva) => map.insert(thread as usize, rva),
+        None => map.remove(&(thread as usize)),
+    };
 }
 
 const AUDIO_FRAME_TIMER: usize = 0x25a_56f0;
@@ -977,8 +992,7 @@ pub extern "system" fn CreateThread(
     id: *mut u32,
 ) -> *mut c_void {
     let create = host!("kernel32.dll", "CreateThread": extern "system" fn(*const c_void, usize, *const c_void, *mut c_void, u32, *mut u32) -> *mut c_void);
-    let orig_start = start;
-    let orig_parameter = parameter;
+    let rva = title_entry_rva(start, parameter);
     // Wrap the title's start routine so each thread sets FTZ|DAZ before running.
     let (start, parameter, wrapped) = if !start.is_null() && flush_denormals() {
         // SAFETY: the title passes a thread start routine.
@@ -999,14 +1013,14 @@ pub extern "system" fn CreateThread(
     };
     if placement_plan() == PlacementPlan::None {
         let thread = free_if_not_made(create(attributes, stack, start, parameter, flags, id));
-        let _ = record_thread_entry(thread, orig_start, orig_parameter);
+        remember_thread_entry(thread, rva);
         return thread;
     }
     let thread = free_if_not_made(create(attributes, stack, start, parameter, flags | CREATE_SUSPENDED, id));
     if thread.is_null() {
         return thread;
     }
-    let rva = record_thread_entry(thread, orig_start, orig_parameter);
+    remember_thread_entry(thread, rva);
     // The mixer and SysDependency share a startup RVA. Their priority request
     // identifies the role before we narrow the thread's inherited CPU sets.
     if rva != Some(TITLE_MIX_WORKER) || !matches!(placement_plan(), PlacementPlan::HybridSoft { .. }) {
@@ -1419,7 +1433,30 @@ pub(crate) fn module() -> HleModule {
 
 #[cfg(test)]
 mod tests {
-    use super::{CONSOLE_PROCESSORS, Mode, Placed, largest_cache_mask, placed, placed_spread, placed_title};
+    use super::{
+        CONSOLE_PROCESSORS, Mode, Placed, largest_cache_mask, placed, placed_spread, placed_title, remember_thread_entry,
+        thread_entry, title_entry_rva,
+    };
+
+    #[test]
+    fn a_thread_handle_given_out_again_does_not_keep_the_last_threads_entry() {
+        // Never handles of this process: those are multiples of four.
+        let [render, worker] = [0x7fff_fff1_usize, 0x7fff_fff3].map(|handle| handle as *mut std::ffi::c_void);
+        remember_thread_entry(render, Some(0x23c_efb0));
+        remember_thread_entry(worker, Some(0x43c_4140));
+        assert_eq!(thread_entry(render), Some(0x23c_efb0));
+        // Closed; its handle goes to another known thread, then to one that is not.
+        remember_thread_entry(render, Some(0x43c_4140));
+        assert_eq!(thread_entry(render), Some(0x43c_4140));
+        remember_thread_entry(render, None);
+        assert_eq!(thread_entry(render), None);
+        assert_eq!(thread_entry(worker), Some(0x43c_4140));
+        remember_thread_entry(worker, None);
+        // No thread was made.
+        remember_thread_entry(std::ptr::null_mut(), Some(0x43c_4140));
+        assert_eq!(thread_entry(std::ptr::null_mut()), None);
+        assert_eq!(title_entry_rva(std::ptr::null(), std::ptr::null_mut()), None);
+    }
 
     #[test]
     fn wrapped_defaults_never_reach_the_host_or_console_remapper() {
