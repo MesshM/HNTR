@@ -39,6 +39,7 @@ impl TitleWorld {
             memory: Some(storage),
             host: Default::default(),
             pending: Default::default(),
+            failed: Default::default(),
         });
         Self { heap, memory: title_buffer(1) }
     }

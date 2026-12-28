@@ -6897,17 +6897,29 @@ impl State {
             let mut n = 0usize;
             let mut ring = None;
             for &h in &self.heaps {
-                if h != 0
-                    && let Some(host_heap) = crate::descriptor::heap(h as This).host()
-                {
-                    list.keep(&host_heap.heap);
-                    if ring.is_none() {
-                        ring = host_heap.plane_ring();
+                if h == 0 {
+                    continue;
+                }
+                let heap = crate::descriptor::heap(h as This);
+                let Some(host_heap) = heap.host() else {
+                    // Its making failed and is tried again (`Heap::host`): a
+                    // later lookup of this bind, or of a later draw, may make
+                    // it, and its tables would be set from a heap this list
+                    // was never given. `host_heaps` stays as it was, so the
+                    // next bind sets the heaps once it is made.
+                    if heap.takes_host() {
+                        once!("draw: dropped, a descriptor heap has no host heap yet (its making failed and is tried again)");
+                        return false;
                     }
-                    if n < heaps.len() {
-                        heaps[n] = Some(host_heap.heap.clone());
-                        n += 1;
-                    }
+                    continue;
+                };
+                list.keep(&host_heap.heap);
+                if ring.is_none() {
+                    ring = host_heap.plane_ring();
+                }
+                if n < heaps.len() {
+                    heaps[n] = Some(host_heap.heap.clone());
+                    n += 1;
                 }
             }
             // SAFETY: an open list and shader-visible heaps.
