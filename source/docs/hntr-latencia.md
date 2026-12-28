@@ -1,12 +1,11 @@
 # HNTR: interruptores de latencia y procesador
 
-Todo nace apagado. Nada de esto está medido ni probado todavía en el juego. Las variables se pueden poner en la sección `[overrides]` de `lmb.toml`.
+Todo nace apagado. Anti-Lag 2 y `LARP_FG_REAL_AHEAD=1` se probaron en el juego el 27-12-2026, solos y 23 minutos seguidos juntos, sin cierres ni errores. Las variables se pueden poner en la sección `[overrides]` de `lmb.toml`.
 
 | Mejora | Interruptor | Valores | Sin definir |
 |---|---|---|---|
 | Anti-Lag 2 | `graphics.anti_lag_2` (F10, lanzador) o `LARP_ANTI_LAG_2` | `on`/`off`, `1`/`0` | apagado |
 | Cuadros reales en cola con generación | `LARP_FG_REAL_AHEAD` | `1`, `2` | como antes (2) |
-| Traductor: primero la más antigua | `LARP_THIN_OLDEST_FIRST` | `1` | primero la más grande |
 
 Las barreras no tienen interruptor: el cambio da el mismo resultado que antes (hay prueba que compara los dos métodos).
 
@@ -17,11 +16,12 @@ Las barreras no tienen interruptor: el cambio da el mismo resultado que antes (h
 
 **`LARP_MAX_FRAME_LATENCY` se ha quitado.** Con generación de cuadros exigía esperar en dos hilos, con fallos de concurrencia sin arreglo corto, y en la prueba con la RX 9060 XT esas esperas duraron 0,2 ms como mucho: con desgarro no hay cola que acortar.
 
+**`LARP_THIN_OLDEST_FIRST` también.** Solo actuaba con `LARP_DEFER_LISTS=1`, que nace apagado, y en el juego (27-12-2026) no mejoró nada.
+
 ## Qué mirar en el juego
 
 - **Anti-Lag 2:** en el registro, `Anti-Lag 2 on`. Con el monitor de AMD (`Alt+Mayús+L`) la latencia debe bajar y no debe verse en gris oscuro (eso significaría que no se llama cada cuadro). En una pantalla de carga debe salir `off: no game ticks` y luego `on`, una vez cada vez; si sale conduciendo, el umbral está mal. Encender y apagar desde F10, dentro y fuera de partida, sin `refused` ni tirones.
 - **`LARP_FG_REAL_AHEAD=1`:** mirar FPS base y 1 % más lento antes que la latencia: es la que más puede costar. Abrir y cerrar el mapa sin tirón.
-- **`LARP_THIN_OLDEST_FIRST=1`:** en el registro, `pick=Oldest`. Comparar el tiempo de envío con `LARP_THIN_TRACE_MS`.
 
 ## Limitador de FPS
 
