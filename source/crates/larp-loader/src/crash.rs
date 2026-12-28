@@ -414,7 +414,10 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
     }
     // SAFETY: both non-null, checked above; the context is the faulting thread's.
     let (fault, ctx) = unsafe { (&*pointers.ExceptionRecord, &mut *pointers.ContextRecord) };
-    if crate::script_guard::recover(fault, ctx) || crate::pool_wait::recover(fault, ctx) {
+    if crate::script_guard::recover(fault, ctx)
+        || crate::script_null::recover(fault, ctx)
+        || crate::pool_wait::recover(fault, ctx)
+    {
         return EXCEPTION_CONTINUE_EXECUTION;
     }
     // SAFETY: the system passes valid exception pointers.
