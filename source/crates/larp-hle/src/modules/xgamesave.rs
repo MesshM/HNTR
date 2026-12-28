@@ -150,9 +150,11 @@ fn drain(timeout: std::time::Duration) -> bool {
 }
 
 pub(super) fn drain_on_exit() {
+    *exit_left() = Some(EXIT_WAITS);
     if !drain(std::time::Duration::from_secs(5)) {
         tracing::warn!("game save: queued saves still unwritten after 5 s at exit; they may be lost");
     }
+    *exit_left() = None;
 }
 
 struct WorkerGuard;
@@ -166,6 +168,7 @@ impl Drop for WorkerGuard {
 
 fn save_worker() {
     let _worker = WorkerGuard;
+    ON_WORKER.set(true);
     loop {
         let mut state = saves();
         while !state.pending.front().is_some_and(|job| job.ticket == state.serving) {
@@ -389,8 +392,30 @@ enum Source<'a> {
 ///
 /// The thread that waits keeps its turn, not the queue's lock: a submit still joins the queue at once, while
 /// every read, query and delete behind it waits too, on the title's own threads (its watchdog gives them
-/// 30 s). The exit gives the saves of that queue 5 s ([`drain_on_exit`]), so a wait must stay well below that.
+/// 30 s).
 const HELD_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
+/// The same on a thread of the title's (a delete, or a save with `LARP_ASYNC_GAMESAVE=0`), whose frame waits.
+const TITLE_LIMIT: std::time::Duration = std::time::Duration::from_millis(50);
+/// All the waits together of the saves written at the exit, which has 5 s for them ([`drain_on_exit`]): the
+/// rest is for the writing.
+const EXIT_WAITS: std::time::Duration = std::time::Duration::from_millis(2500);
+
+/// What is left of [`EXIT_WAITS`] while the exit waits for the queue.
+static EXIT_LEFT: Mutex<Option<std::time::Duration>> = Mutex::new(None);
+
+fn exit_left() -> std::sync::MutexGuard<'static, Option<std::time::Duration>> {
+    EXIT_LEFT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+thread_local! {
+    /// Whether this is the thread that writes the queued saves.
+    static ON_WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// How long one save may wait at the exit, with `left` for it and the `behind` that still queue.
+fn exit_share(left: std::time::Duration, behind: usize) -> std::time::Duration {
+    (left / (behind as u32 + 1)).min(HELD_LIMIT)
+}
 
 /// Whether another program may be what keeps a folder from being renamed: a file in it is open, however
 /// it is shared (access denied), or the folder itself is, without sharing deletion (sharing violation).
@@ -403,15 +428,25 @@ fn is_held(e: &std::io::Error) -> bool {
 
 /// Renames a folder of saves. A virus scan or a backup may be reading a file in it, a new one above all, so a
 /// refused rename is tried again, after 1 ms and then twice as long each time up to 50 ms, for up to
-/// [`HELD_LIMIT`]; past it, or for any other reason, the error is the rename's own.
+/// [`HELD_LIMIT`] ([`TITLE_LIMIT`] on the title's threads, a share of [`EXIT_WAITS`] at the exit); past it, or
+/// for any other reason, the error is the rename's own.
 fn rename_held(from: &Path, to: &Path) -> std::io::Result<()> {
     use std::time::{Duration, Instant};
     let start = Instant::now();
     let mut wait = Duration::from_millis(1);
     let mut held = false;
-    loop {
+    let limit = if ON_WORKER.get() { HELD_LIMIT } else { TITLE_LIMIT };
+    // At the exit, from when this wait found it: when, and the share it has.
+    let mut exit: Option<(Instant, Duration)> = None;
+    let mut waits = || {
+        if exit.is_none() && let Some(left) = *exit_left() {
+            exit = Some((Instant::now(), exit_share(left, saves().pending.len())));
+        }
+        start.elapsed() < limit && exit.is_none_or(|(since, share)| since.elapsed() < share)
+    };
+    let result = loop {
         match std::fs::rename(from, to) {
-            Err(e) if is_held(&e) && start.elapsed() < HELD_LIMIT => {
+            Err(e) if is_held(&e) && waits() => {
                 held = true;
                 std::thread::sleep(wait);
                 wait = (wait * 2).min(Duration::from_millis(50));
@@ -421,10 +456,14 @@ fn rename_held(from: &Path, to: &Path) -> std::io::Result<()> {
                     let ms = start.elapsed().as_millis() as u64;
                     tracing::info!(dir = %from.display(), ms, "game save: waited for another program to close a file");
                 }
-                return done;
+                break done;
             }
         }
+    };
+    if let Some((since, _)) = exit && let Some(left) = exit_left().as_mut() {
+        *left = left.saturating_sub(since.elapsed());
     }
+    result
 }
 
 /// Writes version `number` of the container in `dir` and commits it.
@@ -869,6 +908,7 @@ fn drain_times_out_even_with_the_queue_locked() {
 #[cfg(test)]
 #[test]
 fn drain_on_exit_writes_every_queued_save_before_returning() {
+    let _one = ONE_EXIT.lock().unwrap_or_else(|e| e.into_inner());
     let root = test_root("drain");
     let c = Container { dir: container_dir(&root, "slot"), name: "slot".into() };
     let mut blocks: Vec<Box<AsyncBlock>> = (0..4).map(|_| test_block()).collect();
@@ -921,6 +961,8 @@ fn commit_while_read(
 ) -> (std::io::Result<()>, std::time::Duration, std::time::Duration) {
     use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
     use std::time::{Duration, Instant};
+    // The limits are those of the thread that writes the queue.
+    ON_WORKER.set(true);
     let staged = dir.join(format!("v{number}.new"));
     // What an earlier try left is not the new file.
     let _ = std::fs::remove_dir_all(&staged);
@@ -966,6 +1008,7 @@ fn commit_while_read(
 #[cfg(all(test, windows))]
 #[test]
 fn a_new_file_open_elsewhere_for_a_moment_does_not_cost_the_save() {
+    let _one = ONE_EXIT.lock().unwrap_or_else(|e| e.into_inner());
     let root = test_root("held");
     let c = Container { dir: container_dir(&root, "slot"), name: "slot".into() };
     // A machine so busy that the file stays open past the limit says nothing: made again.
@@ -982,6 +1025,7 @@ fn a_new_file_open_elsewhere_for_a_moment_does_not_cost_the_save() {
 #[cfg(all(test, windows))]
 #[test]
 fn a_new_file_that_stays_open_fails_the_save_and_keeps_the_last_one() {
+    let _one = ONE_EXIT.lock().unwrap_or_else(|e| e.into_inner());
     let root = test_root("stuck");
     let c = Container { dir: container_dir(&root, "slot"), name: "slot".into() };
     commit(&c.dir, 1, "slot", "", &[("checkpoint", Source::Data(b"old"))]).unwrap();
@@ -1006,7 +1050,9 @@ fn a_rename_waits_only_for_a_folder_in_use_and_only_for_a_moment() {
     for (code, held) in [(5, true), (32, true), (2, false), (3, false), (112, false), (145, false)] {
         assert_eq!(is_held(&std::io::Error::from_raw_os_error(code)), held, "{code}");
     }
+    let _one = ONE_EXIT.lock().unwrap_or_else(|e| e.into_inner());
     let root = test_root("waits");
+    ON_WORKER.set(true);
     let (from, to) = (root.join("v1.new"), root.join("v1"));
     // How a rename is refused, and after how long. A machine that stalls says nothing of a wait: of a few
     // tries, the first one within `limit` counts.
@@ -1038,6 +1084,45 @@ fn a_rename_waits_only_for_a_folder_in_use_and_only_for_a_moment() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// The exit's share holds for every wait of the process: its test and those of the whole wait take turns.
+#[cfg(test)]
+static ONE_EXIT: Mutex<()> = Mutex::new(());
+
+#[cfg(all(test, windows))]
+#[test]
+fn a_thread_of_the_titles_waits_only_for_a_moment() {
+    let root = test_root("title-waits");
+    let (from, to) = (root.join("a"), root.join("b"));
+    std::fs::create_dir(&from).unwrap();
+    let open = std::fs::File::create(from.join("0")).unwrap();
+    // A machine that stalls says nothing: the shortest of a few.
+    let took = (0..5).map(|_| {
+        let start = std::time::Instant::now();
+        assert!(rename_held(&from, &to).is_err());
+        start.elapsed()
+    });
+    let took = took.min().unwrap();
+    assert!(took >= TITLE_LIMIT && took < HELD_LIMIT / 2, "{took:?}");
+    drop(open);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn the_waits_at_the_exit_leave_time_for_every_queued_save() {
+    use std::time::Duration;
+    for queued in [1usize, 2, 5, 40] {
+        let mut left = EXIT_WAITS;
+        for behind in (0..queued).rev() {
+            let share = exit_share(left, behind);
+            assert!(!share.is_zero() && share <= HELD_LIMIT, "{queued} queued, {behind} behind");
+            left -= share;
+        }
+    }
+    assert_eq!(exit_share(EXIT_WAITS, 0), HELD_LIMIT, "one alone has the whole wait");
+    assert!(EXIT_WAITS <= Duration::from_secs(5) / 2);
+}
+
 #[cfg(test)]
 #[test]
 fn a_delete_waits_for_an_open_file_and_a_submit_does_not_wait_with_it() {
@@ -1063,7 +1148,7 @@ fn a_delete_waits_for_an_open_file_and_a_submit_does_not_wait_with_it() {
         while gone.exists() && !deleting.is_finished() {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(std::time::Duration::from_millis(10));
         // The file is closed only after this: were the queue locked by the delete that waits, the delete
         // would see its time out first, every time.
         assert_eq!(submit_async(&OBJECT, &update, &raw mut *block), S_OK);
@@ -1071,7 +1156,7 @@ fn a_delete_waits_for_an_open_file_and_a_submit_does_not_wait_with_it() {
         let closed = start.elapsed();
         let deleted = deleting.join().unwrap();
         assert_eq!(xasync::XAsyncGetStatus(&raw mut *block, true), S_OK);
-        (deleted == S_OK || closed < HELD_LIMIT).then_some(deleted)
+        (deleted == S_OK || closed < TITLE_LIMIT).then_some(deleted)
     });
     assert_eq!(deleted, Some(S_OK));
     assert!(!dir.exists());
