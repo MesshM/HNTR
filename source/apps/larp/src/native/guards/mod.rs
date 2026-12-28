@@ -2,6 +2,8 @@
 //! it past. Each knows one build, compares the bytes it changes (and those around it) first, does nothing but say so
 //! when they differ, and has a switch of its own. What each does and what it says: `docs/hntr-estabilidad.md`.
 
+mod instance_list;
+mod title_code;
 
 /// Puts every guard in the image at `base`, whose original's hash is `blake3_hex`. Call once, before the title runs
 /// and after the engine's own hooks: a place that one of those has changed is left alone.
@@ -14,4 +16,5 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     larp_loader::pool_wait_unless_off(blake3_hex, base);
     // SAFETY: by the contract.
     unsafe { larp_loader::kind_lookup_guard_unless_off(blake3_hex, base) };
+    instance_list::install(blake3_hex, base);
 }
