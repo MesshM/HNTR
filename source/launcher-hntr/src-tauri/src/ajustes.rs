@@ -58,6 +58,7 @@ fn sin_uso(def: &SettingDef, opcion: &str) -> bool {
 
 fn grupo(def: &SettingDef) -> &'static str {
     match def.tab {
+        _ if def.id == SettingId::RayRegeneration => "experimental",
         Tab::Graphics => "graficos",
         Tab::DisplayHdr => "pantalla",
         Tab::Controls => "controles",
