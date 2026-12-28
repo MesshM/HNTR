@@ -4,6 +4,7 @@
 
 mod event_pool;
 mod instance_list;
+mod interior_bounds;
 mod title_code;
 mod vehicle_lod_distances;
 
@@ -21,4 +22,5 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     instance_list::install(blake3_hex, base);
     event_pool::install(blake3_hex, base);
     vehicle_lod_distances::install(blake3_hex, base);
+    interior_bounds::install(blake3_hex, base);
 }
