@@ -1,0 +1,13 @@
+//! Guards of the title's own code: places where the game ends, or writes past its memory, that the engine now gets
+//! it past. Each knows one build, compares the bytes it changes (and those around it) first, does nothing but say so
+//! when they differ, and has a switch of its own. What each does and what it says: `docs/hntr-estabilidad.md`.
+
+
+/// Puts every guard in the image at `base`, whose original's hash is `blake3_hex`. Call once, before the title runs
+/// and after the engine's own hooks: a place that one of those has changed is left alone.
+///
+/// # Safety
+/// `base` is the mapped title image, and no title code runs yet.
+pub unsafe fn install(blake3_hex: &str, base: usize) {
+    larp_loader::pool_wait_unless_off(blake3_hex, base);
+}

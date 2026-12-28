@@ -412,6 +412,11 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
             return r;
         }
     }
+    // SAFETY: both non-null, checked above; the context is the faulting thread's.
+    let (fault, ctx) = unsafe { (&*pointers.ExceptionRecord, &mut *pointers.ContextRecord) };
+    if crate::pool_wait::recover(fault, ctx) {
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
     // SAFETY: the system passes valid exception pointers.
     if unsafe { emulate_amd_only(info) } {
         return -1; // EXCEPTION_CONTINUE_EXECUTION

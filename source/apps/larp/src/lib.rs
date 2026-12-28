@@ -25,6 +25,8 @@ mod heap_events;
 #[path = "native/hooks.rs"]
 mod hooks;
 mod frustum;
+#[path = "native/guards/mod.rs"]
+mod guards;
 mod host_name;
 #[path = "native/jobpool.rs"]
 mod jobpool;

@@ -26,6 +26,7 @@ mod crash;
 mod detour;
 mod fixup_miss;
 mod hooks;
+mod pool_wait;
 pub mod prepare;
 mod rea_full;
 mod rea_prof;
@@ -38,6 +39,7 @@ pub mod resolve;
 mod stacks;
 mod threads;
 mod thunks;
+mod title_mem;
 mod tls;
 #[cfg(feature = "diagnostics")]
 mod tls_watch;
@@ -50,6 +52,7 @@ pub use crash::{
 };
 pub use after::call_after;
 pub use detour::{DetourError, MAX_DISPLACED, baked_entry, call_site, call_stub, detour, jmp_site, near_data, patch, replace};
+pub use pool_wait::pool_wait_unless_off;
 pub use prepare::{PrepareError, PreparedImage, prepare};
 pub use relocate::{MoveError, Moved, function_ends, move_data};
 pub use replay::{MAX_ADDED, detour_found, replay_bytes, replay_dirty, replay_for, replay_install, replayed};
