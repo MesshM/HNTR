@@ -1,6 +1,8 @@
 //! Guards of the title's own code: places where the game ends, or writes past its memory, that the engine now gets
 //! it past. Each knows one build, compares the bytes it changes (and those around it) first, does nothing but say so
 //! when they differ, and has a switch of its own. What each does and what it says: `docs/hntr-estabilidad.md`.
+//!
+//! `water_glass` and `script_rate` are not about crashes but put in the same way; they are off unless asked for.
 
 mod entity_components;
 mod event_pool;
@@ -10,6 +12,7 @@ mod model_check;
 mod page_transitions;
 mod title_code;
 mod vehicle_lod_distances;
+mod water_glass;
 
 /// Puts every guard in the image at `base`, whose original's hash is `blake3_hex`. Call once, before the title runs
 /// and after the engine's own hooks: a place that one of those has changed is left alone.
@@ -29,6 +32,7 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     entity_components::install(blake3_hex, base);
     page_transitions::install(blake3_hex, base);
     model_check::install(blake3_hex, base);
+    water_glass::install(blake3_hex, base);
 }
 
 /// Once a frame.
