@@ -13,11 +13,12 @@
 //! is none. The title gives a place back with a 64-bit `lock or` (title+0x5030CD0), which goes with it as it is.
 //!
 //! From PengVIn by PengVIn (`event_pool.rs`, 789ee140, GPL-3.0-or-later). Brought to Suspect on 2026-12-25,
-//! with a switch, a wait that sleeps once it is long, and a line in the log at the first long wait. `LARP_EVENT_POOL_GUARD=0`
-//! leaves the title's code as it is.
+//! with a switch, a wait that sleeps once it is long, and a line in the log at the first long wait. In HNTR the wait ends after
+//! [`MOST`] with the title's own answer for no place, so that threads that wait for each other do not stand for good.
+//! `LARP_EVENT_POOL_GUARD=0` leaves the title's code as it is.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::AcqRel, Ordering::Acquire, Ordering::Relaxed};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::title_code::{self, Site, Unset};
 
@@ -80,14 +81,25 @@ static BASE: AtomicUsize = AtomicUsize::new(0);
 /// Whether the log has said that a pool was empty.
 static SAID: AtomicBool = AtomicBool::new(false);
 
-/// Takes the lowest of the `places` that `free` has a bit set for, and clears that bit alone. Waits while there is none.
-fn take(free: &AtomicU64, places: u32) -> usize {
+/// The longest wait for a place.
+const MOST: Duration = Duration::from_secs(5);
+/// The place the title's own code answers when there is none.
+const NO_PLACE: usize = 64;
+
+/// Takes the lowest of the `places` that `free` has a bit set for, and clears that bit alone. Waits while there is none,
+/// for at most `most`, and then answers [`NO_PLACE`].
+fn take(free: &AtomicU64, places: u32, most: Duration) -> usize {
     let ours = (1u64 << places) - 1;
     let mut waits = 0u32;
+    let mut since = None;
     let mut now = free.load(Acquire);
     loop {
         if now & ours == 0 {
             wait(waits);
+            if waits >= SPINS && since.get_or_insert_with(Instant::now).elapsed() >= most {
+                tracing::error!("event pool: no place of a pool of the title came free in {} s: answered as the title does", most.as_secs());
+                return NO_PLACE;
+            }
             waits = waits.saturating_add(1);
             now = free.load(Acquire);
             continue;
@@ -100,11 +112,14 @@ fn take(free: &AtomicU64, places: u32) -> usize {
     }
 }
 
+/// The steps of a wait that do not sleep.
+const SPINS: u32 = 1024;
+
 /// One step of a wait after `waits` others: short at first, then it lets other threads run, those of a lower priority too.
 fn wait(waits: u32) {
     match waits {
         0..64 => std::hint::spin_loop(),
-        64..1024 => std::thread::yield_now(),
+        64..SPINS => std::thread::yield_now(),
         _ => {
             if !SAID.swap(true, Relaxed) {
                 tracing::warn!("event pool: every place of a pool of the title was in use; a thread waited for one (said once)");
@@ -120,7 +135,7 @@ impl Pool {
         let base = BASE.load(Relaxed);
         // SAFETY: the pool's word in the mapped image, aligned; the title changes it with locked instructions only.
         let free = unsafe { AtomicU64::from_ptr((base + self.free) as *mut u64) };
-        base + self.first + take(free, self.places) * self.bytes
+        base + self.first + take(free, self.places, MOST) * self.bytes
     }
 }
 
@@ -184,7 +199,7 @@ mod tests {
                     let above = full(pool) & !(bit - 1);
                     for (before, after) in [(bit, 0), (above, above & !bit)] {
                         let free = AtomicU64::new(before | past);
-                        assert_eq!(take(&free, pool.places), place as usize);
+                        assert_eq!(take(&free, pool.places, MOST), place as usize);
                         assert_eq!(free.load(SeqCst), after | past, "place {place} of {}", pool.places);
                     }
                 }
@@ -196,10 +211,18 @@ mod tests {
     fn a_full_pool_gives_each_place_once() {
         for pool in [&EVENTS, &LOCKS] {
             let free = AtomicU64::new(full(pool));
-            let taken: Vec<usize> = (0..pool.places).map(|_| take(&free, pool.places)).collect();
+            let taken: Vec<usize> = (0..pool.places).map(|_| take(&free, pool.places, MOST)).collect();
             assert_eq!(taken, (0..pool.places as usize).collect::<Vec<_>>());
             assert_eq!(free.load(SeqCst), 0);
         }
+    }
+
+    #[test]
+    fn a_wait_that_leads_nowhere_ends_with_the_titles_answer() {
+        let free = AtomicU64::new(0);
+        assert_eq!(take(&free, 40, Duration::from_millis(20)), NO_PLACE);
+        assert_eq!(free.load(SeqCst), 0);
+        assert_eq!(0u64.trailing_zeros() as usize, NO_PLACE, "tzcnt of no bit");
     }
 
     #[test]
@@ -210,7 +233,7 @@ mod tests {
             let free = AtomicU64::new(past);
             let (said, answer) = mpsc::channel();
             std::thread::scope(|s| {
-                s.spawn(|| said.send(take(&free, pool.places)).unwrap());
+                s.spawn(|| said.send(take(&free, pool.places, MOST)).unwrap());
                 assert!(answer.recv_timeout(Duration::from_millis(50)).is_err(), "a place where there is none");
                 free.fetch_or(1 << given, SeqCst);
                 assert_eq!(answer.recv(), Ok(given));
@@ -254,12 +277,12 @@ mod tests {
     fn threads_never_share_a_place_and_lose_none() {
         for pool in [&EVENTS, &LOCKS] {
             let free = AtomicU64::new(full(pool));
-            crowd(pool, &free, || take(&free, pool.places));
+            crowd(pool, &free, || take(&free, pool.places, MOST));
         }
         // Fewer places than threads: some always wait.
         let few = Pool { places: 3, ..LOCKS };
         let free = AtomicU64::new(full(&few));
-        crowd(&few, &free, || take(&free, few.places));
+        crowd(&few, &free, || take(&free, few.places, MOST));
     }
 
     #[cfg(windows)]
