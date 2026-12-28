@@ -2,6 +2,7 @@
 //! it past. Each knows one build, compares the bytes it changes (and those around it) first, does nothing but say so
 //! when they differ, and has a switch of its own. What each does and what it says: `docs/hntr-estabilidad.md`.
 
+mod event_pool;
 mod instance_list;
 mod title_code;
 
@@ -17,4 +18,5 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     // SAFETY: by the contract.
     unsafe { larp_loader::kind_lookup_guard_unless_off(blake3_hex, base) };
     instance_list::install(blake3_hex, base);
+    event_pool::install(blake3_hex, base);
 }
