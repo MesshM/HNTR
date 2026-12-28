@@ -1,33 +1,82 @@
-# AGENTS.md — Contributor & AI Agent Rules for `larp`
+# AGENTS.md: reglas para quien cambie HNTR
 
-Keep work focused, verified, and lightweight. Automated tools and contributors must follow these rules before creating issues, opening PRs, or posting reviews.
+Valen para personas y agentes. Las rutas son relativas a `source/`.
 
-## 1. Hard Invariants (Never Violate)
-- **PR #376 PSO blob scoping (`crates/larp-gpu/src/pipeline/blobs.rs`):** Never weaken native Windows per-adapter / per-driver / per-PIX scoping. `legacy_windows_blobs_are_ignored_and_incomplete_identity_reuses_only_memory` must pass.
-- **Platform gating (`CONTRIBUTING.md` Rule 2):** AMD-only and Linux/Wine-only workarounds must be gated behind `is_amd()` / `on_wine()` or target `amd-test` / `linux-test` — never break Windows NVIDIA `main`.
-- **No binaries or copyrighted assets:** Never commit `.exe`, `.dll`, `.pdb`, `.zip`, game dumps, proprietary SDKs, or trademarked game titles.
-- **Pure LF on `linux/*`:** Every `linux/*.sh` and `linux/*.env` file must be pure LF (`0` CR bytes) and pass `bash -n`.
-- **Valid `locales/*.json`:** Every locale file must parse as valid UTF-8 JSON (checked in Hygiene CI).
-- **Unfused RDNA2 shader math:** Lower unfused `v_mac` and `v_mad` to separate `Mul` and `Add` operations. Never emit or fuse them into DXIL `FMad`.
-- **Shader cache & milestones:**
-  - `Cache: NONE` (does not touch `crates/larp-shader/`, `shaders/`, `crates/larp-gpu/src/shader_cache.rs`, or blob keys) -> target the active `Cache: NONE` milestone.
-  - `Cache: PARTIAL` / `Cache: FULL` (touches `crates/larp-shader/`, `shaders/`, or `crates/larp-gpu/src/shader_cache.rs`) -> batch into the active `Cache: FULL` milestone. Any new `crates/larp-shader/src/` module outside `emit/by_hash/*.rs` and `emit/sites/table.rs` must be registered in `larp_shader::sources()` (`crates/larp-shader/src/lib.rs`) so stale translations are never silently reused.
+## Prioridad y objetivo
 
-## 2. Issues & Bug Reports (NEVER Create Duplicates)
-- **Mandatory search before filing:** Before running `gh issue create` (or opening a new issue), **always search** open and recently closed issues (`gh issue list --state all --search "<keywords>"`).
-- **Append to existing issues instead of opening a new one:** If a matching open issue already exists (same crash code, same GPU/driver symptom, or same feature), **post your hardware, build commit, and logs as a comment (`gh issue comment`) on that existing issue** — do NOT open a duplicate.
-- **Required fields for bug reports:** Exact LARP version/commit, GPU + driver, OS/Proton, profile (`series-s` / `series-x`), env vars/mods, and `bin\larp.exe zip-logs` (plus `LARP_D3D12_DRED=1` for `0x887A0005` / `0x887A0006` GPU hangs).
-- **Stay strictly on-topic:** No speculative threads, off-topic chat, or logless one-liners.
+- Solo AMD, solo Windows 11 y solo DirectX 12. No se añade nada para NVIDIA, Linux ni otras API gráficas.
+- El equipo que manda, y el único probado:
 
-## 3. Opening Pull Requests
-- **Check existing PRs first:** Search open PRs (`gh pr list --search "<keywords>"`) before opening a competing PR; contribute to or reference existing work where possible.
-- **One focused change per PR:** No unrelated refactors, formatting sweeps, or mega-PR bundles.
-- **Before / After evidence required for `perf`, `shader`, and `gpu` PRs:** Include measured numbers (`larp translate --jobs 8 <path>` wall time — note `translate` requires an explicit `<path>`, with no `LARP_GAME_DIR` fallback — DXIL byte delta, FPS / frame-time p99, or VRAM/RAM delta). For `larp-shader/`, confirm both **wave32 (NVIDIA)** and **wave64 (AMD)** impact. For `larp-gpu/` / RT, check D3D12 spec validity (Debug Layer / validation / DRED).
-- **Regression test required (code/bugfix PRs):** Add a unit test covering the fixed edge case or invariant (not required for pure `docs/`, `locales/*.json`, or `linux/*.sh` PRs).
-- **Honest verification:** Only check build/test/hardware boxes you actually ran.
+| Pieza | Datos |
+|---|---|
+| Gráfica | Radeon RX 9060 XT, 16 GB, RDNA 4 (32 unidades de cálculo, bus de 128 bits) |
+| Procesador | Ryzen 7 5700X, Zen 3, 8 núcleos y 16 hilos, 32 MB de caché L3 |
+| Sistema | Windows 11 de 64 bits, 64 GB de RAM |
+| Pantalla | 2560×1440 con HDR |
 
-## 4. Reviewing Pull Requests (Humans & Review Agents)
-- **Always read all existing reviews and comments first** so you never repeat already-raised points or miss fixes pushed in later commits.
-- **Verify against the exact PR head SHA** and real source lines — never guess line numbers or spec rules.
-- **Be concrete and concise:** Cite `file:line`, explain the exact bug/spec rule, and use `COMMENT` (not `APPROVE`) if runtime/hardware checks are still needed.
-- **Fork CI safety:** Never click "Approve and run" on a first-time fork PR modifying `.github/workflows/`, `**/build.rs`, or `**/Cargo.toml` without inspecting those changes first.
+- Objetivo: **35 FPS reales estables** (sin contar los cuadros generados). Con path tracing, que está en estudio y no existe en HNTR, el mínimo sería 31.
+
+## Reglas que no se rompen
+
+- **Matemáticas RDNA2 sin fusionar:** `v_mac` y `v_mad` se traducen como `Mul` y `Add` separados (`crates/larp-shader/src/emit/lower.rs`). Nunca se emiten como `FMad` de DXIL. Solo `v_fmac` es fusionada. Juntarlas produce manchas negras.
+- **Caché de shaders:** un cambio en `crates/larp-shader/`, `crates/larp-shader-abi/`, `shaders/` o `crates/larp-gpu/src/shader_cache.rs` puede obligar a todos a volver a preparar. Dilo en el commit. Cada archivo nuevo del traductor tiene que estar en una sola de las listas que genera `crates/larp-shader-abi/build.rs` (`larp_shader::sources()` y las demás); lo comprueba `crates/larp-shader/tests/sources.rs`. Si falta, se podrían reutilizar traducciones viejas.
+- **Caché de pipelines:** sigue separada por gráfica y controlador (`crates/larp-gpu/src/pipeline/blobs.rs`). La prueba `legacy_windows_blobs_are_ignored_and_incomplete_identity_reuses_only_memory` tiene que pasar.
+- **Nada ajeno en el repositorio:** ni `.exe`, `.dll`, `.pdb` o `.zip`, ni archivos o volcados de juegos, ni SDK propietarios, claves o títulos con marca de juegos.
+- **`locales/*.json`** tiene que ser JSON válido en UTF-8. No hay integración continua que lo compruebe: hazlo tú.
+
+## Cambios
+
+- Una mejora, un interruptor y un commit. Sin arreglos sueltos ni cambios de formato mezclados.
+- Nace **apagada** y se enciende solo después de medirla y probarla en el juego. La excepción son las guardas que solo actúan donde el juego se cerraría ([estabilidad](docs/hntr-estabilidad.md)).
+- Si el código viene de otro proyecto GPL, cita proyecto, autores y archivo en [`CREDITS.md`](CREDITS.md).
+- Commits en español.
+- Un arreglo de código lleva su prueba.
+- Di siempre qué se ha probado en el juego y qué solo con pruebas automáticas.
+- No se sube nada a GitHub ni se publica una versión sin que lo pida el dueño del repositorio.
+
+## Compilar e instalar
+
+```powershell
+pwsh -File scripts\compilar-hntr.ps1 -Destino C:\Games\HNTR
+```
+
+- En una instalación nueva hay que añadir `-Juego` con la carpeta del juego.
+- El destino nunca está en AppData. Todo lo de HNTR vive en él.
+- Los intermedios van a `<destino>\build\instalar` y se borran al terminar. `-Conservar` los deja. Cualquier otra compilación (pruebas incluidas) va también dentro de `<destino>\build`, con `CARGO_TARGET_DIR`, y se borra al acabar.
+- Cierra HNTR y el juego antes. Si la instalación falla, el guion repone la versión anterior.
+- Los componentes que no están en el repositorio se listan en el [README](../README.md#componentes-que-no-están-en-el-repositorio).
+
+## Pruebas automáticas
+
+```powershell
+cargo check --locked --workspace --all-targets
+```
+
+- Motor: `larp`, `larp-hle`, `larp-settings-core`, `larp-ingame-ui`, `larp-shader` y `larp-gpu` (esta con `--features larp-formats/bcpack`).
+- Lanzador: en `launcher/`, `cargo test --locked -p larp-launcher -- --test-threads=1`, con HNTR, el juego y cualquier otro programa `larp*` cerrados.
+- **Compara siempre con `main`.** Ya hay pruebas que fallan o son inestables: lo que cuenta es la diferencia en la lista de `FAILED`. Compila `main` en una carpeta aparte y pasa los mismos filtros.
+- **Ejecuta `larp-gpu` por módulos** (`-- list::`, `-- framegen::`, …). La tanda completa se cae y no sirve para contar.
+- **D3D12 620 frente a 621:** el ejecutable de pruebas pide la versión 621 y la `D3D12Core.dll` instalada es la 1.620. Así unas 444 pruebas no consiguen dispositivo. Copia `<destino>\D3D12\D3D12Core.dll` a `<carpeta de compilación>\debug\deps\D3D12\` y cambia a 620 el número exportado `D3D12SDKVersion` en una copia del ejecutable de pruebas.
+- Las pruebas en la gráfica de FSR y Ray Regeneration están en [su documento](docs/hntr-fsr-y-ray-regeneration.md#pruebas-en-la-tarjeta).
+
+## Medir rendimiento
+
+**Cuándo:** solo cuando lo pida el usuario. Hace falta antes de encender algo por defecto o de publicar una cifra.
+
+**Con qué:** [VIrage 1.0.0](https://github.com/VIrage-bench/VIrage/releases/tag/v1.0.0), que no está en el repositorio. Empieza una partida nueva y mueve la cámara por recorridos fijos.
+
+**Cómo:**
+
+- PC en reposo: sin compilaciones, otros juegos ni programas pesados. HNTR cerrado y `mods` vacía.
+- Datos y ajustes aparte: `LARP_DATA_DIR` y `LARP_CONFIG` apuntan a una carpeta de la pasada, y `--title-settings` a una copia. Antes, copia de `data` y `lmb.toml`. Las partidas del usuario no se tocan.
+- Solo cambia lo que se mide. Borra las variables `LARP_*` heredadas y guarda la lista usada.
+- Mismo recorrido y ajustes; tres pasadas con el cambio y tres sin él, alternadas. Descarta la primera (caché fría).
+
+**Qué números valen:**
+
+- FPS medios y 1 % más lento **reales**: VIrage cuenta los cuadros del motor, sin los generados. Los FPS con generación se anotan aparte y nunca cuentan para el objetivo.
+- Una pasada sola no demuestra diferencias de 1 o 2 FPS.
+- No valen las pasadas incompletas, con el juego sin el foco o con ajustes distintos de los previstos. Comprueba el registro (escalador, opciones activas).
+- Moviendo solo la cámara no se mide conducir, menús ni combate.
+
+**Cómo anotar:** fecha, commit, controlador, ajustes, variables, recorrido, número de pasadas, y media y 1 % más lento por zona. Marca lo provisional. Las tablas publicadas están en el [README](../README.md#rendimiento); las carpetas de las pasadas no se suben.
