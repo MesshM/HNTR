@@ -56,6 +56,7 @@ Fuentes: informes de Codex y Antigravity sobre el código 0.9.1 (26-12-2026). Lo
 
 ## 6. FSR Ray Regeneration
 
+- **Hecha y bloqueada (27-12-2026):** falla un reflejo y cuesta entre 4 y 5,4 ms. Estado en `hntr-fsr-y-ray-regeneration.md`.
 - Solo DX12 y RDNA 4. Va en `rr_frontdoor.rs`, donde el motor ya ve el reflejo en bruto. Los ganchos que alimentaban la versión de NVIDIA se quitaron, pero las guías (`rrdecode`, `rrhit`, `gbuffer`) siguen ahí, apagadas.
 - Primera versión: solo reflejos indirectos a resolución completa. Falta el movimiento en profundidad (`motionVectors.z`) y convertir las normales al formato de AMD.
 - Coste publicado por AMD en una RX 9070 XT: 2,57 ms a 1080p para esa señal. En la RX 9060 XT se estiman 3,5–5,5 ms a 1712×960. Solo compensa si sustituye las tres pasadas del filtro del juego.

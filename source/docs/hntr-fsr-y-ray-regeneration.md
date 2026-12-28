@@ -24,6 +24,28 @@ No había nada demostrado que mejorase la imagen, así que el comportamiento de 
 
 ## Ray Regeneration
 
+### Estado: bloqueada en esta versión
+
+No se puede activar por menú, lanzador, `lmb.toml` ni variable. Un valor guardado antes se ignora y el registro lo dice. El código y sus pruebas siguen; lo cierra la constante `OPEN` de `crates/larp-gpu/src/denoiser.rs`. Para volver a abrirla hay que ponerla a `true` y devolver la fila `ray_regeneration` a los dos `registry.rs`, su texto al lanzador y los recuentos de `inbox.rs`.
+
+- **Fallo de imagen:** en la casa de Jason, de día, la ventana reflejada en el cristal de un cuadro sale apagada, violeta y con bordes rotos. Con el filtro del juego sale blanca y limpia. Se repite en todas las pasadas (27-12-2026).
+- **Coste:** entre 4 y 5,4 ms por cuadro en una RX 9060 XT. Ciudad, de 41,5 a 33,9 FPS; costa, de 45 a 38; casa, de 44 a 36. Es casi todo del denoiser: trazar a resolución completa apenas cuesta (43,6 frente a 43,7 FPS).
+
+Descartado como causa:
+- Los rayos a resolución completa: con `LARP_RR_FULL_RATE=full` y el filtro del juego el reflejo sale bien.
+- Quitar el recorte de brillos: con `LARP_RAY_REGENERATION_RAW=0` falla igual.
+- El empaquetado de la luz: las pruebas pasan hasta 65408.
+- Una escala equivocada en todos los reflejos: el resto del cuadro sale parecido.
+
+Por dónde seguir:
+1. Prueba en la tarjeta con un suelo casi espejo y un rectángulo de luz 10, 100 y 1000 veces más brillante que lo que lo rodea, quieto y en movimiento. Las pruebas actuales no cubren ese caso. Consultar también los valores por defecto de `MAX_RADIANCE` y `RADIANCE_CLIP_STD_K`.
+2. Si es AMD quien pierde la luz: que `finish` (`denoiser.hlsl`) deje el rayo original en los píxeles casi espejo y mezcle según la rugosidad. Son unas 10 líneas.
+3. Si no lo es: mirar el ruido blanco y el muestreo sin sesgo, lo único del trazado que esa pasada no probó.
+4. Al abrirla, dar memoria propia a las texturas de los reflejos (`poolheap.rs`, `rr_enabled`), como hacía el motor original. Sin eso las comparte si la memoria de la gráfica aprieta.
+5. El coste no tiene recorte simple: AMD no ofrece un modo más barato.
+
+### Cómo funciona
+
 Sustituye los tres pasos del filtro de reflejos opacos del juego: espacial (`0x3596520`), temporal (`0x4d6570`) y desenfoque (`0x4d5d90`). Son los mismos que sustituía LarpMoreBetter 0.9.1, y se comprueban byte a byte antes de tocarlos. Agua y cristal no cambian.
 
 - El cuadro se graba en la misma llamada del juego, así que se sabe si AMD lo ha aceptado antes de omitir nada. Si algo falla, ese mismo cuadro pasa por los tres filtros del juego.
@@ -34,7 +56,6 @@ Sustituye los tres pasos del filtro de reflejos opacos del juego: espacial (`0x3
 - Un rayo tan brillante que no cabe en su formato (infinito) entra como el valor más alto, no como un hueco negro. La idea es de Bionov (petición 554 de larp-more-better, GPL-3.0), vista en Suspect; el código es propio.
 - Un píxel sin rayo toma entero el rayo más cercano de la misma superficie, a dos píxeles como mucho. AMD no dice qué hacer con ellos. En la tarjeta, con la cuarta parte sin rayo, el error es de un 1 % así y de un 15 % si se dejan en negro. Si no hay ninguno cerca, AMD no recibe luz ahí, lo trata como otro material y el píxel conserva lo que mostraba.
 - La luz va y vuelve en las unidades del juego. AMD admite hasta 65504 y el juego guarda hasta 65408. Con luz 1000 veces mayor queda algo más de ruido (un 3 % en vez de un 0,8 % en una luz lisa); no se corrige porque escalar con la exposición, que cambia, estropearía el historial de AMD.
-- Los brillos ya no se comprimen, así que las luces reflejadas pueden verse más intensas que con el filtro del juego.
 - Activarlo traza los reflejos a resolución completa y sin descartar superficies rugosas. **Eso cuesta FPS**, además del propio denoiser. AMD publica 2,57 ms a 1080p en una RX 9070 XT para esta señal.
 - La luz que da el juego ya viene sin el color de la superficie: no hay que dividir ni multiplicar nada. Es una deducción del código; se confirma mirando metales de color.
 - El umbral de desoclusión es 0,02 en vez del 0,01 de AMD. Con 0,01, una carretera a 30 m/s salía más de un tercio demasiado clara en la prueba.
@@ -47,10 +68,10 @@ Copiar `Kits/FidelityFX/signedbin/amd_fidelityfx_denoiser_dx12.dll` de la etique
 
 | Variable | Valores | Por defecto |
 |---|---|---|
-| `LARP_RAY_REGENERATION` (`graphics.ray_regeneration`) | `1`, `0` | `0`, al reiniciar |
+| `LARP_RAY_REGENERATION` | bloqueada: se ignora | apagado |
 | `LARP_RAY_REGENERATION_DEBUG` | `overview`, o `0` a `11` para una vista | apagado |
 | `LARP_RAY_REGENERATION_RAW` | `1`, `0` | `1`; con `0` AMD recibe los rayos recortados y comprimidos, como antes. Solo para comparar |
-| `LARP_RR_FULL_RATE` | `auto`, `full`, `grid`, `half` | `auto`: completa solo con Ray Regeneration |
+| `LARP_RR_FULL_RATE` | `auto`, `full`, `grid`, `half` | `auto`: la del juego, mientras Ray Regeneration esté bloqueada |
 | `LARP_FSR_AUDIT` | `1`, `0` | `0` |
 
 ## Pruebas en la tarjeta
