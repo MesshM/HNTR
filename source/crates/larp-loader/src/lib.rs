@@ -23,10 +23,12 @@
 
 mod console_insn;
 mod crash;
+mod crash_exit;
 mod detour;
 mod fixup_miss;
 mod hooks;
 mod kind_lookup;
+mod minidump;
 mod pool_wait;
 pub mod prepare;
 mod rea_full;
@@ -53,9 +55,11 @@ pub use console_insn::patches_start;
 pub use crash::{
     locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
 };
+pub use crash_exit::{TitleFilter, end_unhandled};
 pub use after::call_after;
 pub use detour::{DetourError, MAX_DISPLACED, baked_entry, call_site, call_stub, detour, jmp_site, near_data, patch, replace};
 pub use kind_lookup::kind_lookup_guard_unless_off;
+pub use minidump::crash_dump_for_another;
 pub use pool_wait::pool_wait_unless_off;
 pub use prepare::{PrepareError, PreparedImage, prepare};
 pub use relocate::{MoveError, Moved, function_ends, move_data};

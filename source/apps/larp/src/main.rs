@@ -521,6 +521,10 @@ fn main() -> Result<()> {
         return print_settings_schema();
     }
     #[cfg(windows)]
+    if let Some(code) = larp_loader::crash_dump_for_another(std::env::args_os().skip(1)) {
+        std::process::exit(code);
+    }
+    #[cfg(windows)]
     if only_asks_cpu_variant(std::env::args_os()) {
         println!("{}", cpu_guard::host_variant());
         return Ok(());

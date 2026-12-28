@@ -49,6 +49,10 @@ pub unsafe extern "system" fn nvi_runtime_init_v1(args: *const NviDirectInitArgs
     {
         return E_INVALIDARG;
     }
+    // This program started again only to write the crash dump of the one that crashed.
+    if let Some(code) = larp_loader::crash_dump_for_another(std::env::args_os().skip(1)) {
+        std::process::exit(code);
+    }
     let args = unsafe { &*args };
     if args.image_base.is_null() || args.hal_module.is_null() || args.image_size < 4096
         || args.exe_path.is_null() || !(1..32768).contains(&args.exe_path_len)
