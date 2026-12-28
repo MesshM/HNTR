@@ -250,6 +250,7 @@ fn observe_frames(trace_jobs: bool) {
     fn on_present<const TRACE_JOBS: bool>(interval: u32, draws: u64) {
         larp_hle::settings::inbox::poll_present();
         larp_gpu::qa_remote::set_inbox_seq(larp_hle::settings::inbox::last_inbox_seq());
+        crate::guards::frame();
         if TRACE_JOBS {
             crate::tupdate_trace::frame(interval, draws);
         } else {
