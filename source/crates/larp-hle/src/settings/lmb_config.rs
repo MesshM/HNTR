@@ -2100,7 +2100,6 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     if doc.get_bool("graphics", "rt_gi_ultra").unwrap_or(false) {
         push("LARP_RT_GI_ULTRA", "1".to_owned());
     }
-    // No longer a setting: `larp_gpu::denoiser` says in the log that a value saved before is ignored.
     if doc.get_bool("graphics", "ray_regeneration").unwrap_or(false) {
         push("LARP_RAY_REGENERATION", "1".to_owned());
     }
@@ -2680,15 +2679,13 @@ vignette = true
     }
 
     #[test]
-    fn startup_plan_hands_on_a_ray_regeneration_saved_before_for_the_log() {
+    fn startup_plan_asks_for_ray_regeneration_only_when_it_is_saved_on() {
         let asked = |text: &str| {
             let plan = build_startup_plan(&LmbDocument::parse(text), false);
             plan.menu_vars.iter().any(|(key, value)| *key == "LARP_RAY_REGENERATION" && value == "1")
         };
         assert!(asked("[graphics]\nray_regeneration = true\n") && asked("[graphics]\nray_regeneration = \"on\"\n"));
         assert!(!asked("") && !asked("[graphics]\nray_regeneration = false\n"));
-        // Closed here, where its own tests are not: also when this runs with the variable at 1.
-        assert!(!larp_gpu::denoiser::requested());
     }
 
     #[test]

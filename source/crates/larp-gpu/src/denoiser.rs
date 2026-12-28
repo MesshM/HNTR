@@ -1,5 +1,5 @@
 //! AMD FSR Ray Regeneration over the title's opaque reflections (`graphics.ray_regeneration`,
-//! `LARP_RAY_REGENERATION`; closed in this version, see [`OPEN`]). It takes the place of the title's own reflection
+//! `LARP_RAY_REGENERATION`; off by default). It takes the place of the title's own reflection
 //! denoiser where [`crate::rrdecode::frontdoor`] already can: that module resolves the rays of the frame
 //! into the texture the title lights with, and this one denoises that texture where it lies.
 //!
@@ -172,23 +172,10 @@ fn asked(value: Option<&str>) -> bool {
     value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
 }
 
-/// Whether it can be asked for at all; only its tests can. A bright window mirrored in glass comes out dim
-/// and torn, and it costs 4 to 5 ms a frame on an RX 9060 XT (`docs/hntr-fsr-y-ray-regeneration.md`). To
-/// open it again, true here and its row back in both registries of settings.
-const OPEN: bool = cfg!(test);
-
-fn granted(open: bool, value: Option<&str>) -> bool {
-    let asked = asked(value);
-    if asked && !open {
-        tracing::info!("ray regeneration: asked for and ignored, it is closed in this version; the title denoises its reflections");
-    }
-    asked && open
-}
-
-/// Whether it is asked for, read once: it changes with a restart.
+/// Whether the setting asks for it, read once: it changes with a restart.
 pub fn requested() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| granted(OPEN, std::env::var("LARP_RAY_REGENERATION").ok().as_deref()))
+    *ON.get_or_init(|| asked(std::env::var("LARP_RAY_REGENERATION").ok().as_deref()))
 }
 
 /// What AMD's debug view is asked to show (`LARP_RAY_REGENERATION_DEBUG`): every input at once, or

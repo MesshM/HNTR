@@ -24,9 +24,9 @@ No había nada demostrado que mejorase la imagen, así que el comportamiento de 
 
 ## Ray Regeneration
 
-### Estado: bloqueada en esta versión
+### Estado: experimental, apagada
 
-No se puede activar por menú, lanzador, `lmb.toml` ni variable. Un valor guardado antes se ignora y el registro lo dice. El código y sus pruebas siguen; lo cierra la constante `OPEN` de `crates/larp-gpu/src/denoiser.rs`. Para volver a abrirla hay que ponerla a `true` y devolver la fila `ray_regeneration` a los dos `registry.rs`, su texto al lanzador y los recuentos de `inbox.rs`.
+Se activa en el lanzador (o con `LARP_RAY_REGENERATION=1`) y vale desde el siguiente arranque. Tiene dos defectos conocidos:
 
 - **Fallo de imagen:** en la casa de Jason, de día, la ventana reflejada en el cristal de un cuadro sale apagada, violeta y con bordes rotos. Con el filtro del juego sale blanca y limpia. Se repite en todas las pasadas (27-12-2026).
 - **Coste:** entre 4 y 5,4 ms por cuadro en una RX 9060 XT. Ciudad, de 41,5 a 33,9 FPS; costa, de 45 a 38; casa, de 44 a 36. Es casi todo del denoiser: trazar a resolución completa apenas cuesta (43,6 frente a 43,7 FPS).
@@ -41,7 +41,7 @@ Por dónde seguir:
 1. Prueba en la tarjeta con un suelo casi espejo y un rectángulo de luz 10, 100 y 1000 veces más brillante que lo que lo rodea, quieto y en movimiento. Las pruebas actuales no cubren ese caso. Consultar también los valores por defecto de `MAX_RADIANCE` y `RADIANCE_CLIP_STD_K`.
 2. Si es AMD quien pierde la luz: que `finish` (`denoiser.hlsl`) deje el rayo original en los píxeles casi espejo y mezcle según la rugosidad. Son unas 10 líneas.
 3. Si no lo es: mirar el ruido blanco y el muestreo sin sesgo, lo único del trazado que esa pasada no probó.
-4. Al abrirla, dar memoria propia a las texturas de los reflejos (`poolheap.rs`, `rr_enabled`), como hacía el motor original. Sin eso las comparte si la memoria de la gráfica aprieta.
+4. Dar memoria propia a las texturas de los reflejos (`poolheap.rs`, `rr_enabled`), como hacía el motor original. Sin eso las comparte si la memoria de la gráfica aprieta.
 5. El coste no tiene recorte simple: AMD no ofrece un modo más barato.
 
 ### Cómo funciona
@@ -68,10 +68,10 @@ Copiar `Kits/FidelityFX/signedbin/amd_fidelityfx_denoiser_dx12.dll` de la etique
 
 | Variable | Valores | Por defecto |
 |---|---|---|
-| `LARP_RAY_REGENERATION` | bloqueada: se ignora | apagado |
+| `LARP_RAY_REGENERATION` (`graphics.ray_regeneration`) | `1`, `0` | `0`, al reiniciar |
 | `LARP_RAY_REGENERATION_DEBUG` | `overview`, o `0` a `11` para una vista | apagado |
 | `LARP_RAY_REGENERATION_RAW` | `1`, `0` | `1`; con `0` AMD recibe los rayos recortados y comprimidos, como antes. Solo para comparar |
-| `LARP_RR_FULL_RATE` | `auto`, `full`, `grid`, `half` | `auto`: la del juego, mientras Ray Regeneration esté bloqueada |
+| `LARP_RR_FULL_RATE` | `auto`, `full`, `grid`, `half` | `auto`: completa solo con Ray Regeneration |
 | `LARP_FSR_AUDIT` | `1`, `0` | `0` |
 
 ## Pruebas en la tarjeta
