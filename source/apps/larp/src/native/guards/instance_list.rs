@@ -51,16 +51,21 @@ static START: OnceLock<Instant> = OnceLock::new();
 /// own to `under_way` before it reads how full the list is, so whichever of
 /// several reads last counts all the others: those done are in the list,
 /// those under way are here (or in both, which only errs towards leaving
-/// something out).
+/// something out: a claim that finds no room looks again while others end,
+/// [`LOOKS`] times at most).
 struct Claim<'a> {
     under_way: &'a AtomicUsize,
     places: usize,
 }
 
+/// How often a claim looks again for calls under way to end. They only add their records.
+const LOOKS: u32 = 256;
+
 impl<'a> Claim<'a> {
     /// Up to `wanted` places of a list with room for `most`, at least one.
     fn take(under_way: &'a AtomicUsize, most: usize, wanted: usize, used: impl Fn() -> usize) -> Option<Self> {
         let mut places = wanted;
+        let mut looks = 0;
         while places != 0 {
             let others = under_way.fetch_add(places, SeqCst);
             let claim = Self { under_way, places };
@@ -69,6 +74,11 @@ impl<'a> Claim<'a> {
                 return Some(claim);
             }
             drop(claim);
+            if others != 0 && looks < LOOKS {
+                if looks < 32 { std::hint::spin_loop() } else { std::thread::yield_now() }
+                looks += 1;
+                continue;
+            }
             places = free;
         }
         None
@@ -225,6 +235,29 @@ mod tests {
         assert!(take(1, 70).is_none());
         drop((first, second));
         assert_eq!(under_way.load(Relaxed), 0);
+    }
+
+    /// One whose records are in the list already but whose call has not come back is not counted twice.
+    #[test]
+    fn a_claim_that_is_in_the_list_already_costs_no_other_its_place() {
+        let (under_way, used) = (AtomicUsize::new(0), AtomicUsize::new(98));
+        let take = || Claim::take(&under_way, 100, 1, || used.load(SeqCst));
+        let first = take().unwrap();
+        used.fetch_add(1, SeqCst);
+        let mut first = Some(first);
+        // The first call comes back while the second one looks.
+        let looks = std::cell::Cell::new(0);
+        let second = Claim::take(&under_way, 100, 1, || {
+            looks.set(looks.get() + 1);
+            if looks.get() == 3 {
+                under_way.fetch_sub(1, SeqCst);
+            }
+            used.load(SeqCst)
+        });
+        assert!(second.is_some(), "a place was free");
+        drop(second);
+        std::mem::forget(first.take());
+        assert_eq!(under_way.load(SeqCst), 0);
     }
 
     /// An image with the title's two functions, which add as the title does,
