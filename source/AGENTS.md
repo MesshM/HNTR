@@ -65,18 +65,28 @@ cargo check --locked --workspace --all-targets
 
 **Con qué:** [VIrage 1.0.0](https://github.com/VIrage-bench/VIrage/releases/tag/v1.0.0), que no está en el repositorio. Empieza una partida nueva y mueve la cámara por recorridos fijos.
 
-**Cómo:**
+**Cómo:** con [`scripts/medir-virage.ps1`](scripts/medir-virage.ps1) (PowerShell 7). Necesita HNTR instalado con la caché preparada, y que el usuario sea administrador o del grupo «Usuarios del registro de rendimiento» para contar los FPS mostrados.
 
-- PC en reposo: sin compilaciones, otros juegos ni programas pesados. HNTR cerrado y `mods` vacía.
-- Datos y ajustes aparte: `LARP_DATA_DIR` y `LARP_CONFIG` apuntan a una carpeta de la pasada, y `--title-settings` a una copia. Antes, copia de `data` y `lmb.toml`. Las partidas del usuario no se tocan.
-- Solo cambia lo que se mide. Borra las variables `LARP_*` heredadas y guarda la lista usada.
-- Mismo recorrido y ajustes; tres pasadas con el cambio y tres sin él, alternadas. Descarta la primera (caché fría).
+Preparación, una vez: copia [`scripts/hntr-corta.toml`](scripts/hntr-corta.toml) a una carpeta de fuera del repositorio y, a su lado, en `zones`, las tres zonas que nombra (de `tracks\zones` de VIrage). Después, desde `source` y con HNTR cerrado:
+
+```powershell
+$corta = 'D:\bench\hntr-corta.toml'
+./scripts/medir-virage.ps1 -HntrDir C:\Games\HNTR -Virage D:\virage\virage.exe -OutDir D:\bench -Pasadas @('base-1|virage-reference|', "base-2|$corta|", "al-1|$corta|anti_lag_2=true")
+```
+
+Reglas:
+
+- Cada pasada es `nombre|recorrido|clave=valor;clave=valor`, con claves de `[graphics]` de `lmb.toml`. Sin claves: Anti-Lag 2 y Ray Regeneration apagados, FSR Calidad y ×2.
+- El guion espera **5 minutos sin tocar teclado ni ratón** y a que HNTR esté cerrado. No toques el PC mientras mide; sin compilaciones, juegos ni programas pesados.
+- Ajustes y partidas aparte: usa una copia de `lmb.toml` y su propia carpeta de datos; no modifica los del usuario.
+- Borra las variables `LARP_*` heredadas, así que no sirve para comparar interruptores que solo son variables.
+- Tres pasadas de la base y al menos dos de cada opción, alternadas.
 
 **Qué números valen:**
 
 - FPS medios y 1 % más lento **reales**: VIrage cuenta los cuadros del motor, sin los generados. Los FPS con generación se anotan aparte y nunca cuentan para el objetivo.
 - Una pasada sola no demuestra diferencias de 1 o 2 FPS.
-- No valen las pasadas incompletas, con el juego sin el foco o con ajustes distintos de los previstos. Comprueba el registro (escalador, opciones activas).
+- El guion da por no válida una pasada incompleta, con carga ajena, sin foco, con entrada del usuario o con opciones distintas de las pedidas, y la repite una vez. No uses las no válidas.
 - Moviendo solo la cámara no se mide conducir, menús ni combate.
 
 **Cómo anotar:** fecha, commit, controlador, ajustes, variables, recorrido, número de pasadas, y media y 1 % más lento por zona. Marca lo provisional. Las tablas publicadas están en el [README](../README.md#rendimiento); las carpetas de las pasadas no se suben.

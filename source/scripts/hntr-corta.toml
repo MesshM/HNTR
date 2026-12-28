@@ -1,0 +1,15 @@
+# Recorrido corto para medir-virage.ps1: ciudad, costa y una casa, de dia y de noche, moviendo solo la camara.
+# VIrage busca las zonas en una subcarpeta "zones" junto a este archivo: copia alli las tres
+# de "tracks\zones" de VIrage 1.0.0 antes de usarlo.
+[override]
+motion = "camera"
+camera_nudge_s = 25
+
+[[include]]
+track = "zones/vice-city-downtown-1"
+
+[[include]]
+track = "zones/atlantic-coast"
+
+[[include]]
+track = "zones/jason-house"

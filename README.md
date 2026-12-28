@@ -64,82 +64,119 @@ Si cambias HDR, usa **Sistema → Volver a preparar** para rehacer los shaders.
 
 | | |
 |---|---|
-| Gráfica | Radeon RX 9060 XT 16 GB (RDNA 4), controlador 32.0.32031.5009 |
-| Procesador | Ryzen 7 5700X (Zen 3, 8 núcleos, 16 hilos) |
-| Memoria | 64 GB |
-| Sistema | Windows 11 de 64 bits |
-| Pantalla | 2560×1440, HDR |
-| Perfil | Series X |
-| Imagen | FSR en Calidad, generación de cuadros FSR ×2, sin límite de FPS |
-| Efectos | Desenfoque de movimiento y viñetas desactivados |
+| Versión | HNTR 1.1.0 (`6de3099`) |
+| Gráfica | AMD Radeon RX 9060 XT 16 GB, controlador 32.0.32031.5009 (Adrenalin 26.12.1) |
+| Procesador | AMD Ryzen 7 5700X (8 núcleos, 16 hilos) |
+| Memoria | 64 GiB |
+| Sistema | Windows 11 Pro 25H2, compilación 26200.10251; plan de energía «Ultimate Performance» |
+| Juego | Compilación 1.0.2.1, perfil `series-x` |
+| Pantalla | 2560×1440, HDR, pantalla completa, sin VSync ni límite de FPS en HNTR |
+| Escalado y generación (base) | FSR Calidad (1712×960), generación de cuadros FSR ×2 |
+| Opciones (base) | Anti-Lag 2 y Ray Regeneration apagados, sin desenfoque de movimiento ni viñeta, contador simple |
+| Trazado de rayos del juego | Reflejos `Low`, iluminación global `Medium`, sombras de rayos `Low`, BVH `High` |
+| Otros ajustes del juego | Iluminación `Medium`; sombras, texturas y pelo `High`; agua y volumétricos `Custom` |
 
 ## Rendimiento
 
-Todos los números son **FPS reales**: no cuentan los cuadros generados.
+Medido el 28-12-2026 con HNTR 1.1.0. Los **FPS reales** son los cuadros que dibuja el motor del juego. Los **FPS mostrados** incluyen los generados. El objetivo del proyecto son **35 FPS reales estables**.
 
-El objetivo del proyecto son **35 FPS reales estables**. Con los datos de abajo, la media lo supera en las tres zonas, pero los momentos más lentos quedan por debajo en la ciudad y conduciendo rápido.
+En cada casilla está la media de las pasadas y, entre paréntesis, el mínimo y el máximo.
 
-> **Cifras provisionales** del 27-12-2026. Cada dato de las zonas sale de **una sola pasada**: diferencias de 1 o 2 FPS no significan nada.
+### Qué dicen las cifras
 
-### Por zona (1.1.0, todo lo opcional apagado, 1 pasada)
+- **La media supera los 35 FPS reales. El 1 % más lento no llega** en la ciudad (33,0) ni en los recorridos rápidos (28,8 a 150 km/h y 27,6 a 220 km/h).
+- **Ray Regeneration cuesta un 17 %** de FPS reales. La cifra incluye trazar los reflejos opacos a resolución completa, que se activa con ella.
+- **La generación ×2 baja los FPS reales:** 48,5 sin ella y 43,6 con ella. La medida sin generación es de una sola pasada.
+- **Anti-Lag 2 cuesta un 1 %** de FPS reales. Su 1 % más lento sale algo mejor (35,0 frente a 34,2), una diferencia pequeña. **Su latencia no se ha medido.**
+- **FSR Equilibrado da un 7 % más y Rendimiento un 13 % más** que Calidad. La calidad de imagen no se ha comparado.
 
-| Zona | Media | 1 % más lento |
-|---|---|---|
-| Ciudad | 41,9 | 33,3 |
-| Costa | 45,2 | 38,3 |
-| Interior de una casa | 44,0 | 35,0 |
+### Resumen por opción (recorrido corto)
 
-### Cámara a gran velocidad (2 pasadas)
+Ciudad, costa y casa juntas.
 
-Medido en una versión anterior a la 1.1.0 (`ddb6c60`), con Anti-Lag 2, `LARP_FG_REAL_AHEAD=1` y `LARP_LIGHTING_3WAY_SYNC=past46` activos a la vez.
+| Configuración | Pasadas | FPS reales | Frente a la base | 1 % más lento | p99 (ms) | FPS mostrados | Memoria de vídeo, pico (MiB) |
+|---|---|---|---|---|---|---|---|
+| Base (Calidad, ×2) | 3 | 43,6 (43,6–43,7) | — | 34,2 (33,9–34,4) | 28,0 (27,9–28,2) | 87,3 (87,2–87,3) | 9390 |
+| Anti-Lag 2 | 2 | 43,2 (43,2–43,2) | −1,0 % | 35,0 (34,9–35,1) | 27,6 (27,5–27,7) | 86,4 (86,3–86,5) | 9358 |
+| Ray Regeneration | 2 | 36,1 (36,1–36,2) | −17,2 % | 27,6 (27,5–27,7) | 34,6 (34,4–34,8) | 72,2 (72,1–72,4) | 9715 |
+| FSR Equilibrado | 2 | 46,7 (46,6–46,9) | +7,1 % | 37,0 (36,3–37,6) | 25,9 (25,5–26,3) | 93,5 (93,3–93,7) | 9143 |
+| FSR Rendimiento | 2 | 49,3 (49,2–49,3) | +12,9 % | 39,8 (39,3–40,3) | 24,2 (24,0–24,4) | 98,5 (98,5–98,6) | 8898 |
+| Sin generación de cuadros | 1 | 48,5 | +11,2 % | 37,8 | 25,0 | 48,5 | 9117 |
 
-| Recorrido | Media (cada pasada) | 1 % más lento (cada pasada) |
-|---|---|---|
-| 150 km/h | 38,1 y 38,1 | 27,2 y 26,5 |
-| 220 km/h | 37,7 y 37,5 | 25,1 y 25,6 |
+### Recorrido oficial por zona (base, 2 pasadas)
 
-### Comparación por opción (1 pasada)
+Recorrido `virage-reference` de VIrage.
 
-Cada celda es «media / 1 % más lento». Compara cada fila solo con la base de su misma tabla.
+| Zona | FPS reales | 1 % más lento | p99 (ms) | Peor cuadro (ms) | FPS mostrados | Memoria de vídeo, pico (MiB) |
+|---|---|---|---|---|---|---|
+| Carretera de los cayos | 51,5 (51,3–51,6) | 44,6 (44,3–44,9) | 21,9 (21,8–21,9) | 25,1 | 103,0 (102,7–103,3) | 8250 |
+| Ciudad | 41,8 (41,6–42,1) | 33,0 (32,9–33,1) | 29,1 (28,7–29,5) | 33,8 | 83,6 (83,1–84,1) | 9358 |
+| Costa | 45,4 (45,4–45,5) | 38,2 (37,9–38,4) | 25,1 (25,1–25,1) | 32,8 | 90,9 (90,7–91,0) | 9508 |
+| Carretera del puerto | 43,8 (43,8–43,9) | 38,7 (38,6–38,7) | 25,4 (25,3–25,4) | 29,2 | 87,6 (87,5–87,8) | 8784 |
+| Interior de una casa | 44,0 (43,9–44,0) | 35,3 (34,9–35,7) | 27,5 (27,4–27,5) | 32,8 | 87,9 (87,9–88,0) | 9321 |
+| Rápido, 150 km/h | 39,0 (39,0–39,1) | 28,8 (28,6–29,0) | 33,3 (32,9–33,7) | 45,7 | 78,1 (77,9–78,2) | 9936 |
+| Rápido, 220 km/h | 38,7 (38,7–38,7) | 27,6 (27,2–27,9) | 34,1 (33,8–34,3) | 59,0 | 77,4 (77,4–77,4) | 9786 |
+| **Total** | 41,8 (41,8–41,8) | 29,2 (29,0–29,5) | 32,5 (32,3–32,8) | 59,0 | 83,6 (83,5–83,7) | 9936 |
 
-Versión `ddb6c60` (anterior a la 1.1.0):
+### Comparación por zona (recorrido corto)
 
-| Opción | Ciudad | Costa | Casa |
-|---|---|---|---|
-| Base, todo apagado | 41,5 / 33,4 | 45,1 / 37,5 | 44,1 / 35,0 |
-| Anti-Lag 2 | 40,9 / 34,0 | 44,6 / 37,3 | 43,2 / 34,7 |
-| `LARP_FG_REAL_AHEAD=1` | 41,9 / 32,8 | 45,5 / 38,8 | 44,0 / 34,5 |
-| `LARP_LIGHTING_3WAY_SYNC=past46` | 41,5 / 32,8 | 45,2 / 38,3 | 43,9 / 35,1 |
+FPS reales:
 
-Versión 1.1.0:
+| Configuración | Pasadas | Ciudad | Costa | Casa |
+|---|---|---|---|---|
+| Base (Calidad) | 3 | 41,7 (41,6–41,7) | 45,4 (45,2–45,5) | 43,9 (43,8–44,0) |
+| Anti-Lag 2 | 2 | 41,2 (41,0–41,3) | 45,0 (45,0–45,1) | 43,5 (43,4–43,6) |
+| Ray Regeneration | 2 | 34,1 (34,1–34,1) | 38,0 (37,9–38,1) | 36,3 (36,3–36,4) |
+| FSR Equilibrado | 2 | 44,4 (44,3–44,5) | 48,5 (48,5–48,5) | 47,5 (47,3–47,8) |
+| FSR Rendimiento | 2 | 46,0 (46,0–46,1) | 51,4 (51,4–51,4) | 50,6 (50,6–50,7) |
+| Sin generación | 1 | 45,8 | 50,9 | 49,0 |
 
-| Opción | Ciudad | Costa | Casa |
-|---|---|---|---|
-| Base, todo lo opcional apagado | 41,9 / 33,3 | 45,2 / 38,3 | 44,0 / 35,0 |
-| Ray Regeneration | 34,2 / 26,2 | 38,0 / 32,8 | 36,3 / 29,3 |
-| `LARP_LIGHTING_OWN_VIEW=1` | 41,6 / 33,0 | 45,4 / 38,3 | 44,0 / 35,6 |
-| `LARP_WATER_GLASS=1` | 41,8 / 33,7 | 45,5 / 38,6 | 44,1 / 35,4 |
+1 % más lento, en FPS reales:
 
-**Modos de FSR** (Calidad, Equilibrado, Rendimiento): sin comparar. Solo se ha medido Calidad.
+| Configuración | Pasadas | Ciudad | Costa | Casa |
+|---|---|---|---|---|
+| Base (Calidad) | 3 | 33,0 (32,6–33,5) | 38,4 (38,4–38,6) | 35,2 (34,3–35,7) |
+| Anti-Lag 2 | 2 | 34,1 (34,0–34,3) | 38,7 (38,4–39,0) | 35,3 (35,3–35,4) |
+| Ray Regeneration | 2 | 26,5 (26,5–26,5) | 32,8 (32,6–33,0) | 29,4 (29,3–29,5) |
+| FSR Equilibrado | 2 | 35,8 (35,0–36,5) | 41,1 (41,0–41,3) | 38,0 (37,9–38,1) |
+| FSR Rendimiento | 2 | 38,6 (37,9–39,3) | 43,7 (43,6–43,8) | 40,7 (40,3–41,1) |
+| Sin generación | 1 | 36,5 | 42,0 | 37,6 |
+
+FPS mostrados:
+
+| Configuración | Pasadas | Ciudad | Costa | Casa |
+|---|---|---|---|---|
+| Base (Calidad) | 3 | 83,3 (83,2–83,5) | 90,8 (90,5–91,0) | 87,9 (87,7–88,1) |
+| Anti-Lag 2 | 2 | 82,3 (82,0–82,6) | 90,1 (89,9–90,2) | 87,0 (86,9–87,1) |
+| Ray Regeneration | 2 | 68,2 (68,1–68,2) | 76,0 (75,7–76,2) | 72,7 (72,5–72,9) |
+| FSR Equilibrado | 2 | 88,8 (88,6–89,0) | 97,0 (96,9–97,0) | 95,1 (94,6–95,5) |
+| FSR Rendimiento | 2 | 92,1 (92,0–92,1) | 102,8 (102,8–102,9) | 101,3 (101,3–101,4) |
+| Sin generación | 1 | 45,8 | 50,9 | 49,0 |
+
+Otras opciones (`LARP_FG_REAL_AHEAD`, `LARP_LIGHTING_OWN_VIEW` y `LARP_WATER_GLASS`) solo tienen una pasada cada una, del 27-12-2026, sin diferencias que se puedan dar por ciertas.
 
 ### Cómo se midió
 
-- [VIrage 1.0.0](https://github.com/VIrage-bench/VIrage/releases/tag/v1.0.0): partida nueva y cámara automática por recorridos fijos, de día y de noche.
-- VIrage cuenta los cuadros que entrega el motor del juego, antes de la generación.
-- «1 % más lento» es la media, en FPS, del 1 % de cuadros que más tardaron.
-- Datos y ajustes aparte de los del usuario.
-- **No mide** conducir a mano, menús, combate, un vehículo propio ni suelo mojado.
+- [VIrage 1.0.0](https://github.com/VIrage-bench/VIrage/releases/tag/v1.0.0) con el guion [medir-virage.ps1](source/scripts/medir-virage.ps1): cada pasada es un proceso y una partida nuevos, con cámara automática, clima soleado y de 12:00 a 22:00.
+- Con otros programas abiertos en segundo plano; carga ajena media por debajo del 5 % de CPU. Sin teclado ni ratón y con el juego siempre en primer plano.
+- Se descartaron dos pasadas del recorrido oficial por carga ajena.
+- **1 % más lento:** media, en FPS, del 1 % de cuadros más largos. **p99:** el 99 % de los cuadros tardó ese tiempo o menos.
+- **FPS mostrados:** presentaciones que cuenta Windows. No miden lo que llega a la pantalla.
+- **Total:** se calcula juntando los cuadros de todas las zonas, no promediando filas.
+- La primera zona de cada pasada empieza con las cachés en frío, tras 5 s de calentamiento que no cuentan.
+- **No cubre** conducir a mano, andar, menús, mapa, misiones, combate, lluvia, cargar o guardar, sesiones largas, latencia ni calidad de imagen.
 
 ## Qué está probado y qué no
 
 | Probado en el juego | Sin probar |
 |---|---|
 | Arrancar desde el lanzador y salir (1.1.0) | Guardar y cargar en la 1.1.0, cuyo código de guardado cambió |
-| Recorridos de cámara en ciudad, costa e interior | Conducir a mano, mapa, menús, F10 y Alt+Intro |
-| Cargar partida, mapa y subir a vehículos (versión anterior, `ddb6c60`) | Sesión larga con las protecciones de la 1.1.0 |
-| 23 minutos seguidos sin errores (`ddb6c60`) | Restaurar una copia e instalar un mod desde el lanzador |
+| Recorridos automáticos de VIrage (1.1.0) | Conducir a mano, mapa, menús, F10 y Alt+Intro |
+| Cargar partida, mapa y subir a vehículos (antes de la 1.1.0) | Sesión larga con las protecciones de la 1.1.0 |
+| 23 minutos seguidos sin errores (antes de la 1.1.0) | Restaurar una copia e instalar un mod desde el lanzador |
 | Encender y apagar Anti-Lag 2 y Ray Regeneration en el lanzador | Pausa larga, `LARP_SCRIPT_RATE` y el efecto de `LARP_WATER_GLASS` |
-| | Cuánto reduce la latencia Anti-Lag 2 |
+| FPS con FSR Calidad, Equilibrado y Rendimiento | Cuánto reduce la latencia Anti-Lag 2 |
+| FPS con Anti-Lag 2, Ray Regeneration y sin generación | Calidad de imagen de los modos de FSR |
 | | Cualquier gráfica que no sea la RX 9060 XT |
 
 Las protecciones contra cierres no se pueden dar por comprobadas hasta que se produzca la situación que evitan.
@@ -149,19 +186,20 @@ Las protecciones contra cierres no se pueden dar por comprobadas hasta que se pr
 | Función | De fábrica | Estado |
 |---|---|---|
 | Modo nativo (conversión y preparación previa) | Activado | En uso |
-| Escalado y generación de cuadros FSR | Se elige en el lanzador | Probado en Calidad y ×2 |
+| Escalado FSR: Calidad, Equilibrado y Rendimiento | Se elige en el lanzador | Medidos; imagen sin comparar |
+| Generación de cuadros FSR | Se elige en el lanzador | Medida en ×2 y apagada |
 | XeSS y DittoSR como escaladores | Se eligen en el lanzador | Sin medir |
 | Contador de FPS (F9) | Se elige | En uso |
 | Protecciones contra cierres | Activado | Ver [estabilidad](source/docs/hntr-estabilidad.md) |
 | Corrección de cuadros oscuros al sol | Activado | No tiene interruptor |
 | Luz en varios hilos sincronizada (`LARP_LIGHTING_3WAY_SYNC`) | Activado (`past46`) | Probado |
 | Volcado pequeño tras un cierre (`LARP_CRASH_MINIDUMP`) | Activado | Se queda en tu equipo |
-| Anti-Lag 2 | Apagado | Sin errores en pruebas; latencia sin medir |
-| Cuadros reales en cola (`LARP_FG_REAL_AHEAD`) | Apagado | Probado sin errores, sin mejora demostrada |
+| Anti-Lag 2 | Apagado | Cuesta un 1 % de FPS reales; latencia sin medir |
+| Cuadros reales en cola (`LARP_FG_REAL_AHEAD`) | Apagado | Sin errores, sin mejora demostrada |
 | Luz con vista propia (`LARP_LIGHTING_OWN_VIEW`) | Apagado | Sin diferencias a la vista |
 | Cristal bajo el agua (`LARP_WATER_GLASS`) | Apagado | Efecto sin ver |
 | Guiones a 60 FPS sin límite (`LARP_SCRIPT_RATE`) | Apagado | Sin probar |
-| FSR Ray Regeneration | Apagado | **Experimental**, con fallo de imagen |
+| FSR Ray Regeneration | Apagado | **Experimental**: fallo de imagen y 17 % menos de FPS reales |
 | Path tracing | No existe | En estudio |
 
 ## Ajustes y teclas
@@ -208,9 +246,9 @@ Todo está dentro de la carpeta de HNTR. Se puede mover entera.
 
 ## Defectos conocidos
 
-- **Ray Regeneration estropea un reflejo:** en un cristal que hace de espejo, de día, la ventana reflejada sale apagada, violeta y con bordes rotos. Se repite siempre. Cuesta además entre 4 y 5,4 ms por cuadro.
-- **Los momentos lentos no llegan a 35 FPS** en la ciudad (33) ni conduciendo rápido (25 a 27).
-- **Tirones a gran velocidad:** en una prueba larga a 220 km/h hubo seis, de 50 a 67 ms. No se sabe si son nuevos.
+- **Ray Regeneration estropea un reflejo:** en un cristal que hace de espejo, de día, la ventana reflejada sale apagada, violeta y con bordes rotos. Se repite siempre. Cuesta además un 17 % de FPS reales (de 43,6 a 36,1).
+- **El 1 % más lento no llega a 35 FPS reales** en la ciudad (33) ni en los recorridos rápidos (28 a 29).
+- **Tirones a gran velocidad:** en el recorrido a 220 km/h el peor cuadro llegó a 59 ms, frente a 25 a 46 ms en el resto.
 - **`bindings.ini` no se aplica.**
 - **El contador pasó de simple a completo** dos veces sin intención aparente. Sin confirmar si fue una pulsación de F9.
 - **Una protección de guiones evita el cierre, pero no asegura que la misión termine.** Si se queda parada, carga una partida anterior.
@@ -225,7 +263,7 @@ Todo está dentro de la carpeta de HNTR. Se puede mover entera.
 | La imagen se ve mal después de cambiar HDR | **Sistema → Volver a preparar** |
 | El juego se cierra | Mira **Sistema → Último registro**, `larp-startup.log` y `data\<título>\crashes.log` |
 | Se cierra después de instalar un mod | Desactívalo en **Mods** y, si hace falta, restaura la copia en **Partidas** |
-| Van pocos FPS | Apaga Ray Regeneration y prueba un modo de FSR de más rendimiento |
+| Van pocos FPS reales | Apaga Ray Regeneration (de 36,1 a 43,6 en las pruebas). FSR Equilibrado da un 7 % más que Calidad y Rendimiento un 13 % más |
 | Cristales negros vistos desde debajo del agua | `LARP_WATER_GLASS = "1"` |
 | Ray Regeneration no hace nada | Falta su DLL en `bin\fsr` o no es la versión 1.2.x. El registro dice el motivo |
 
@@ -237,7 +275,7 @@ Antes de compartir `crash.dmp` o un registro, revísalo: puede contener datos de
 
 **¿Funciona en NVIDIA, Intel o Linux?** No es un objetivo y no se ha probado. HNTR es solo para AMD en Windows 11.
 
-**¿Los FPS del contador con generación son los de las tablas?** No. Las tablas solo cuentan cuadros reales.
+**¿Qué FPS de las tablas son los que dibuja el juego?** Los «reales». Los «mostrados» incluyen los cuadros generados.
 
 **¿Puedo mover la carpeta?** Sí. Los datos van con ella.
 
