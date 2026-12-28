@@ -6,7 +6,15 @@ Motor de compatibilidad y lanzador para jugar en **Windows 11 con Ryzen y Radeon
 
 > **No incluye ningún archivo de juego.** Tienes que aportar tu propia copia legal.
 
-## Qué trae la 1.0
+## Novedades de la 1.1
+
+- **Más estable.** Protecciones contra cierres conocidos del juego: al arrancar, en zonas llenas, tras pausas largas y en algunas misiones. Vienen de Suspect y de los proyectos que cita.
+- **Partidas más seguras.** El guardado espera si otro programa tiene abierta la carpeta, y las copias no incluyen guardados a medio escribir. Antes de jugar con mods se hace una copia obligatoria.
+- **Luz.** Corrige una carrera entre hilos que podía dar bloques o luz errónea, y los cuadros oscuros al sol.
+- **Anti-Lag 2** (apagado): menos retraso entre el mando y la pantalla. Se cambia con F10 o en el lanzador.
+- **FSR Ray Regeneration** (experimental, apagado): la IA de AMD filtra los reflejos. Baja los FPS y algún reflejo en cristal puede verse mal. Necesita una DLL más; está en [su documento](source/docs/hntr-fsr-y-ray-regeneration.md).
+
+## Qué trae desde la 1.0
 
 - **Modo nativo.** Convierte el juego una sola vez y prepara de antemano los shaders y las texturas para tu gráfica.
 - **Solo AMD.** Escalado y generación de cuadros con FSR; también XeSS y DittoSR como escaladores.
@@ -69,7 +77,7 @@ Estos componentes no están en el repositorio y deben estar ya en la carpeta de 
 
 ## Próximos pasos
 
-Anti-Lag 2, ritmo de cuadros, optimización guiada por perfil y FSR Ray Regeneration. Todo está en el [plan de mejoras](source/docs/hntr-plan-mejoras.md).
+Optimización guiada por perfil, menos tirones y arreglar los reflejos de Ray Regeneration. Todo está en el [plan de mejoras](source/docs/hntr-plan-mejoras.md).
 
 ## Créditos y licencia
 

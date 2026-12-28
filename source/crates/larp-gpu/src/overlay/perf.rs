@@ -18,7 +18,7 @@ use larp_overlay::perf::{Full, Pipelines};
 use larp_overlay::{PerfView, Pool, Vram};
 
 /// La versión de HNTR que enseña el contador; igual que la del lanzador.
-const HNTR_VERSION: &str = "1.0.0";
+const HNTR_VERSION: &str = "1.1.0";
 
 mod system;
 
