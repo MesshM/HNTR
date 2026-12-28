@@ -6,6 +6,7 @@ mod entity_components;
 mod event_pool;
 mod instance_list;
 mod interior_bounds;
+mod page_transitions;
 mod title_code;
 mod vehicle_lod_distances;
 
@@ -25,4 +26,5 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     vehicle_lod_distances::install(blake3_hex, base);
     interior_bounds::install(blake3_hex, base);
     entity_components::install(blake3_hex, base);
+    page_transitions::install(blake3_hex, base);
 }
