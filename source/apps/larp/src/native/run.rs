@@ -250,6 +250,7 @@ fn observe_frames(trace_jobs: bool) {
     fn on_present<const TRACE_JOBS: bool>(interval: u32, draws: u64) {
         larp_hle::settings::inbox::poll_present();
         larp_gpu::qa_remote::set_inbox_seq(larp_hle::settings::inbox::last_inbox_seq());
+        crate::guards::frame();
         if TRACE_JOBS {
             crate::tupdate_trace::frame(interval, draws);
         } else {
@@ -415,9 +416,10 @@ pub fn run(
     tracing::info!("larp: Windows bound {} HAL imports and the runtime registered 49 platform slots", 207 + extras + http_slots + bink_slots);
     #[cfg(windows)]
     let _display_awake = KeepDisplayAwake::begin();
-    // Reserve a virtual-only cushion below 4 GiB before the host D3D12 device
-    // (e.g. AMD `amdxc64.dll`) is created, so the title's 32-bit descriptor
-    // heap reservation always fits.
+    // The virtual-only cushion below 4 GiB, so the title's 32-bit descriptor
+    // heap reservation always fits. `direct` asked for it before any mod could
+    // cut the low addresses up; asked again before the host D3D12 device
+    // (`amdxc64.dll`) is created, which does nothing when that one got it.
     larp_hle::modules::xmem::reserve_low4g_cushion();
     // Release DualSense adaptive triggers and stop pad rumble if `run` returns
     // normally or unwinds after startup.
@@ -527,6 +529,8 @@ pub fn run(
     crate::phone_exposure::install(&rva_hash_hex, image.base());
     crate::frustum::install(&rva_hash_hex, image.base());
     crate::loading_guard::install(image.base());
+    // SAFETY: the validated title image, before any title code runs.
+    unsafe { crate::guards::install(&rva_hash_hex, image.base()) };
     observe_frames(trace_jobs);
     larp_hle::modules::lifecycle::log_at_exit(larp_hle::hal_bridge::log_exit_summary);
     larp_hle::modules::lifecycle::log_at_exit(crate::subrender::log_a2_first_exit_summary);

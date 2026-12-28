@@ -49,6 +49,10 @@ pub unsafe extern "system" fn nvi_runtime_init_v1(args: *const NviDirectInitArgs
     {
         return E_INVALIDARG;
     }
+    // This program started again only to write the crash dump of the one that crashed.
+    if let Some(code) = larp_loader::crash_dump_for_another(std::env::args_os().skip(1)) {
+        std::process::exit(code);
+    }
     let args = unsafe { &*args };
     if args.image_base.is_null() || args.hal_module.is_null() || args.image_size < 4096
         || args.exe_path.is_null() || !(1..32768).contains(&args.exe_path_len)
@@ -101,6 +105,8 @@ fn initialize(args: &NviDirectInitArgsV1, exe: &Path, title_args: &[String]) -> 
     set_default("LARP_REBAR_UPLOADED", "1");
     configure_directstorage(exe_dir);
     crate::initialize_process();
+    // Before mods and the driver can cut the addresses below 4 GiB up.
+    larp_hle::modules::xmem::reserve_low4g_cushion();
     let game_dir = game_dir(exe_dir)?;
     configure_direct(exe_dir)?;
     larp_core::i18n::initialize(None);

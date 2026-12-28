@@ -1351,7 +1351,9 @@ impl HostHeap {
         // written past the title's slots above).
         let started = std::time::Instant::now();
         if let Err(e) = h.fill_null(kind, null_fill_count(sampler, count, size)) {
-            tracing::warn!(error = %e, "host descriptor heap: its slots not made null");
+            // Without it a slot never written is undefined: no heap, and its making is tried again.
+            tracing::warn!(error = %e, "host descriptor heap: its slots not made null, not used");
+            return None;
         }
         tracing::debug!(ms = started.elapsed().as_millis(), "host descriptor heap: its slots made null");
         if !sampler {
@@ -9351,6 +9353,7 @@ mod paging_retry_tests {
             memory: Some(memory),
             host: Default::default(),
             pending: Default::default(),
+            failed: Default::default(),
         });
         assert!(heap.host().is_some());
         heap

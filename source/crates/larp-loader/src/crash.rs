@@ -6,7 +6,7 @@
 //! first-chance, since a handler may still take them (ntdll's loader does
 //! with its own probes). What nobody handles, of any kind (an uncaught C++
 //! exception too), is reported from the unhandled-exception filter
-//! (`report_unhandled`, which the runtime calls ahead of the title's own)
+//! (`crash_exit::end_unhandled`, which the runtime calls with the title's own)
 //! and appended to the crash log, with the title's last debug output, which
 //! often states the reason. Panics of ours go to the crash log too.
 
@@ -26,8 +26,8 @@ use windows_sys::Win32::System::LibraryLoader::{
 };
 use windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits;
 
-const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
-const EXCEPTION_CONTINUE_EXECUTION: i32 = -1;
+pub(crate) const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
+pub(crate) const EXCEPTION_CONTINUE_EXECUTION: i32 = -1;
 /// Frames listed per report.
 pub(crate) const MAX_FRAMES: usize = 40;
 
@@ -65,10 +65,18 @@ fn append_to_log(text: &str) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let opened = std::fs::OpenOptions::new().create(true).append(true).open(file);
-    if let Ok(mut f) = opened {
+    if let Ok(mut f) = open_log(file) {
         let _ = write!(f, "unix time {now}, process {}\n{text}\n", std::process::id());
     }
+}
+
+fn open_log(file: &std::path::Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new().create(true).append(true).open(file)
+}
+
+/// The crash log, open to append to; none before [`log_crashes_to`].
+pub(crate) fn crash_log() -> Option<std::fs::File> {
+    LOG.get().and_then(|file| open_log(file).ok())
 }
 
 /// The title's last lines of debug output, kept for crash reports.
@@ -101,14 +109,13 @@ fn title_output() -> String {
 pub fn report_crashes() {
     unsafe extern "system" fn filter(info: *const EXCEPTION_POINTERS) -> i32 {
         // SAFETY: the system passes the exception being dispatched.
-        unsafe { report_unhandled(info) };
-        larp_core::logging::flush(std::time::Duration::from_secs(2));
-        EXCEPTION_CONTINUE_SEARCH
+        unsafe { crate::crash_exit::end_unhandled(info, None) }
     }
     crate::console_insn::configure();
+    crate::crash_exit::start();
     // SAFETY: registers handlers that only read the exception they are
     // given; the title's own filter, once it sets one, takes the place of
-    // ours and calls `report_unhandled` first.
+    // ours and goes through `crash_exit::end_unhandled` too.
     unsafe {
         AddVectoredExceptionHandler(0, Some(handler));
         SetUnhandledExceptionFilter(Some(filter));
@@ -412,6 +419,14 @@ unsafe extern "system" fn handler(info: *mut EXCEPTION_POINTERS) -> i32 {
             return r;
         }
     }
+    // SAFETY: both non-null, checked above; the context is the faulting thread's.
+    let (fault, ctx) = unsafe { (&*pointers.ExceptionRecord, &mut *pointers.ContextRecord) };
+    if crate::script_guard::recover(fault, ctx)
+        || crate::script_null::recover(fault, ctx)
+        || crate::pool_wait::recover(fault, ctx)
+    {
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
     // SAFETY: the system passes valid exception pointers.
     if unsafe { emulate_amd_only(info) } {
         return -1; // EXCEPTION_CONTINUE_EXECUTION
@@ -478,6 +493,16 @@ pub(crate) fn default_on(value: Option<&str>) -> bool {
 pub unsafe fn report_unhandled(info: *const EXCEPTION_POINTERS) {
     // SAFETY: forwarded from the caller.
     unsafe { report("unhandled exception", info, true) };
+    // Last, with the report already in the file: the dump starts a thread and can fail.
+    let Some(log) = LOG.get() else { return };
+    // SAFETY: forwarded from the caller.
+    if let Some(dumped) = unsafe { crate::minidump::for_unhandled(log, info) } {
+        use std::io::Write;
+        eprintln!("{dumped}");
+        if let Ok(mut f) = open_log(log) {
+            let _ = writeln!(f, "{dumped}");
+        }
+    }
 }
 
 /// The bytes at `at` as hex, as many as the longest x86 instruction (15),
@@ -671,6 +696,9 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
     ));
     for (i, pc) in unwind(*context).into_iter().enumerate() {
         line(format!("  #{i:<2} {}", locate(pc as usize)));
+    }
+    if let Some(done) = crate::script_guard::counts().filter(crate::script_guard::Counts::any) {
+        line(format!("  {done}"));
     }
     // A breakpoint is a title assertion. One of them fires on a pointer
     // read from the thread's static block (the texture-request job's lists

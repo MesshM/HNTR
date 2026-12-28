@@ -38,6 +38,7 @@ fn views() -> Registered {
         memory: Some(memory),
         host: Default::default(),
         pending: Default::default(),
+        failed: Default::default(),
     })
 }
 

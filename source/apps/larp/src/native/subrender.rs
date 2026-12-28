@@ -2060,18 +2060,21 @@ pub(crate) enum ThreeWaySync {
     Full,
 }
 
+/// `LARP_LIGHTING_3WAY_SYNC` (default `past46`; `none` waits for nothing): how far Part A2 is
+/// before Part C goes on. A2 reads `0x8d422a0` and `0x8d422b0` (from `0x15b57f2`, before marker
+/// `0x47`) and Part C writes them (from `0x15b64ff`): in the title the read always comes first.
+fn parse_3way_sync(raw: Option<&str>) -> ThreeWaySync {
+    match raw.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("none" | "0" | "off" | "false" | "no") => ThreeWaySync::None,
+        Some("past47" | "47") => ThreeWaySync::Past47,
+        Some("full" | "all") => ThreeWaySync::Full,
+        _ => ThreeWaySync::Past46,
+    }
+}
+
 pub(crate) fn lighting_3way_sync() -> ThreeWaySync {
     static MODE: OnceLock<ThreeWaySync> = OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("LARP_LIGHTING_3WAY_SYNC") {
-        Ok(val) => match val.trim().to_ascii_lowercase().as_str() {
-            "none" | "0" | "off" => ThreeWaySync::None,
-            "past46" | "46" => ThreeWaySync::Past46,
-            "past47" | "47" => ThreeWaySync::Past47,
-            "full" | "all" => ThreeWaySync::Full,
-            _ => ThreeWaySync::None,
-        },
-        Err(_) => ThreeWaySync::None,
-    })
+    *MODE.get_or_init(|| parse_3way_sync(std::env::var("LARP_LIGHTING_3WAY_SYNC").ok().as_deref()))
 }
 
 fn lighting_prof_enabled() -> bool {
@@ -2178,6 +2181,7 @@ pub(crate) static TITLE_TLS_INDEX: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static LIGHT_MARKER_TARGET: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static LIGHT_5120_TARGET: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static LIGHT_63B4_TARGET: AtomicUsize = AtomicUsize::new(0);
+static LIGHT_SET_VP_TARGET: AtomicUsize = AtomicUsize::new(0);
 
 // Lightweight optional profiler counters (`LARP_LIGHTING_PROF=1`)
 static LIGHT_PROF_FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -3713,6 +3717,69 @@ unsafe fn bind_static_cbv(base: usize, gctx: usize, id_rva: usize, cbv_rva: usiz
     }
 }
 
+/// The title's viewport object, `0x730` bytes long.
+const LIGHT_VIEWPORT_SIZE: usize = 0x730;
+#[repr(align(64))]
+struct LightViewport(std::cell::UnsafeCell<[u8; LIGHT_VIEWPORT_SIZE]>);
+
+// SAFETY: a frame has one part of each role, and one worker runs it.
+unsafe impl Sync for LightViewport {}
+
+/// A viewport for each part of the split lighting, by role (`LARP_LIGHTING_OWN_VIEW`).
+///
+/// The lighting phase has one, at `this + 0x780`, which every part's prologue installs in its
+/// thread's block (`+0x12b8`, `0x5003f75`). Part C puts matrices and jitter in it (`0x146d54c`
+/// and `0x146d4f5`, from `0x15b6c63`) while Part A2 sends what it holds to its context
+/// (`0x3598f94`, from `0x15b5728`), and A2 changes it too (`0x15b5a10`). In the title those run
+/// one after the other; in parts nothing orders them, and no wait could without undoing the
+/// split. VODKA #3051 (@uttogg), as Suspect 3.0.1 has it.
+static LIGHT_VIEWPORTS: [LightViewport; 4] =
+    [const { LightViewport(std::cell::UnsafeCell::new([0; LIGHT_VIEWPORT_SIZE])) }; 4];
+
+/// Called by `larp_light_vp`, in place of the call at `0x15b4b3a` that installs the
+/// phase's viewport `original`, in every part's prologue: fills the part's own from it and
+/// returns that, or 0 for a phase that is not split.
+extern "C" fn on_light_vp(original: usize) -> usize {
+    let role = TLS_LIGHT_ROLE.with(|c| c.get());
+    if original == 0 || !(1..=4).contains(&role) {
+        return 0;
+    }
+    let own = LIGHT_VIEWPORTS[usize::from(role - 1)].0.get().cast::<u8>();
+    // SAFETY: the title's object, which no part writes any more, and this role's own copy.
+    unsafe { std::ptr::copy_nonoverlapping(original as *const u8, own, LIGHT_VIEWPORT_SIZE) };
+    own as usize
+}
+
+/// `LARP_LIGHTING_OWN_VIEW` (off unless `1`/`true`/`on`/`yes`: it changes the light): gives each
+/// part of the split lighting its own viewport. Compares the prologue first and leaves it as it
+/// is if it differs.
+///
+/// # Safety
+/// `base` is the mapped title image, and no title code runs yet.
+pub(crate) unsafe fn install_own_views(base: usize) {
+    // lea rcx, [rbx + 0x780]; mov [rsp + 0x98], rcx; and the call of 0x5003ee0 behind it.
+    const PROLOGUE: (usize, [u8; 15]) =
+        (0x015B_4B2B, [0x48, 0x8D, 0x8B, 0x80, 0x07, 0x00, 0x00, 0x48, 0x89, 0x8C, 0x24, 0x98, 0x00, 0x00, 0x00]);
+    const CALL: (usize, [u8; 5]) = (0x015B_4B3A, [0xE8, 0xA1, 0xF3, 0xA4, 0x03]);
+    // (the same words turn it on as for `LARP_P11_SPLIT`)
+    if !parse_p11_split(std::env::var("LARP_LIGHTING_OWN_VIEW").ok().as_deref()) {
+        tracing::info!("lighting split: the parts share one viewport (LARP_LIGHTING_OWN_VIEW=1 gives each its own)");
+        return;
+    }
+    LIGHT_SET_VP_TARGET.store(base + 0x0500_3EE0, Ordering::Release);
+    // SAFETY: mapped code of the image, by the contract.
+    let prologue = unsafe { std::slice::from_raw_parts((base + PROLOGUE.0) as *const u8, PROLOGUE.1.len()) };
+    if prologue != PROLOGUE.1 {
+        tracing::warn!("lighting split: the parts share one viewport: not the code expected at title+{:#x}", PROLOGUE.0);
+        return;
+    }
+    // SAFETY: a direct call, whose bytes are compared; `larp_light_vp` goes on to the function it named.
+    match unsafe { larp_loader::call_site(base + CALL.0, &CALL.1, larp_light_vp as *const () as usize) } {
+        Ok(()) => tracing::info!("lighting split: each part has its own viewport (LARP_LIGHTING_OWN_VIEW)"),
+        Err(e) => tracing::warn!("lighting split: the parts share one viewport: {e}"),
+    }
+}
+
 /// Called by `larp_light_at_3f` (`0x15b4b71`). For Part A2 (`role == 4`),
 /// Part B (`role == 2`), or Part C (`role == 3`), binds the pure per-thread
 /// `gctx` deferred lighting globals and returns the target address. The out
@@ -3993,7 +4060,7 @@ pub(crate) extern "system" fn light_at_49b(a: usize, b: usize, c: usize, d: usiz
 
 /// Replaces `0x15b644a: call 0x369a50` (`Marker 0x4e`). In 2-way mode, Part B
 /// waits for `PART_A_DONE`; in 3-way mode, Part C syncs at `0x15b63b4` via
-/// `LARP_LIGHTING_3WAY_SYNC` (default `none`).
+/// `LARP_LIGHTING_3WAY_SYNC` ([`parse_3way_sync`]).
 pub(crate) extern "system" fn light_at_4e(ctx: usize, marker_id: u32) -> u64 {
     let role = TLS_LIGHT_ROLE.with(|c| c.get());
     if role == 2 || role == 3 {
@@ -4011,7 +4078,31 @@ pub(crate) extern "system" fn light_parity_marker(ctx: usize, marker_id: u32) ->
     orig(ctx, marker_id)
 }
 
+// In place of a call: its return address moves the title's saved viewport from [rsp + 0x98]
+// to [rsp + 0xa0]. The part's own goes there, for the later reloads, and to the setter,
+// which returns to the title itself.
+std::arch::global_asm!(
+    "
+    .globl larp_light_vp
+larp_light_vp:
+    push rcx
+    sub rsp, 0x20
+    call {on_vp}
+    add rsp, 0x20
+    pop rcx
+    test rax, rax
+    jz 1f
+    mov rcx, rax
+    mov [rsp + 0xa0], rax
+1:
+    jmp qword ptr [rip + {set_vp_target}]
+    ",
+    on_vp = sym on_light_vp,
+    set_vp_target = sym LIGHT_SET_VP_TARGET,
+);
+
 unsafe extern "C" {
+    fn larp_light_vp();
     pub(crate) fn larp_light_at_3f();
     pub(crate) fn larp_light_at_5120();
     pub(crate) fn larp_light_at_49();
@@ -5424,6 +5515,87 @@ mod tests {
         heard.recv_timeout(late).expect("no wait in 2-way");
         thread.join().unwrap();
         light_sync_release_all();
+    }
+
+    #[test]
+    fn part_c_waits_for_marker_47_unless_told_otherwise() {
+        for value in [None, Some(""), Some("past46"), Some(" 46 "), Some("typo")] {
+            assert_eq!(parse_3way_sync(value), ThreeWaySync::Past46, "{value:?}");
+        }
+        for value in ["none", "0", "OFF"] {
+            assert_eq!(parse_3way_sync(Some(value)), ThreeWaySync::None, "{value}");
+        }
+        assert_eq!(parse_3way_sync(Some("past47")), ThreeWaySync::Past47);
+        assert_eq!(parse_3way_sync(Some("full")), ThreeWaySync::Full);
+    }
+
+    // Stands in for the lighting's prologue around the call: the viewport in rcx, its copy at
+    // [rsp + 0x98], read back after the call.
+    std::arch::global_asm!(
+        "
+        .globl larp_test_site_vp
+    larp_test_site_vp:
+        push rbx
+        sub rsp, 0xa0
+        mov rbx, rdx
+        mov [rsp + 0x98], rcx
+        call larp_light_vp
+        mov rdx, [rsp + 0x98]
+        mov [rbx], rdx
+        add rsp, 0xa0
+        pop rbx
+        ret
+        "
+    );
+
+    unsafe extern "C" {
+        fn larp_test_site_vp(original: usize, saved: *mut usize) -> usize;
+    }
+
+    #[test]
+    fn each_part_gets_a_viewport_of_its_own_filled_from_the_phases() {
+        extern "system" fn set_vp(vp: usize) -> usize {
+            vp
+        }
+        LIGHT_SET_VP_TARGET.store(set_vp as *const () as usize, Ordering::Release);
+        let install = |role: u8, original: &[u8; LIGHT_VIEWPORT_SIZE]| {
+            let mut saved = 0;
+            TLS_LIGHT_ROLE.with(|c| c.set(role));
+            // SAFETY: the stub's caller has the frame it expects, and `original` is a whole viewport.
+            let set = unsafe { larp_test_site_vp(original.as_ptr() as usize, &mut saved) };
+            TLS_LIGHT_ROLE.with(|c| c.set(0));
+            assert_eq!(set, saved, "role {role}: the setter and the later reloads see one viewport");
+            set
+        };
+        // SAFETY: a viewport of the title's or of ours, whole, and nobody writes it now.
+        let bytes = |vp: usize| unsafe { std::ptr::read(vp as *const [u8; LIGHT_VIEWPORT_SIZE]) };
+
+        let original: [u8; LIGHT_VIEWPORT_SIZE] = std::array::from_fn(|i| (i * 7 + i / 256) as u8);
+        let kept = original;
+        assert_eq!(install(0, &original), original.as_ptr() as usize, "a phase that is not split keeps the title's");
+        let own: Vec<usize> = (1..=4).map(|role| install(role, &original)).collect();
+        for (i, &vp) in own.iter().enumerate() {
+            assert_eq!(vp % 64, 0);
+            assert_eq!(bytes(vp), original, "role {}", i + 1);
+            assert!(vp.abs_diff(original.as_ptr() as usize) >= LIGHT_VIEWPORT_SIZE);
+            for &other in &own[..i] {
+                assert!(vp.abs_diff(other) >= LIGHT_VIEWPORT_SIZE, "two parts share bytes");
+            }
+        }
+        // What a part writes into its own is seen by no other.
+        for (i, &vp) in own.iter().enumerate() {
+            // SAFETY: the role's own static storage.
+            unsafe { std::ptr::write_bytes(vp as *mut u8, i as u8 + 1, LIGHT_VIEWPORT_SIZE) };
+        }
+        for (i, &vp) in own.iter().enumerate() {
+            assert_eq!(bytes(vp), [i as u8 + 1; LIGHT_VIEWPORT_SIZE]);
+        }
+        assert_eq!(original, kept);
+        // The next frame's come from that frame's viewport, whatever the part left there.
+        let next = [0x5A; LIGHT_VIEWPORT_SIZE];
+        assert_eq!(install(3, &next), own[2]);
+        assert_eq!(bytes(own[2]), next);
+        assert_eq!(bytes(own[1]), [2; LIGHT_VIEWPORT_SIZE]);
     }
 
     #[test]

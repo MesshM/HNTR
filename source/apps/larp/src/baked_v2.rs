@@ -2227,6 +2227,8 @@ fn scheduler(t: &mut Targets, o: &Originals, base: usize, tls: u32, threads: usi
         t.put(0x15b6207, ptr!(sr::light_at_49b));
         t.put(0x15b63b4, ptr!(sr::larp_light_at_63b4));
         t.put(0x15b644a, ptr!(sr::light_at_4e));
+        // SAFETY: the title image being set up, before any title code runs.
+        unsafe { sr::install_own_views(base) };
         sr::SPLIT_INSTALLED.store(true, Release);
         sr::SPLIT_3WAY_INSTALLED.store(true, Release);
         sr::SPLIT_4WAY_INSTALLED.store(true, Release);

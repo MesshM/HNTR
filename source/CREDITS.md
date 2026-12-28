@@ -63,3 +63,28 @@ El diseño de `launcher-hntr` (estilos, iconos, fondo y tipografía Outfit, con 
 ## AMD Anti-Lag 2
 
 `crates/larp-gpu/src/antilag.rs` viene del mismo archivo de Vodka Continued, de skuza y colaboradores (GPL-3.0-or-later), que a su vez lo tomó de larpcity y de `eikkapine/jaxe`. Las llamadas y estructuras siguen la cabecera `ffx_antilag2_dx12.h` de AMD ([AntiLag2-SDK](https://github.com/GPUOpen-LibrariesAndSDKs/AntiLag2-SDK), licencia MIT, Copyright (c) 2024 Advanced Micro Devices, Inc.).
+
+## Estabilidad (de Suspect 3.0.1)
+
+Estas piezas vienen de [Suspect](https://github.com/DKSus17/Suspect) 3.0.1 (GPL-3.0-or-later), adaptadas al modo nativo. Suspect cita en su `NOTICE.md` a los autores de cada una, todas GPL-3.0-or-later:
+
+| Pieza | Archivo | Autores |
+|---|---|---|
+| Espera a la memoria de cuadros y llamadas a objetos que ya no existen | `larp-loader/src/pool_wait.rs`, `script_null.rs` | trustno1-coder (Darner), sobre la guarda del paracaídas de VODKA |
+| Dos fallos de guiones | `larp-loader/src/script_guard.rs` | VODKA (skuza), con LinkoArts, ka1qux (Clancy) y sanleesam |
+| Tipo que no se encuentra | `larp-loader/src/kind_lookup.rs` | tomk134 (Polka) y ka1qux (Clancy) |
+| Fin del proceso tras un cierre | `larp-loader/src/crash_exit.rs` | ParkerMcI (DropItLikeItsHot) |
+| Volcado pequeño | `larp-loader/src/minidump.rs` | Suspect |
+| Lista de objetos visibles | `guards/instance_list.rs` | grosterr y sanleesam (VODKA), por Darner |
+| Eventos, vehículos, interiores, partes y menús | `guards/event_pool.rs`, `vehicle_lod_distances.rs`, `interior_bounds.rs`, `entity_components.rs`, `page_transitions.rs` | PengVIn, que nombra a mythical-larp y VIne-xmem |
+| «Ningún modelo» y cristal bajo el agua | `guards/model_check.rs`, `water_glass.rs` | Kelvaroq (Kelvaroq-Resurrectum 0.4.0), el cristal según Coroq |
+| Velocidad que oyen los guiones | `guards/script_rate.rs` | Coroq |
+| Cuadros oscuros al sol | `larp-shader/src/emit/by_hash/code.rs` | frizzynero (Whiskey) y clemthohere (NEAT) |
+| Descriptores que se vuelven a intentar | `larp-gpu/src/descriptor.rs`, `draw.rs` | gamingwithhomie (LarpCity), con vanya890 y saurabhbhoir456 |
+| Bloques de memoria que se vuelven a pedir | `larp-gpu/src/heaps.rs` | Suspect, con el plazo de Coroq |
+| Reconstrucción de estructuras de rayos | `larp-gpu/src/rt.rs` | ExzoTikStyle y vanya890 (LarpCity), por 808squigg (Fidelity) |
+| Memoria por debajo de 4 GB e identificadores de hilo | `larp-hle/src/modules/xmem.rs`, `placement.rs` | OreoFR (Mandy), con skuzadev y twinsticks (VODKA) y recompdev (tequila) |
+| Una vista para cada parte de la luz | `apps/larp/src/native/subrender.rs` | uttogg (VODKA), también en recompdev/tequila |
+| Espera al guardar una partida | `larp-hle/src/modules/xgamesave.rs` | Suspect |
+
+`guards/` es `apps/larp/src/native/guards/`; el resto está en `crates/`.
