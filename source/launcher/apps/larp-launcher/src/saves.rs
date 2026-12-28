@@ -302,7 +302,9 @@ fn save_files(dir: &Path) -> Result<Vec<PathBuf>> {
             no_save_link(&entry.path())?;
             let kind = entry.file_type()?;
             if kind.is_dir() {
-                collect(base, &rel, files)?;
+                if !is_unfinished_version(&entry.file_name()) {
+                    collect(base, &rel, files)?;
+                }
             } else {
                 ensure!(
                     kind.is_file(),
@@ -664,6 +666,14 @@ fn zip_entry_path(name: &str) -> Result<PathBuf> {
     mods::safe_rel_path(&parts.collect::<PathBuf>()).with_context(unsafe_path)
 }
 
+/// Whether a folder is a version of a save the game has not finished writing (`v<number>.new`).
+/// The engine removes one it finds, and its files may go away while they are copied.
+fn is_unfinished_version(name: &OsStr) -> bool {
+    name.to_str()
+        .and_then(|name| name.strip_prefix('v')?.strip_suffix(".new"))
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn is_protected_name(name: &OsStr) -> bool {
     name.eq_ignore_ascii_case("lmb.toml") || name.eq_ignore_ascii_case("cache")
 }
@@ -994,6 +1004,31 @@ mod tests {
                 b"slot-one".to_vec(),
             ),
         ])
+    }
+
+    #[test]
+    fn a_version_the_game_is_still_writing_is_not_backed_up() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let root = d.path();
+        let slot = root.join(format!("data/{TID}/saves/{XUID}/default/slot~1"));
+        for (version, text) in [("v7", "whole"), ("v8.new", "half"), ("vx.new", "other")] {
+            fs::create_dir_all(slot.join(version))?;
+            fs::write(slot.join(version).join("0"), text)?;
+        }
+        let backup = backup_saves(root, TID)?.context("backup")?;
+        let copied: Vec<_> = files(&backup)?.into_keys().collect();
+        let at = |version| format!("{XUID}/default/slot~1/{version}/0");
+        assert_eq!(copied, [at("v7"), at("vx.new")]);
+
+        // Nothing but a half-written version is nothing to back up.
+        fs::remove_dir_all(slot.join("v7"))?;
+        fs::remove_dir_all(slot.join("vx.new"))?;
+        assert_eq!(backup_saves(root, TID)?, None);
+
+        for (name, unfinished) in [("v0.new", true), ("v12.new", true), ("v.new", false), ("v12", false), ("12.new", false)] {
+            assert_eq!(is_unfinished_version(OsStr::new(name)), unfinished, "{name}");
+        }
+        Ok(())
     }
 
     #[test]
