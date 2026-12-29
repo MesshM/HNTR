@@ -309,6 +309,7 @@ registry! {
         VramLimit, "graphics", "vram_limit", "VRAM cap", Live, Quality, choices!("off", "50", "55", "60", "65", "70", "75", "80", "85", "90", "95"), "off", Engine("LARP_CARD_BUDGET_PERCENT");
         RayRegeneration, "graphics", "ray_regeneration", "AMD FSR Ray Regeneration", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_RAY_REGENERATION");
         ScreenResTextures, "graphics", "screen_res_textures", "Screen-resolution textures", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_SCREEN_RES_TEXTURES");
+        NearShadows, "graphics", "near_shadows", "Near sun shadows", Restart, UserPersonal, choices!("original", "high"), "original", Engine("LARP_NEAR_SHADOWS");
         ShaderReplace, "graphics", "shader_replace", "Shader replacements", Restart, UserPersonal, choices!("auto", "on", "off"), "auto", Backend::LauncherOnly;
         UiHalf, "graphics", "ui_half", "HUD and UI resolution", Restart, Quality, choices!("default", "off"), "default", Backend::LauncherOnly;
         UltimateEdition, "addons", "ultimate_edition", "Ultimate Edition (owned)", Restart, UserPersonal, Kind::Bool, "off", Backend::LauncherOnly;

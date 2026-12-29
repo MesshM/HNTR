@@ -2106,6 +2106,9 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     if doc.get_bool("graphics", "screen_res_textures").unwrap_or(false) {
         push("LARP_SCREEN_RES_TEXTURES", "1".to_owned());
     }
+    if doc.get_str("graphics", "near_shadows").is_some_and(|v| v.trim().eq_ignore_ascii_case("high")) {
+        push("LARP_NEAR_SHADOWS", "high".to_owned());
+    }
     if doc.get_bool("graphics", "standalone_rtao").unwrap_or(false) {
         push("LARP_STANDALONE_RTAO", "1".to_owned());
     }
@@ -2695,13 +2698,14 @@ vignette = true
     fn startup_plan_asks_for_the_picture_options_only_when_they_are_saved() {
         let asked = |text: &str| {
             let plan = build_startup_plan(&LmbDocument::from_file_text(text), false);
-            ["LARP_SCREEN_RES_TEXTURES"]
+            ["LARP_SCREEN_RES_TEXTURES", "LARP_NEAR_SHADOWS"]
                 .map(|var| plan.menu_vars.iter().find(|(key, _)| *key == var).map(|(_, value)| value.clone()))
         };
-        let of = |values: [Option<&str>; 1]| values.map(|v| v.map(str::to_owned));
-        assert_eq!(asked(""), of([None]));
-        assert_eq!(asked("[graphics]\nscreen_res_textures = false\n"), of([None]));
-        assert_eq!(asked("[graphics]\nscreen_res_textures = true\n"), of([Some("1")]));
+        let of = |values: [Option<&str>; 2]| values.map(|v| v.map(str::to_owned));
+        assert_eq!(asked(""), of([None; 2]));
+        assert_eq!(asked("[graphics]\nscreen_res_textures = false\nnear_shadows = \"original\"\n"), of([None; 2]));
+        assert_eq!(asked("[graphics]\nscreen_res_textures = true\n"), of([Some("1"), None]));
+        assert_eq!(asked("[graphics]\nnear_shadows = \"high\"\n"), of([None, Some("high")]));
     }
 
     #[test]

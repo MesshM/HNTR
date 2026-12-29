@@ -88,3 +88,7 @@ Estas piezas vienen de [Suspect](https://github.com/DKSus17/Suspect) 3.0.1 (GPL-
 | Espera al guardar una partida | `larp-hle/src/modules/xgamesave.rs` | Suspect |
 
 `guards/` es `apps/larp/src/native/guards/`; el resto está en `crates/`.
+
+## Imagen
+
+- **Sombras cercanas** (`apps/larp/src/native/near_shadows.rs`): los tres cambios (anchura del primer tramo, corte de los tramos y mapa de 3072), sus direcciones y parte de las pruebas vienen de Coroq, de sus colaboradores (GPL-3.0-or-later), archivos `apps/coroq-engine/src/hooks/sun_shadows/sharper.rs` y `sun_shadows.rs`.
