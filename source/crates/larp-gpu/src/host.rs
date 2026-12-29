@@ -27361,9 +27361,9 @@ fn a_command_without_a_marker_names_the_last_one_before_it() {
     let history = [indirect, barrier, marker, indirect, indirect, barrier, indirect];
     let markers = [(2, "mesh batch 2".to_owned())];
     let text = in_flight(&history, &markers, 4);
-    assert!(text.contains("; command 3 (op 3): mesh batch 2;"), "{text}");
-    assert!(text.ends_with("; command 4 (op 3): no marker of its own, after 2: mesh batch 2"), "{text}");
-    assert!(in_flight(&history, &markers, 0).ends_with("; command 0 (op 3): no marker"));
+    assert!(text.contains("; command 3 (op 5): mesh batch 2;"), "{text}");
+    assert!(text.ends_with("; command 4 (op 5): no marker of its own, after 2: mesh batch 2"), "{text}");
+    assert!(in_flight(&history, &markers, 0).ends_with("; command 0 (op 5): no marker"));
 }
 
 pub(crate) fn transition(
