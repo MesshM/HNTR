@@ -2103,6 +2103,9 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     if doc.get_bool("graphics", "ray_regeneration").unwrap_or(false) {
         push("LARP_RAY_REGENERATION", "1".to_owned());
     }
+    if doc.get_bool("diag", "gpu_crash_details").unwrap_or(false) {
+        push("LARP_D3D12_DRED", "1".to_owned());
+    }
     if doc.get_bool("graphics", "standalone_rtao").unwrap_or(false) {
         push("LARP_STANDALONE_RTAO", "1".to_owned());
     }
@@ -2686,6 +2689,18 @@ vignette = true
         };
         assert!(asked("[graphics]\nray_regeneration = true\n") && asked("[graphics]\nray_regeneration = \"on\"\n"));
         assert!(!asked("") && !asked("[graphics]\nray_regeneration = false\n"));
+    }
+
+    #[test]
+    fn startup_plan_asks_for_crash_details_only_when_they_are_saved_on() {
+        let asked = |text: &str| {
+            let plan = build_startup_plan(&LmbDocument::parse(text), false);
+            plan.menu_vars.iter().any(|(key, value)| *key == "LARP_D3D12_DRED" && value == "1")
+        };
+        assert!(asked("[diag]\ngpu_crash_details = true\n") && asked("[diag]\ngpu_crash_details = \"on\"\n"));
+        assert!(!asked("") && !asked("[diag]\ngpu_crash_details = false\n"));
+        let kept = LmbDocument::parse(&LmbDocument::parse("[diag]\ngpu_crash_details = true\n").serialize());
+        assert_eq!(kept.get_bool("diag", "gpu_crash_details"), Some(true));
     }
 
     #[test]

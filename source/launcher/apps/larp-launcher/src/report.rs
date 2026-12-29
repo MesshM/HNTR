@@ -16,6 +16,9 @@ pub fn decode(code: u32) -> &'static str {
             "Graphics device removed. Update the GPU driver, then check video memory use and GPU overclocks."
         }
         0x887a0006 => "Graphics device hung. Try a clean session without frame generation or mods.",
+        0x887a0007 | 0x887a0020 => {
+            "The graphics driver reset or failed. Update the GPU driver, then check GPU overclocks."
+        }
         0xc0000005 => "Access violation. Try the last working settings.",
         1 => "Generic exit 1. Verify signed files and check Windows Security for matching events.",
         0 => "Clean exit",
@@ -1517,15 +1520,17 @@ fn resolve_session_files(logs: &Path, target_launch_id: Option<&str>) -> Session
             include_prev: false,
         };
     }
-    let crashed_dir = logs.join("crashed-session");
-    let crashed_session = crashed_dir.join("session.json");
-    if session_launch_id(&crashed_session).as_deref() == Some(want) {
-        return SessionFiles {
-            session: crashed_session,
-            play_log: crashed_dir.join("play.log"),
-            play_log_err: crashed_dir.join("play.log.err"),
-            include_prev: false,
-        };
+    for n in 1..=launch::CRASHED_SESSIONS {
+        let crashed_dir = launch::crashed_session_dir(logs, n);
+        let crashed_session = crashed_dir.join("session.json");
+        if session_launch_id(&crashed_session).as_deref() == Some(want) {
+            return SessionFiles {
+                session: crashed_session,
+                play_log: crashed_dir.join("play.log"),
+                play_log_err: crashed_dir.join("play.log.err"),
+                include_prev: false,
+            };
+        }
     }
     current
 }
