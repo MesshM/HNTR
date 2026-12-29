@@ -360,6 +360,8 @@ fn mvfg_against_the_true_pictures_on_the_card() {
     for (name, rules) in [
         ("MVFG", 0),
         ("MVFG-oculto", crate::mvfg::F_HIDDEN),
+        ("MVFG-cercano", crate::mvfg::F_NEARER),
+        ("MVFG-los-dos", crate::mvfg::F_HIDDEN | crate::mvfg::F_NEARER),
     ] {
         for count in 1..=3 {
             assert!(table(&bench, &scene, name, Of::Mvfg(rules), count, None), "{name} x{}", count + 1);

@@ -64,6 +64,7 @@ const F_HDR: u32 = 2;
 const F_SHOW_B: u32 = 4;
 /// Rules off unless `LARP_MVFG_ON` names them.
 pub(crate) const F_HIDDEN: u32 = 512;
+pub(crate) const F_NEARER: u32 = 1024;
 
 #[cfg(test)]
 thread_local! {
@@ -72,12 +73,13 @@ thread_local! {
 }
 
 /// The rules `LARP_MVFG_ON` turns on, names separated by commas: `hidden` (what neither frame shows is taken
-/// from the one that is farther there, not from both).
+/// from the one that is farther there, not from both) and `nearer` (what both show, from the one nearer in time).
 fn turned_on(list: &str) -> u32 {
     list.split(',').fold(0, |flags, name| {
         flags
             | match name.trim() {
                 "hidden" => F_HIDDEN,
+                "nearer" => F_NEARER,
                 _ => 0,
             }
     })
@@ -805,11 +807,14 @@ mod tests {
     fn the_rules_against_ghosting_are_off_unless_named() {
         assert_eq!(turned_on(""), 0);
         assert_eq!(turned_on("nogap, other"), 0);
-        assert_eq!(turned_on(" hidden,other "), F_HIDDEN);
+        assert_eq!(turned_on(" hidden,nearer "), F_HIDDEN | F_NEARER);
         // No bit is another rule's or the shader's own.
         let taken = F_DEPTH_INVERTED | F_HDR | F_SHOW_B | 8 | 16 | 32 | 64 | 128 | 256 | 0x8000_0000;
-        assert_eq!(taken & F_HIDDEN, 0);
-        assert!(SOURCE.contains(&format!("#define F_HIDDEN {F_HIDDEN}u")));
+        assert_eq!(taken & (F_HIDDEN | F_NEARER), 0);
+        assert_eq!(F_HIDDEN & F_NEARER, 0);
+        for line in [format!("#define F_HIDDEN {F_HIDDEN}u"), format!("#define F_NEARER {F_NEARER}u")] {
+            assert!(SOURCE.contains(&line), "{line}");
+        }
     }
 
     fn depth(width: u64, height: u32) -> D3D12_RESOURCE_DESC {
