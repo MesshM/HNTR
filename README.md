@@ -33,7 +33,7 @@ Capturas de la interfaz en un navegador, con datos de ejemplo.
 ## Novedades de la 1.2
 
 - **Lanzador nuevo.** Nueve secciones con buscador, preajustes como tarjetas, una explicación en cada opción y tema claro «Cristal» (el oscuro, «Atardecer», sigue). Señala lo que pide reiniciar y lo que no cuenta porque otra opción manda.
-- **Imagen** (apagado de fábrica): texturas para la resolución de la pantalla, sombras cercanas más finas y árboles con detalle hasta más lejos.
+- **Imagen** (apagado de fábrica): texturas para la resolución de la pantalla y árboles con detalle hasta más lejos. Casi no cuestan FPS, pero en las capturas a 1440p no se vio diferencia.
 - **Trazado de rayos:** un solo ajuste de calidad con cuatro escalones. De fábrica no cambia nada.
 - **Contador:** uso de la gráfica; el completo añade reloj, vatios y temperatura.
 - **Cierres de la gráfica:** diagnóstico opcional, motivo real de Windows, los cinco últimos registros, modo estable y tope de FPS en pausa y mapa.
@@ -47,6 +47,7 @@ No entra en la 1.2.0:
 | FSR ×3 | La DLL de AMD acepta la petición, pero solo entrega un cuadro. [Detalle](source/docs/hntr-fsr-y-ray-regeneration.md) |
 | MVFG (×2 a ×6) | Deja un doble contorno detrás de lo que se mueve. Se retira de las opciones |
 | XeSS por encima de ×2 | El tope de ×2 vale para todos los generadores |
+| Sombras cercanas más finas | Volvían rosa un cristal, dejaban un salón a oscuras y no mejoraban ninguna sombra visible |
 | Fundido más largo entre modelos de árboles | Las capturas no confirmaron la causa del parpadeo |
 
 Un `mvfg` o un multiplicador mayor que ya estuvieran guardados no se borran: funcionan como FSR ×2.
@@ -83,11 +84,11 @@ Si cambias HDR, usa **Sistema → Volver a preparar** para rehacer los shaders.
 
 ## Equipo y ajustes probados
 
-Son los de las medidas de la 1.1.0.
+El equipo y los ajustes son los mismos en las medidas de la 1.1.0 y de la 1.2.0.
 
 | | |
 |---|---|
-| Versión | HNTR 1.1.0 (`6de3099`) |
+| Versión | HNTR 1.2.0 (`b24bb32`, 29-12-2026) y 1.1.0 (`6de3099`, 28-12-2026) |
 | Gráfica | AMD Radeon RX 9060 XT 16 GB, controlador 32.0.32031.5009 (Adrenalin 26.12.1) |
 | Procesador | AMD Ryzen 7 5700X (8 núcleos, 16 hilos) |
 | Memoria | 64 GiB |
@@ -103,18 +104,38 @@ Son los de las medidas de la 1.1.0.
 
 ### HNTR 1.2.0
 
-Todo lo nuevo está apagado de fábrica. Cada fila enciende una sola cosa.
+Medido el 29-12-2026 con VIrage. Los **FPS reales** son los cuadros que dibuja el motor del juego, sin los generados. Media de las pasadas y, entre paréntesis, mínimo y máximo.
 
-| Configuración | Pasadas | FPS reales | 1 % más lento | Memoria de vídeo, pico (MiB) |
-|---|---|---|---|---|
-| Base (Calidad, ×2) | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR |
-| Texturas para la resolución de la pantalla | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR |
-| Sombras cercanas | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR |
-| Distancia de árboles ×1,5 | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR |
-| Distancia de árboles ×2 | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR |
-| Rayos: Equilibrado | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR |
-| Rayos: Calidad | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR |
-| Rayos: Ultra | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR |
+- **Con todo lo nuevo apagado rinde igual que la 1.1.0:** 43,2 FPS reales.
+- **Todo lo nuevo está apagado de fábrica.** Cada fila enciende una sola cosa.
+- **«Ultra» cuesta un 7 % de media y un 17 % en el 1 % más lento.** «Equilibrado» y «Calidad», menos de un 1 % de media.
+- **34 minutos seguidos sin cierres**, con la memoria de vídeo estable entre 9,4 y 9,9 GB.
+
+Recorrido corto (ciudad, costa y casa):
+
+| Configuración | Pasadas | FPS reales | Frente a la base | 1 % más lento | Memoria de vídeo, pico (MiB) |
+|---|---|---|---|---|---|
+| Base (Calidad, ×2) | 6 | 43,2 (43,1–43,2) | — | 34,0 (33,6–34,2) | 9332 |
+| Texturas para la resolución de la pantalla | 2 | 43,0 (42,9–43,1) | −0,4 % | 34,1 (34,1–34,2) | 9422 |
+| Distancia de árboles ×1,5 | 2 | 43,2 (43,1–43,2) | 0 % | 33,9 (33,9–34,0) | 9420 |
+| Distancia de árboles ×2 | 2 | 43,1 (43,0–43,1) | −0,3 % | 33,8 (33,6–33,9) | 9317 |
+| Rayos: Equilibrado | 2 | 42,9 (42,9–43,0) | −0,5 % | 33,1 (33,0–33,2) | 9379 |
+| Rayos: Calidad | 2 | 42,9 (42,8–43,0) | −0,6 % | 33,5 (33,4–33,6) | 9326 |
+| Rayos: Ultra | 2 | 40,2 (40,2–40,3) | −6,8 % | 28,3 (28,0–28,6) | 9982 |
+| Sombras del sol `Ultra` (ya existía) | 2 | 41,7 (41,7–41,7) | −3,4 % | 33,4 (33,3–33,4) | 9558 |
+| Diagnóstico de cierres | 2 | 39,8 (39,8–39,8) | −7,8 % | 31,3 (31,2–31,3) | 9349 |
+
+«Rayos: Ultra» se midió con sus ajustes sueltos, los mismos que pone el escalón publicado.
+
+Conducción rápida (150 y 220 km/h):
+
+| Configuración | Pasadas | FPS reales | 1 % más lento |
+|---|---|---|---|
+| Base | 2 | 38,5 (38,3–38,6) | 27,5 (27,2–27,7) |
+| Texturas para la resolución de la pantalla | 2 | 38,6 (38,6–38,7) | 28,2 (28,0–28,4) |
+| Distancia de árboles ×2 | 2 | 38,6 (38,5–38,7) | 28,0 (27,9–28,1) |
+
+Imagen: entre 36 y 37 vistas por opción, a 2560×1440. «Equilibrado» y «Calidad» no se distinguen con claridad de la base. Con la distancia de árboles no falta ningún árbol, sombra ni reflejo.
 
 ### Pruebas sueltas previas (1.1.0)
 
@@ -223,15 +244,15 @@ Otras opciones (`LARP_FG_REAL_AHEAD`, `LARP_LIGHTING_OWN_VIEW` y `LARP_WATER_GLA
 
 ## Qué está probado y qué no
 
-Las novedades de la 1.2.0 solo tienen pruebas automáticas. En el juego: PENDIENTE-MEDIR.
+Las pruebas de la 1.2.0 en el juego son recorridos automáticos con la cámara volando. **Nadie ha conducido, andado ni jugado una misión con ella todavía.**
 
 | Probado en el juego | Sin probar |
 |---|---|
-| Arrancar desde el lanzador y salir (1.1.0) | El lanzador nuevo como programa instalado |
-| Recorridos automáticos de VIrage (1.1.0) | Texturas, sombras cercanas y distancia de árboles |
-| Cargar partida, mapa y subir a vehículos (antes de la 1.1.0) | «Calidad del trazado de rayos» dentro del juego |
-| 23 minutos seguidos sin errores (antes de la 1.1.0) | Uso de la gráfica leído del controlador real |
-| Encender y apagar Anti-Lag 2 y Ray Regeneration en el lanzador | Diagnóstico de cierres, modo estable y tope en pausa |
+| Abrir el lanzador nuevo instalado y leer los ajustes guardados (1.2.0) | Preparar, cambiar ajustes y jugar desde el lanzador nuevo |
+| Recorridos automáticos de VIrage y 34 minutos seguidos (1.2.0) | Texturas y distancia de árboles a pie o conduciendo |
+| FPS e imagen de cada opción nueva (1.2.0) | Que el diagnóstico recoja la causa de un cierre real |
+| Uso de la gráfica en el contador: 99–100 %, y 97–98 % según VIrage (1.2.0) | Modo estable y tope de FPS en pausa |
+| Encender y apagar Anti-Lag 2 y Ray Regeneration (1.1.0) | Noche, lluvia y combate con las opciones nuevas |
 | FPS con FSR Calidad, Equilibrado y Rendimiento | Guardar y cargar desde la 1.1.0, cuyo código de guardado cambió |
 | FPS con Anti-Lag 2, Ray Regeneration y sin generación | Conducir a mano, mapa, menús, F10 y Alt+Intro |
 | Capturas de un coche con FSR ×2, sin doble contorno (1.1.0) | Cuánto reduce la latencia Anti-Lag 2 |
@@ -246,13 +267,12 @@ Las protecciones contra cierres no se pueden dar por comprobadas hasta que se pr
 | Modo nativo (conversión y preparación previa) | Activado | En uso |
 | Escalado FSR: Calidad, Equilibrado y Rendimiento | Se elige en el lanzador | Medidos; imagen sin comparar |
 | Generación de cuadros FSR ×2 | Se elige en el lanzador | Medida encendida y apagada |
-| Texturas para la resolución de la pantalla | Apagado | Sin probar en la 1.2.0 |
-| Sombras cercanas | Apagado | Sin probar |
-| Distancia de árboles | Apagado | Sin probar |
-| Calidad del trazado de rayos | Personalizada (no cambia nada) | Sin probar como ajuste |
-| Uso de la gráfica en el contador | Con el contador | Sin probar con el controlador real |
+| Texturas para la resolución de la pantalla | Apagado | Medido; sin mejora visible |
+| Distancia de árboles | Apagado | Medido; sin mejora visible |
+| Calidad del trazado de rayos | Personalizada (no cambia nada) | Medido |
+| Uso de la gráfica en el contador | Con el contador | Probado |
 | Tope de FPS en pausa y mapa | Apagado | Sin probar |
-| Diagnóstico de cierres de la gráfica | Apagado | Sin probar; coste sin medir |
+| Diagnóstico de cierres de la gráfica | Apagado | Cuesta un 8 % de FPS. Sin un cierre real que analizar |
 | Modo estable | Apagado | Sin probar |
 | Cambios seguidos de calidad de FSR en uno | Activado (`LARP_UPSCALER_SETTLE_MS`) | Sin probar |
 | XeSS y DittoSR como escaladores | Se eligen en el lanzador | Sin medir |
@@ -296,11 +316,10 @@ LARP_WATER_GLASS = "1"
 | En el lanzador | En `lmb.toml` | Valores (primero, de fábrica) | Notas |
 |---|---|---|---|
 | Texturas para tu resolución | `[graphics] screen_res_textures` | `false`, `true` | No está en F10 |
-| Sombras cercanas | `[graphics] near_shadows` | `original`, `high` | Solo con sombras del sol `High` o `Ultra`. No está en F10 |
 | Distancia de árboles | `[graphics] tree_distance` | `1x`, `1.5x`, `2x` | No está en F10 |
 | Calidad del trazado de rayos | `[graphics] rt_quality` | `custom`, `performance`, `balanced`, `quality`, `ultra` | También en F10 |
 | Límite en pausa y mapa | `[display] menu_fps_limit` | `0` (sin tope) a `240` | Se propone 60 |
-| Guardar diagnóstico de cierres | `[diag] gpu_crash_details` | `false`, `true` | |
+| Guardar diagnóstico de cierres | `[diag] gpu_crash_details` | `false`, `true` | Cuesta un 8 % de FPS |
 | Modo estable | `[diag] safe_mode` | `false`, `true` | También como botón, para una sola partida |
 
 Todos se aplican al abrir el juego.
@@ -314,7 +333,7 @@ Escalones de «Calidad del trazado de rayos». `custom` respeta los ajustes suel
 | Estructura de trazado (BVH) | `High` | `High` | `Ultra` | `Ultra+` |
 | Sombras con rayos, sol / locales | `Low` / `Low` | `Low` / `Low` | `Low` / `Low` | `Low` / `Low` |
 | Acabado de reflejos | apagado | nítido | nítido | nítido |
-| Sombras lejanas completas | no | no | no | sí |
+| Sombras lejanas completas | no | no | no | no |
 
 Detalle: [latencia](source/docs/hntr-latencia.md), [estabilidad](source/docs/hntr-estabilidad.md) y [FSR y Ray Regeneration](source/docs/hntr-fsr-y-ray-regeneration.md).
 
@@ -341,6 +360,7 @@ Todo está dentro de la carpeta de HNTR. Se puede mover entera.
 ## Defectos conocidos
 
 - **Cierre de la gráfica sin causa conocida** (`0x887A0006`): ocurrió una vez con la 1.1.0, jugando. No se sabe si es de HNTR, del controlador o del equipo. Ver [problemas frecuentes](#problemas-frecuentes) para encender el diagnóstico.
+- **Sombras lejanas completas con rayos** (`rt_distant_full`, experimental, en F10): con el sol bajo dibujan bloques rectangulares de luz a lo lejos. Ningún escalón las enciende.
 - **Sombras del sol con rayos en `Medium` o más** (ajustes sueltos): desaparece la mancha de sol que entra por una ventana (visto en la 1.1.0). Los escalones de «Calidad del trazado de rayos» las dejan en `Low`.
 - **Objetos que aparecen de golpe mientras carga** tras un salto de posición: muros, árboles y hierba. No hay ajuste que lo corrija. No se ha visto conduciendo ni a pie, porque no se ha capturado así.
 - **Sombras de coches que desaparecen de un cuadro al siguiente** al acercarse a la cámara, visto con la cámara automática de VIrage (1.1.0). Causa sin comprobar.
@@ -424,6 +444,6 @@ Lo pendiente está en el [plan de mejoras](source/docs/hntr-plan-mejoras.md).
 
 ## Créditos y licencia
 
-HNTR parte de LarpMoreBetter 0.9.1, basado en larp-frontier de CuddlyBlanket. El contador de FPS viene de VODKA y el diseño del lanzador, de Vodka Continued, ambos de skuza y colaboradores. Las protecciones contra cierres vienen de Suspect y sus fuentes; las sombras cercanas y parte de la distancia de árboles, de Coroq. La lectura de la gráfica usa la interfaz ADLX de AMD. La lista completa está en [CREDITS.md](source/CREDITS.md).
+HNTR parte de LarpMoreBetter 0.9.1, basado en larp-frontier de CuddlyBlanket. El contador de FPS viene de VODKA y el diseño del lanzador, de Vodka Continued, ambos de skuza y colaboradores. Las protecciones contra cierres vienen de Suspect y sus fuentes; parte de la distancia de árboles, de Coroq. La lectura de la gráfica usa la interfaz ADLX de AMD. La lista completa está en [CREDITS.md](source/CREDITS.md).
 
 Se distribuye bajo la [GPL 3.0 o posterior](LICENSE.md). Los componentes de terceros conservan sus propias licencias. No tiene relación con AMD, Microsoft ni con los autores de ningún juego.
