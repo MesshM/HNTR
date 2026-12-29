@@ -20,7 +20,7 @@ interface Copia { id: string; fecha: number; bytes: number }
 interface Mod { id: string; nombre: string; detalle: string; activo: boolean; fijo: boolean }
 interface Paso { etapa: string; hecho: number; total: number; bytes: number; bytesTotal: number }
 
-const paginas = [['Play', 'Jugar'], ['Settings', 'Ajustes'], ['Saves', 'Partidas'], ['Mods', 'Mods'], ['System', 'Sistema']] as const
+const paginas = [['Play', 'Inicio'], ['Settings', 'Ajustes'], ['Saves', 'Partidas'], ['Mods', 'Mods'], ['System', 'Sistema']] as const
 type Pagina = (typeof paginas)[number][0]
 const temas: [string, string][] = [['cristal', 'Cristal'], ['ember', 'Atardecer']]
 
