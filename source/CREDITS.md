@@ -21,6 +21,16 @@ The BUILD.txt file is a text file that is included in Windows archived files tha
 | `v0.8.0` | `4f79012` / launcher `f2d40e6` | `crates/`, `apps/`, `launcher/` | Fat-LTO + PGO portable `x86-64-v3` and Zen 5 builds, 2 MB Large Pages (`MIMALLOC_ALLOW_LARGE_OS_PAGES=1` + Win32 LSA helper + UAC split-token detection), VBS/HVCI & Power Saver preflight warnings, NVIDIA Streamline FG (`skodar`), Beer RR raw reflections & varied weather (`Beer`), Vodka shader optimizations & `#4044`/`#4224`/`#4312` fixes (`Vodka`), DualSense USB/Bluetooth PS5 haptics (`dualsense-ps5-compatibility`, `DualSense PS5 Parity`, `SAxense`), NVIDIA foliage flicker (`alfredhermesthethird`), far-lamp `TextureCubeArray` (`#248`/`#129`), Vignette-OFF bilateral-grid fix, DLSS SR idle-release hitch fix, live DLSS mode switch (`#305`, `EmanuelErnesto`), 5K/ultrawide lighting tiles (`#284`, `plt-ops`), PS5 Pro preset (`Feroz`), water disturber order (`#217`, `@Phantom`), Intel XeSS 3.0.2 bundling, and unified `lmb.toml` settings/presets |
 | `v0.8.1` | `ec5b73a` / launcher `dae869d` | `crates/`, `apps/`, `launcher/` | Beer RR ray capture after culling and restored water/glass guide layers (`Beer`), Beer RR on in the PS5 Pro and High End PC presets, `D16_S8` depth-bias scaling for headlight shadow ripples (`Beer`), `#4020` mip-streaming repair and complete-texture guard (`Vodka`), 12 GiB+ mip-pressure recovery, MVFG backend, RTX 40-series `3x`-`6x` MFG and RTX 20/30-series external MFG proxy rule, FG Camera Mode with non-16:9 Synced (GPU) fix, `Streamline (Skodar)` label (`skodar`), Sony-only DualSense haptics with Xbox rumble restored, personal `card_budget`, v0.6.3 frosted-glass HUD and 27 advanced F10 rows (RenoDX HDR sliders), and launcher self-contained Large Pages setup, bounded cache carry, DLC reconciliation, strict NVIDIA profile probe, one-click pagefile fix and PS5 Pro preset parity |
 
+## Generador de fotogramas MVFG
+
+`crates/larp-gpu/src/mvfg.hlsl` y `mvfg.rs` son una adaptación a D3D12 de `native/m3b3/mvfg.comp`, de **ps5-mvfg**, cuyo autor es **Sword** ([Swordpdf](https://github.com/Swordpdf/ps5-fgng), GPL-3.0-or-later). El proyecto se llama ahora ps5-fgng; el archivo original está en sus etiquetas `v0.1` a `v0.9`, donde también constan los cambios de sus colaboradores.
+
+La adaptación a PC es de **Yve** (omnicrash), en gamingwithhomie/larp `8f9b63f9f` (PR 98), y la pasada `interface`, de **Iván** (`7bee226a3`). Lo dice el [`CREDITS.md` de Larp-Fusion](https://github.com/DropltLikeItsHot/Larp-Fusion/blob/main/CREDITS.md); el repositorio original está bloqueado en GitHub y no se ha podido comprobar en él. LarpMoreBetter no nombraba a ninguno.
+
+Después pasó por larp-dilih, [bandaid](https://github.com/dsvk/bandaid) (8-12-2026), [larp-frontier](https://git.gtahub.st/cuddlyblanket/larp-frontier) (9-12-2026) y LarpMoreBetter, según sus historiales públicos.
+
+Las reglas `hidden` y `nearer` de `LARP_MVFG_ON` siguen las de ps5-mvfg v0.9, de Sword y bsilva.
+
 ## Reproducing a release from source
 
 Building from source is possible but it does require some specific things:
