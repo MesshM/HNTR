@@ -14,7 +14,7 @@ Valen para personas y agentes. Las rutas son relativas a `source/`.
 | Sistema | Windows 11 de 64 bits, 64 GB de RAM |
 | Pantalla | 2560×1440 con HDR |
 
-- Objetivo: **35 FPS reales estables** (sin contar los cuadros generados). Con path tracing, que está en estudio y no existe en HNTR, el mínimo sería 31.
+- Objetivo: **35 FPS reales estables** (sin contar los cuadros generados). El path tracing se probó y está apartado: no existe en HNTR ([por qué](docs/hntr-path-tracing.md)); si se retoma, el mínimo con él sería 31.
 
 ## Reglas que no se rompen
 
@@ -23,6 +23,7 @@ Valen para personas y agentes. Las rutas son relativas a `source/`.
 - **Caché de pipelines:** sigue separada por gráfica y controlador (`crates/larp-gpu/src/pipeline/blobs.rs`). La prueba `legacy_windows_blobs_are_ignored_and_incomplete_identity_reuses_only_memory` tiene que pasar.
 - **Nada ajeno en el repositorio:** ni `.exe`, `.dll`, `.pdb` o `.zip`, ni archivos o volcados de juegos, ni SDK propietarios, claves o títulos con marca de juegos.
 - **`locales/*.json`** tiene que ser JSON válido en UTF-8. No hay integración continua que lo compruebe: hazlo tú.
+- **Dos registros de ajustes:** el del motor (`crates/larp-settings-core`) y el del lanzador (`launcher/crates/larp-settings-core`). Un ajuste nuevo va en los dos, con su texto y su sección en `launcher-hntr/src-tauri/src` (`textos.rs` y `secciones.rs`); lo comprueban las pruebas del lanzador.
 
 ## Cambios
 
@@ -42,6 +43,7 @@ pwsh -File scripts\compilar-hntr.ps1 -Destino C:\Games\HNTR
 
 - En una instalación nueva hay que añadir `-Juego` con la carpeta del juego.
 - El destino nunca está en AppData. Todo lo de HNTR vive en él.
+- No compartas la carpeta de compilación entre copias del repositorio (árboles de trabajo) sin renovar la fecha de sus archivos al cambiar de copia: cargo identifica los paquetes por su ruta relativa y reutilizaría lo compilado de la otra.
 - Los intermedios van a `<destino>\build\instalar` y se borran al terminar. `-Conservar` los deja. Cualquier otra compilación (pruebas incluidas) va también dentro de `<destino>\build`, con `CARGO_TARGET_DIR`, y se borra al acabar.
 - Cierra HNTR y el juego antes. Si la instalación falla, el guion repone la versión anterior.
 - Los componentes que no están en el repositorio se listan en el [README](../README.md#componentes-que-no-están-en-el-repositorio).
@@ -54,6 +56,7 @@ cargo check --locked --workspace --all-targets
 
 - Motor: `larp`, `larp-hle`, `larp-settings-core`, `larp-ingame-ui`, `larp-shader` y `larp-gpu` (esta con `--features larp-formats/bcpack`).
 - Lanzador: en `launcher/`, `cargo test --locked -p larp-launcher -- --test-threads=1`, con HNTR, el juego y cualquier otro programa `larp*` cerrados.
+- Ventana del lanzador: en `launcher-hntr`, `pnpm build`, y después en `launcher-hntr/src-tauri`, `cargo test --locked`.
 - **Compara siempre con `main`.** Ya hay pruebas que fallan o son inestables: lo que cuenta es la diferencia en la lista de `FAILED`. Compila `main` en una carpeta aparte y pasa los mismos filtros.
 - **Ejecuta `larp-gpu` por módulos** (`-- list::`, `-- framegen::`, …). La tanda completa se cae y no sirve para contar.
 - **D3D12 620 frente a 621:** el ejecutable de pruebas pide la versión 621 y la `D3D12Core.dll` instalada es la 1.620. Así unas 444 pruebas no consiguen dispositivo. Copia `<destino>\D3D12\D3D12Core.dll` a `<carpeta de compilación>\debug\deps\D3D12\` y cambia a 620 el número exportado `D3D12SDKVersion` en una copia del ejecutable de pruebas.
