@@ -5,16 +5,8 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { icons } from './icons'
 import { scene } from './scene'
 import { opcion, plegados, preajustes, secciones } from './textos'
-import './estilos/mods.css'
 import './estilos/theme.css'
-import './estilos/style.css'
-import './estilos/shell.css'
-import './estilos/redesign.css'
-import './estilos/saves.css'
-import './estilos/system.css'
-import './estilos/first-run.css'
-import './estilos/ajustes.css'
-import './estilos/hntr.css'
+import './estilos/lanzador.css'
 
 interface Inicio {
   raiz: string; juego: string | null; listo: boolean; detalle: string; grafica: string | null; vramMib: number | null
@@ -30,7 +22,7 @@ interface Paso { etapa: string; hecho: number; total: number; bytes: number; byt
 
 const paginas = [['Play', 'Jugar'], ['Settings', 'Ajustes'], ['Saves', 'Partidas'], ['Mods', 'Mods'], ['System', 'Sistema']] as const
 type Pagina = (typeof paginas)[number][0]
-const temas: [string, string][] = [['ember', 'Atardecer'], ['obsidian', 'Obsidiana'], ['paper', 'Papel'], ['vice', 'Vice']]
+const temas: [string, string][] = [['cristal', 'Cristal'], ['ember', 'Atardecer']]
 
 let datos: Inicio | undefined
 let ajustes: Ajuste[] = []
@@ -54,8 +46,23 @@ const peso = (bytes: number) => bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + ' GB' 
 const ocupado = () => !!datos && (datos.jugando || datos.preparando)
 
 function tema(id: string): void {
-  document.documentElement.dataset.theme = temas.some(([t]) => t === id) ? id : 'ember'
-  try { localStorage.setItem('hntr.tema', id) } catch { /* Solo dura esta sesión. */ }
+  const elegido = temas.some(([t]) => t === id) ? id : 'cristal'
+  document.documentElement.dataset.theme = elegido
+  try { localStorage.setItem('hntr.tema', elegido) } catch { /* Solo dura esta sesión. */ }
+}
+
+/** «Cristal» entra una vez para todos; después manda lo que se elija. */
+function temaInicial(): boolean {
+  let guardado = 'cristal', estrena = false
+  try {
+    estrena = localStorage.getItem('hntr.tema.cristal') !== 'visto'
+    const antes = localStorage.getItem('hntr.tema')
+    guardado = estrena ? 'cristal' : antes ?? guardado
+    localStorage.setItem('hntr.tema.cristal', 'visto')
+    estrena &&= antes !== null
+  } catch { /* Se queda el inicial. */ }
+  tema(guardado)
+  return estrena
 }
 
 let reloj = 0
@@ -74,40 +81,41 @@ async function pedir<T>(orden: string, args?: Record<string, unknown>): Promise<
 
 function montar(): void {
   el('app').innerHTML = `
-  <div class="app-frame" id="app-frame" data-home="true">
-    <div class="titlebar" data-tauri-drag-region>
+  <div class="app-frame" id="app-frame">
+    <header class="top vidrio" data-tauri-drag-region>
+      <div class="brand" data-tauri-drag-region><img class="brand-mark" src="/icon.svg" alt="" width="32" height="32" draggable="false"><b data-tauri-drag-region>HNTR</b></div>
+      <nav class="nav" role="tablist" aria-label="Páginas"><span class="slab"></span>
+        ${paginas.map(([id, texto]) => `<button class="nv" id="tab-${id}" role="tab" data-pagina="${id}" aria-controls="page-${id}">${texto}</button>`).join('')}
+      </nav>
+      <div class="grow" data-tauri-drag-region></div>
       <div class="win-controls" role="group" aria-label="Ventana">
         <button type="button" class="win-btn" data-accion="minimizar" aria-label="Minimizar">${icons.winMin}</button>
         <button type="button" class="win-btn" data-accion="maximizar" aria-label="Maximizar">${icons.winMax}</button>
         <button type="button" class="win-btn close" data-accion="cerrar" aria-label="Cerrar">${icons.winClose}</button>
       </div>
-    </div>
-    <header class="top" data-tauri-drag-region>
-      <div class="brand" data-tauri-drag-region><img class="brand-mark" src="/icon.svg" alt="" width="36" height="36" draggable="false"><b data-tauri-drag-region>HNTR</b></div>
-      <nav class="nav" role="tablist" aria-label="Páginas"><span class="slab"></span>
-        ${paginas.map(([id, texto]) => `<button class="nv" id="tab-${id}" role="tab" data-pagina="${id}" aria-controls="page-${id}">${texto}</button>`).join('')}
-      </nav>
-      <div class="grow" data-tauri-drag-region></div>
     </header>
-    <div class="notices" id="notices"><div class="notice" id="notice" role="status" hidden></div></div>
-    <main class="canvas" id="canvas" data-pages="fixed">
+    <main class="canvas" id="canvas">
       <section class="page" id="page-Play" role="tabpanel" aria-labelledby="tab-Play">
-        <div class="home" id="home"><div class="home-view" id="home-view">${scene()}
-          <div class="home-status" role="status"><strong id="home-title"></strong><span id="home-detail"></span></div>
-          <div class="launch-group"><button type="button" class="btn primary btn-launch" id="home-launch" data-accion="principal"></button><button id="home-more" hidden></button></div>
-          <div class="shader-progress" id="home-progress" hidden><div><span class="shader-pct" id="pct"></span><span id="pct-texto"></span></div>
-            <div class="progress-track" id="pista" role="progressbar" aria-label="Progreso"><div class="progress-fill" id="relleno"></div></div></div>
+        <div class="home vidrio" id="home"><div class="home-view" id="home-view">${scene()}
+          <div class="listo">
+            <div role="status"><strong id="home-title"></strong><span id="home-detail"></span></div>
+            <button type="button" class="btn primary btn-launch" id="home-launch" data-accion="principal"></button>
+            <div class="shader-progress" id="home-progress" hidden><div><span class="shader-pct" id="pct"></span><span id="pct-texto"></span></div>
+              <div class="progress-track" id="pista" role="progressbar" aria-label="Progreso"><div class="progress-fill" id="relleno"></div></div></div>
+          </div>
         </div>
         <dl class="home-facts" id="home-facts"></dl>
-        <div class="home-foot"><span class="home-hint" id="home-version"></span><span class="home-hint">F9 muestra el contador · F10 abre los ajustes en el juego</span></div></div>
+        <div class="home-foot"><span id="home-version"></span><span>En el juego: F9 contador · F10 ajustes</span></div></div>
       </section>
       <div class="after-play">
-        ${paginas.slice(1).map(([id, texto]) => `<section class="page" id="page-${id}" role="tabpanel" aria-labelledby="tab-${id}">
-          <div class="page-title" aria-hidden="true">${texto}</div><div class="pane" id="pane-${id}"></div></section>`).join('')}
-        <footer class="actionbar"><div class="foot-status"><strong id="pie-titulo"></strong><span id="pie-detalle"></span></div>
-          <div class="launch-group"><button type="button" class="btn primary btn-launch" id="pie-launch" data-accion="principal"></button></div></footer>
+        <section class="page" id="page-Settings" role="tabpanel" aria-labelledby="tab-Settings"><div class="ajustes" id="pane-Settings"></div></section>
+        ${paginas.slice(2).map(([id, texto]) => `<section class="page" id="page-${id}" role="tabpanel" aria-labelledby="tab-${id}">
+          <div class="hoja vidrio"><div class="desliza" id="desliza-${id}"><h1 aria-hidden="true">${texto}</h1><div id="pane-${id}"></div></div></div></section>`).join('')}
+        <footer class="actionbar losa"><div class="foot-status"><strong id="pie-titulo"></strong><span id="pie-detalle"></span></div>
+          <button type="button" class="btn primary btn-launch" id="pie-launch" data-accion="principal"></button></footer>
       </div>
     </main>
+    <div class="notices" id="notices"><div class="notice" id="notice" role="status" hidden></div></div>
   </div>
   <dialog class="hntr-dialogo" id="dialogo"><p id="dialogo-texto"></p><div class="runtime-actions">${boton('no', 'Cancelar', 'ghost')}${boton('si', 'Aceptar', 'primary')}</div></dialog>`
 }
@@ -142,7 +150,7 @@ function estado(): [string, string, string, boolean] {
     return ['Jugando', carga || `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`, 'Jugando', false]
   }
   if (datos.preparando) return [etapas[paso?.etapa ?? ''] ?? 'Preparando…', 'Puedes pausar y seguir más tarde.', 'Pausar', true]
-  if (!datos.listo) return ['Falta preparar el juego', datos.detalle || 'Se hace una sola vez y usa unos 65 GB.', datos.juego ? 'Preparar' : 'Elegir juego', true]
+  if (!datos.listo) return ['Solo falta un paso', datos.detalle || 'Preparamos el juego una vez. Ocupa unos 65 GB.', datos.juego ? 'Preparar juego' : 'Elegir carpeta del juego', true]
   return ['Listo para jugar', [datos.grafica, datos.vramMib ? Math.round(datos.vramMib / 1024) + ' GB' : ''].filter(Boolean).join(' · '), 'Jugar', true]
 }
 
@@ -154,10 +162,11 @@ function generacion(): string {
   const generador = valor('graphics.fg_backend'), m = valor('graphics.fg_multiplier')
   if (!m || m.valor === 'off' || generador?.valor === 'off') return 'No'
   const real = generador?.valor === 'mvfg' || m.opciones.includes(m.valor) ? m.valor : '2x'
-  return `${ver('graphics.fg_backend')} ${opcion('fg_multiplier', real)}`
+  return opcion('fg_multiplier', real)
 }
 
 function pintarEstado(): void {
+  document.documentElement.dataset.efectos = datos?.jugando ? 'off' : 'on'
   const [titulo, detalle, texto, activo] = estado()
   for (const [id, t] of [['home-title', titulo], ['home-detail', detalle], ['pie-titulo', titulo], ['pie-detalle', detalle]]) el(id).textContent = t
   const parar = datos?.preparando
@@ -177,10 +186,12 @@ function pintarEstado(): void {
     el('pista').setAttribute('aria-valuenow', String(pct))
   }
   el('home-version').textContent = datos ? 'HNTR ' + datos.version : ''
+  const preajuste = preajustes.find(([v]) => v === valor('meta.profile')?.valor)?.[1] ?? 'Personalizado'
+  const escalado = valor('graphics.upscaler')?.valor === 'off' ? 'No' : `${ver('graphics.upscaler')} ${ver('graphics.upscaler_mode')}`
   el('home-facts').innerHTML = [
-    ['Gráficos', `${ver('graphics.upscaler')} · ${ver('graphics.upscaler_mode')}`],
+    ['Gráficos', preajuste],
     ['Pantalla', ver('display.resolution') + (valor('display.hdr')?.valor === 'on' ? ' · HDR' : '')],
-    ['Generación', generacion()],
+    ['Escalado', generacion() === 'No' ? escalado : `${escalado} · ${generacion()}`],
     ['Contador', ver('ui.perf_overlay')],
   ].map(([t, d]) => `<div><dt>${t}</dt><dd>${esc(d)}</dd></div>`).join('')
 }
@@ -249,10 +260,10 @@ function marcarSeccion(): void {
 }
 
 function pintarAjustes(): void {
-  el('pane-Settings').innerHTML = `<div class="ajustes"><div class="lado">
+  el('pane-Settings').innerHTML = `<div class="lado vidrio">
     <div class="search-wrap"><input class="input" id="buscar" type="search" placeholder="Buscar un ajuste" aria-label="Buscar un ajuste" value="${esc(buscar)}"></div>
     <div class="secciones" role="tablist" aria-label="Secciones" aria-orientation="vertical">${secciones.map(([id, t]) => `<button type="button" class="seccion-btn" role="tab" data-seccion="${id}">${t}</button>`).join('')}</div></div>
-    <div class="settings-content" id="filas">${filas()}</div></div>`
+    <div class="hoja vidrio"><div class="settings-content" id="filas">${filas()}</div></div>`
   marcarSeccion()
 }
 
@@ -313,7 +324,6 @@ async function ir(id: Pagina): Promise<void> {
     el('page-' + p).classList.toggle('current', p === id)
   }
   el('canvas').dataset.screen = id
-  el('canvas').scrollTop = 0
   marcas()
   if (id === 'Saves') { copias = await pedir<Copia[]>('copias') ?? copias ?? []; pintarPartidas() }
   if (id === 'Mods') { mods = await pedir<Mod[]>('lista_mods') ?? mods ?? []; pintarMods() }
@@ -433,14 +443,13 @@ window.setInterval(async () => {
 }, 1000)
 
 async function empezar(): Promise<void> {
-  let guardado = 'ember'
-  try { guardado = localStorage.getItem('hntr.tema') ?? guardado } catch { /* Se queda el inicial. */ }
-  tema(guardado)
+  const estrena = temaInicial()
   montar()
   pintar()
   void ir('Play')
   void document.fonts.ready.then(marcas)
   await recargar()
+  if (estrena) aviso('HNTR estrena el aspecto «Cristal». Puedes volver a «Atardecer» en Sistema.')
   await listen<string>('no-cerrar', e => aviso(e.payload, true))
   await listen<Paso>('preparar', e => { paso = e.payload; pintarEstado() })
   await listen<string | null>('preparado', async e => {
@@ -452,10 +461,10 @@ async function empezar(): Promise<void> {
     await recargar()
     const { codigo, error } = e.payload
     if (error) aviso('El juego no se pudo abrir: ' + error, true)
-    else if (codigo) aviso(`El juego se cerró con un error (${codigo}). Mira el registro en Sistema.`, true)
+    else if (codigo) aviso(`El juego se cerró de forma inesperada (${codigo}). El detalle está en Sistema › Último registro.`, true)
   })
   // Por si algo cambió mientras se conectaban los avisos.
   await recargar()
 }
 
-empezar().catch(error => aviso('HNTR no pudo conectar con su motor: ' + String(error), true))
+empezar().catch(error => aviso('HNTR no ha podido arrancar. Reinicia la aplicación. ' + String(error), true))
