@@ -1,14 +1,20 @@
 # HNTR
 
-Motor de compatibilidad y lanzador para ejecutar en **Windows 11 con Radeon** un título de Xbox Series (GDK) del que ya tengas una copia. Usa DirectX 12. Este documento describe la versión 1.1.0.
+Motor de compatibilidad y lanzador para ejecutar en **Windows 11 con Radeon** un título de Xbox Series (GDK) del que ya tengas una copia. Usa DirectX 12. Este documento describe la versión 1.2.0.
 
-![Lanzador de HNTR](source/docs/imagenes/lanzador.jpg)
+![Lanzador de HNTR, pantalla de inicio](source/docs/imagenes/lanzador.jpg)
+
+| Gráficos | Iluminación y rayos |
+|---|---|
+| ![Sección de gráficos](source/docs/imagenes/lanzador-graficos.jpg) | ![Sección de iluminación y rayos](source/docs/imagenes/lanzador-rayos.jpg) |
+
+Capturas de la interfaz en un navegador, con datos de ejemplo.
 
 > **No incluye ningún archivo de juego.** Tienes que aportar tu propia copia legal.
 
 ## Índice
 
-- [Novedades de la 1.1](#novedades-de-la-11)
+- [Novedades de la 1.2](#novedades-de-la-12)
 - [Requisitos](#requisitos)
 - [Uso](#uso)
 - [Equipo y ajustes probados](#equipo-y-ajustes-probados)
@@ -24,13 +30,28 @@ Motor de compatibilidad y lanzador para ejecutar en **Windows 11 con Radeon** un
 - [Organización del código](#organización-del-código)
 - [Créditos y licencia](#créditos-y-licencia)
 
-## Novedades de la 1.1
+## Novedades de la 1.2
 
-- **Estabilidad.** Protecciones contra cierres conocidos del juego: al arrancar, en zonas llenas, tras pausas largas y en algunas misiones. Vienen de Suspect y de los proyectos que este cita.
-- **Partidas.** El guardado espera si otro programa tiene abierta la carpeta, y las copias no incluyen guardados a medio escribir. Antes de jugar con mods se hace una copia obligatoria.
-- **Luz.** Corrige una carrera entre hilos que podía dar bloques o luz errónea, y unos cuadros oscuros al sol.
-- **Anti-Lag 2** (apagado de fábrica): pensado para reducir el retraso entre el mando y la pantalla. La reducción no se ha medido.
-- **FSR Ray Regeneration** (experimental, apagado): un filtro de AMD para los reflejos. Baja los FPS y tiene un fallo de imagen conocido.
+- **Lanzador nuevo.** Nueve secciones con buscador, preajustes como tarjetas, una explicación en cada opción y tema claro «Cristal» (el oscuro, «Atardecer», sigue). Señala lo que pide reiniciar y lo que no cuenta porque otra opción manda.
+- **Imagen** (apagado de fábrica): texturas para la resolución de la pantalla, sombras cercanas más finas y árboles con detalle hasta más lejos.
+- **Trazado de rayos:** un solo ajuste de calidad con cuatro escalones. De fábrica no cambia nada.
+- **Contador:** uso de la gráfica; el completo añade reloj, vatios y temperatura.
+- **Cierres de la gráfica:** diagnóstico opcional, motivo real de Windows, los cinco últimos registros, modo estable y tope de FPS en pausa y mapa.
+- **Generación de cuadros:** queda en FSR ×2. Se retira MVFG.
+
+No entra en la 1.2.0:
+
+| Función | Motivo |
+|---|---|
+| Path tracing | En interiores salen puntos de colores: falta un filtro de ruido. [Detalle](source/docs/hntr-path-tracing.md) |
+| FSR ×3 | La DLL de AMD acepta la petición, pero solo entrega un cuadro. [Detalle](source/docs/hntr-fsr-y-ray-regeneration.md) |
+| MVFG (×2 a ×6) | Deja un doble contorno detrás de lo que se mueve. Se retira de las opciones |
+| XeSS por encima de ×2 | El tope de ×2 vale para todos los generadores |
+| Fundido más largo entre modelos de árboles | Las capturas no confirmaron la causa del parpadeo |
+
+Un `mvfg` o un multiplicador mayor que ya estuvieran guardados no se borran: funcionan como FSR ×2.
+
+De la 1.1: protecciones contra cierres conocidos, partidas más seguras, dos correcciones de luz, Anti-Lag 2 y FSR Ray Regeneration (estos dos, apagados).
 
 La base, desde la 1.0:
 
@@ -62,6 +83,8 @@ Si cambias HDR, usa **Sistema → Volver a preparar** para rehacer los shaders.
 
 ## Equipo y ajustes probados
 
+Son los de las medidas de la 1.1.0.
+
 | | |
 |---|---|
 | Versión | HNTR 1.1.0 (`6de3099`) |
@@ -78,11 +101,43 @@ Si cambias HDR, usa **Sistema → Volver a preparar** para rehacer los shaders.
 
 ## Rendimiento
 
+### HNTR 1.2.0
+
+Todo lo nuevo está apagado de fábrica. Cada fila enciende una sola cosa.
+
+| Configuración | Pasadas | FPS reales | 1 % más lento | Memoria de vídeo, pico (MiB) |
+|---|---|---|---|---|
+| Base (Calidad, ×2) | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR |
+| Texturas para la resolución de la pantalla | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR |
+| Sombras cercanas | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR |
+| Distancia de árboles ×1,5 | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR |
+| Distancia de árboles ×2 | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR |
+| Rayos: Equilibrado | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR |
+| Rayos: Calidad | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR |
+| Rayos: Ultra | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR | PENDIENTE-MEDIR |
+
+### Pruebas sueltas previas (1.1.0)
+
+Hechas el 28-12-2026 para decidir qué entraba. **Una pasada por fila**, con variables o ajustes sueltos, no con las opciones de la 1.2.0. Recorrido corto; base de esta serie: 43,2 FPS reales y 34,1 en el 1 % más lento.
+
+| Prueba | FPS reales | Frente a la base | 1 % más lento | Memoria de vídeo, pico (MB) |
+|---|---|---|---|---|
+| Base | 43,2 | — | 34,1 | 9245 |
+| Texturas para la resolución de la pantalla (`LARP_STREAM_OUTPUT_MIPS`) | 43,1 | −0,3 % | 33,9 | 9599 |
+| Sombras del sol `Ultra` | 41,6 | −3,7 % | 33,0 | 9770 |
+| Sombras del sol con rayos `Medium` | 40,9 | −5,3 % | 32,2 | 9531 |
+| Iluminación global alta, reflejos medios y acabado nítido | 43,1 | −0,4 % | 33,7 | 9481 |
+| Todos los ajustes de rayos al máximo, sol con rayos `Medium` | 36,8 | −14,9 % | 27,1 | 10704 |
+
+En conducción rápida, «Distancia de dibujado» ×1,25 costó un 3,1 % y ×1,5 un 5,9 % (una pasada cada una).
+
+### HNTR 1.1.0
+
 Medido el 28-12-2026 con HNTR 1.1.0. Los **FPS reales** son los cuadros que dibuja el motor del juego. Los **FPS mostrados** incluyen los generados. El objetivo del proyecto son **35 FPS reales estables**.
 
 En cada casilla está la media de las pasadas y, entre paréntesis, el mínimo y el máximo.
 
-### Qué dicen las cifras
+#### Qué dicen las cifras (1.1.0)
 
 - **La media supera los 35 FPS reales. El 1 % más lento no llega** en la ciudad (33,0) ni en los recorridos rápidos (28,8 a 150 km/h y 27,6 a 220 km/h).
 - **Ray Regeneration cuesta un 17 %** de FPS reales. La cifra incluye trazar los reflejos opacos a resolución completa, que se activa con ella.
@@ -90,7 +145,7 @@ En cada casilla está la media de las pasadas y, entre paréntesis, el mínimo y
 - **Anti-Lag 2 cuesta un 1 %** de FPS reales. Su 1 % más lento sale algo mejor (35,0 frente a 34,2), una diferencia pequeña. **Su latencia no se ha medido.**
 - **FSR Equilibrado da un 7 % más y Rendimiento un 13 % más** que Calidad. La calidad de imagen no se ha comparado.
 
-### Resumen por opción (recorrido corto)
+#### Resumen por opción (recorrido corto) (1.1.0)
 
 Ciudad, costa y casa juntas.
 
@@ -103,7 +158,7 @@ Ciudad, costa y casa juntas.
 | FSR Rendimiento | 2 | 49,3 (49,2–49,3) | +12,9 % | 39,8 (39,3–40,3) | 24,2 (24,0–24,4) | 98,5 (98,5–98,6) | 8898 |
 | Sin generación de cuadros | 1 | 48,5 | +11,2 % | 37,8 | 25,0 | 48,5 | 9117 |
 
-### Recorrido oficial por zona (base, 2 pasadas)
+#### Recorrido oficial por zona (base, 2 pasadas) (1.1.0)
 
 Recorrido `virage-reference` de VIrage.
 
@@ -118,7 +173,7 @@ Recorrido `virage-reference` de VIrage.
 | Rápido, 220 km/h | 38,7 (38,7–38,7) | 27,6 (27,2–27,9) | 34,1 (33,8–34,3) | 59,0 | 77,4 (77,4–77,4) | 9786 |
 | **Total** | 41,8 (41,8–41,8) | 29,2 (29,0–29,5) | 32,5 (32,3–32,8) | 59,0 | 83,6 (83,5–83,7) | 9936 |
 
-### Comparación por zona (recorrido corto)
+#### Comparación por zona (recorrido corto) (1.1.0)
 
 FPS reales:
 
@@ -155,7 +210,7 @@ FPS mostrados:
 
 Otras opciones (`LARP_FG_REAL_AHEAD`, `LARP_LIGHTING_OWN_VIEW` y `LARP_WATER_GLASS`) solo tienen una pasada cada una, del 27-12-2026, sin diferencias que se puedan dar por ciertas.
 
-### Cómo se midió
+#### Cómo se midió (1.1.0)
 
 - [VIrage 1.0.0](https://github.com/VIrage-bench/VIrage/releases/tag/v1.0.0) con el guion [medir-virage.ps1](source/scripts/medir-virage.ps1): cada pasada es un proceso y una partida nuevos, con cámara automática, clima soleado y de 12:00 a 22:00.
 - Con otros programas abiertos en segundo plano; carga ajena media por debajo del 5 % de CPU. Sin teclado ni ratón y con el juego siempre en primer plano.
@@ -168,15 +223,18 @@ Otras opciones (`LARP_FG_REAL_AHEAD`, `LARP_LIGHTING_OWN_VIEW` y `LARP_WATER_GLA
 
 ## Qué está probado y qué no
 
+Las novedades de la 1.2.0 solo tienen pruebas automáticas. En el juego: PENDIENTE-MEDIR.
+
 | Probado en el juego | Sin probar |
 |---|---|
-| Arrancar desde el lanzador y salir (1.1.0) | Guardar y cargar en la 1.1.0, cuyo código de guardado cambió |
-| Recorridos automáticos de VIrage (1.1.0) | Conducir a mano, mapa, menús, F10 y Alt+Intro |
-| Cargar partida, mapa y subir a vehículos (antes de la 1.1.0) | Sesión larga con las protecciones de la 1.1.0 |
-| 23 minutos seguidos sin errores (antes de la 1.1.0) | Restaurar una copia e instalar un mod desde el lanzador |
-| Encender y apagar Anti-Lag 2 y Ray Regeneration en el lanzador | Pausa larga, `LARP_SCRIPT_RATE` y el efecto de `LARP_WATER_GLASS` |
-| FPS con FSR Calidad, Equilibrado y Rendimiento | Cuánto reduce la latencia Anti-Lag 2 |
-| FPS con Anti-Lag 2, Ray Regeneration y sin generación | Calidad de imagen de los modos de FSR |
+| Arrancar desde el lanzador y salir (1.1.0) | El lanzador nuevo como programa instalado |
+| Recorridos automáticos de VIrage (1.1.0) | Texturas, sombras cercanas y distancia de árboles |
+| Cargar partida, mapa y subir a vehículos (antes de la 1.1.0) | «Calidad del trazado de rayos» dentro del juego |
+| 23 minutos seguidos sin errores (antes de la 1.1.0) | Uso de la gráfica leído del controlador real |
+| Encender y apagar Anti-Lag 2 y Ray Regeneration en el lanzador | Diagnóstico de cierres, modo estable y tope en pausa |
+| FPS con FSR Calidad, Equilibrado y Rendimiento | Guardar y cargar desde la 1.1.0, cuyo código de guardado cambió |
+| FPS con Anti-Lag 2, Ray Regeneration y sin generación | Conducir a mano, mapa, menús, F10 y Alt+Intro |
+| Capturas de un coche con FSR ×2, sin doble contorno (1.1.0) | Cuánto reduce la latencia Anti-Lag 2 |
 | | Cualquier gráfica que no sea la RX 9060 XT |
 
 Las protecciones contra cierres no se pueden dar por comprobadas hasta que se produzca la situación que evitan.
@@ -187,7 +245,16 @@ Las protecciones contra cierres no se pueden dar por comprobadas hasta que se pr
 |---|---|---|
 | Modo nativo (conversión y preparación previa) | Activado | En uso |
 | Escalado FSR: Calidad, Equilibrado y Rendimiento | Se elige en el lanzador | Medidos; imagen sin comparar |
-| Generación de cuadros FSR | Se elige en el lanzador | Medida en ×2 y apagada |
+| Generación de cuadros FSR ×2 | Se elige en el lanzador | Medida encendida y apagada |
+| Texturas para la resolución de la pantalla | Apagado | Sin probar en la 1.2.0 |
+| Sombras cercanas | Apagado | Sin probar |
+| Distancia de árboles | Apagado | Sin probar |
+| Calidad del trazado de rayos | Personalizada (no cambia nada) | Sin probar como ajuste |
+| Uso de la gráfica en el contador | Con el contador | Sin probar con el controlador real |
+| Tope de FPS en pausa y mapa | Apagado | Sin probar |
+| Diagnóstico de cierres de la gráfica | Apagado | Sin probar; coste sin medir |
+| Modo estable | Apagado | Sin probar |
+| Cambios seguidos de calidad de FSR en uno | Activado (`LARP_UPSCALER_SETTLE_MS`) | Sin probar |
 | XeSS y DittoSR como escaladores | Se eligen en el lanzador | Sin medir |
 | Contador de FPS (F9) | Se elige | En uso |
 | Protecciones contra cierres | Activado | Ver [estabilidad](source/docs/hntr-estabilidad.md) |
@@ -200,7 +267,8 @@ Las protecciones contra cierres no se pueden dar por comprobadas hasta que se pr
 | Cristal bajo el agua (`LARP_WATER_GLASS`) | Apagado | Efecto sin ver |
 | Guiones a 60 FPS sin límite (`LARP_SCRIPT_RATE`) | Apagado | Sin probar |
 | FSR Ray Regeneration | Apagado | **Experimental**: fallo de imagen y 17 % menos de FPS reales |
-| Path tracing | No existe | En estudio |
+| Path tracing | No está | Apartado: [por qué](source/docs/hntr-path-tracing.md) |
+| MVFG | Retirado | Funciona como FSR ×2 |
 
 ## Ajustes y teclas
 
@@ -208,7 +276,7 @@ Los ajustes se cambian en la página **Ajustes** del lanzador, con el juego cerr
 
 | Tecla | Qué hace |
 |---|---|
-| F9 | Contador de FPS: apagado, simple o completo |
+| F9 | Contador de FPS: apagado, simple o completo; los dos últimos, con uso de la gráfica |
 | F10 | Ajustes dentro del juego; libera el ratón |
 | Mayús+F10 | Menú clásico |
 | Alt+Intro | Ventana sin bordes |
@@ -223,6 +291,31 @@ Los interruptores `LARP_…` son variables de entorno. Se pueden escribir en `lm
 LARP_WATER_GLASS = "1"
 ```
 
+### Ajustes nuevos de la 1.2.0
+
+| En el lanzador | En `lmb.toml` | Valores (primero, de fábrica) | Notas |
+|---|---|---|---|
+| Texturas para tu resolución | `[graphics] screen_res_textures` | `false`, `true` | No está en F10 |
+| Sombras cercanas | `[graphics] near_shadows` | `original`, `high` | Solo con sombras del sol `High` o `Ultra`. No está en F10 |
+| Distancia de árboles | `[graphics] tree_distance` | `1x`, `1.5x`, `2x` | No está en F10 |
+| Calidad del trazado de rayos | `[graphics] rt_quality` | `custom`, `performance`, `balanced`, `quality`, `ultra` | También en F10 |
+| Límite en pausa y mapa | `[display] menu_fps_limit` | `0` (sin tope) a `240` | Se propone 60 |
+| Guardar diagnóstico de cierres | `[diag] gpu_crash_details` | `false`, `true` | |
+| Modo estable | `[diag] safe_mode` | `false`, `true` | También como botón, para una sola partida |
+
+Todos se aplican al abrir el juego.
+
+Escalones de «Calidad del trazado de rayos». `custom` respeta los ajustes sueltos; con cualquier otro, el motor pone estos sin cambiar el archivo:
+
+| | `performance` | `balanced` | `quality` | `ultra` |
+|---|---|---|---|---|
+| Iluminación global | `Medium` | `High` | `High` | `Ultra`, con trazado Ultra |
+| Reflejos | `Low` | `Medium` | `High` | `Ultra` |
+| Estructura de trazado (BVH) | `High` | `High` | `Ultra` | `Ultra+` |
+| Sombras con rayos, sol / locales | `Low` / `Low` | `Low` / `Low` | `Low` / `Medium` | `Low` / `High` |
+| Acabado de reflejos | apagado | nítido | nítido | nítido |
+| Sombras lejanas completas | no | no | no | sí |
+
 Detalle: [latencia](source/docs/hntr-latencia.md), [estabilidad](source/docs/hntr-estabilidad.md) y [FSR y Ray Regeneration](source/docs/hntr-fsr-y-ray-regeneration.md).
 
 ## Dónde se guarda cada cosa
@@ -235,6 +328,7 @@ Todo está dentro de la carpeta de HNTR. Se puede mover entera.
 | Partidas | `data\<título>\saves` |
 | Copias de partidas del lanzador | `data\<título>\save-backups` |
 | Informe de cierres y volcado | `data\<título>\crashes.log`, `crash.dmp` |
+| Registros de las cinco últimas partidas cerradas por error | `logs\crashed-session` y `crashed-session-2` a `-5` |
 | Registro de arranque | `larp-startup.log` |
 | Otros registros | `logs` |
 | Shaders preparados | `cache\baked` |
@@ -246,6 +340,10 @@ Todo está dentro de la carpeta de HNTR. Se puede mover entera.
 
 ## Defectos conocidos
 
+- **Cierre de la gráfica sin causa conocida** (`0x887A0006`): ocurrió una vez con la 1.1.0, jugando. No se sabe si es de HNTR, del controlador o del equipo. Ver [problemas frecuentes](#problemas-frecuentes) para encender el diagnóstico.
+- **Sombras del sol con rayos en `Medium` o más** (ajustes sueltos): desaparece la mancha de sol que entra por una ventana (visto en la 1.1.0). Los escalones de «Calidad del trazado de rayos» las dejan en `Low`.
+- **Objetos que aparecen de golpe mientras carga** tras un salto de posición: muros, árboles y hierba. No hay ajuste que lo corrija. No se ha visto conduciendo ni a pie, porque no se ha capturado así.
+- **Sombras de coches que desaparecen de un cuadro al siguiente** al acercarse a la cámara, visto con la cámara automática de VIrage (1.1.0). Causa sin comprobar.
 - **Ray Regeneration estropea un reflejo:** en un cristal que hace de espejo, de día, la ventana reflejada sale apagada, violeta y con bordes rotos. Se repite siempre. Cuesta además un 17 % de FPS reales (de 43,6 a 36,1).
 - **El 1 % más lento no llega a 35 FPS reales** en la ciudad (33) ni en los recorridos rápidos (28 a 29).
 - **Tirones a gran velocidad:** en el recorrido a 220 km/h el peor cuadro llegó a 59 ms, frente a 25 a 46 ms en el resto.
@@ -262,6 +360,8 @@ Todo está dentro de la carpeta de HNTR. Se puede mover entera.
 | Faltan archivos al compilar | Copia en la carpeta de destino los [componentes](#componentes-que-no-están-en-el-repositorio) que indique el mensaje |
 | La imagen se ve mal después de cambiar HDR | **Sistema → Volver a preparar** |
 | El juego se cierra | Mira **Sistema → Último registro**, `larp-startup.log` y `data\<título>\crashes.log` |
+| Se cierra por un fallo de la gráfica | Inicio ofrece **Abrir en modo estable**: 40 FPS reales como mucho, 60 en menús, sin Ray Regeneration y sin guardar nada. Puede dejar algo de geometría sin dibujar. No arregla un overclock inestable |
+| Hay que averiguar la causa de un cierre | Enciende **Guardar diagnóstico de cierres**, juega **sin** modo estable y, tras el cierre, vuelve a abrir HNTR: el registro queda en `logs\crashed-session`. Al arrancar, `play.log.err` debe decir `device-removed data on` |
 | Se cierra después de instalar un mod | Desactívalo en **Mods** y, si hace falta, restaura la copia en **Partidas** |
 | Van pocos FPS reales | Apaga Ray Regeneration (de 36,1 a 43,6 en las pruebas). FSR Equilibrado da un 7 % más que Calidad y Rendimiento un 13 % más |
 | Cristales negros vistos desde debajo del agua | `LARP_WATER_GLASS = "1"` |
@@ -279,7 +379,9 @@ Antes de compartir `crash.dmp` o un registro, revísalo: puede contener datos de
 
 **¿Puedo mover la carpeta?** Sí. Los datos van con ella.
 
-**¿Tendrá path tracing?** Está en estudio. No hay fecha ni compromiso.
+**¿Tiene path tracing?** No. Se probó y se apartó: [por qué](source/docs/hntr-path-tracing.md). Sin fecha.
+
+**¿Por qué no hay generación ×3?** La DLL de AMD solo entrega un cuadro generado, y el generador propio (MVFG) dejaba fantasmas. [Detalle](source/docs/hntr-fsr-y-ray-regeneration.md).
 
 **¿Y mis partidas si reinstalo?** El guion de compilación conserva partidas, ajustes, mods y texturas. Aun así, crea antes una copia en **Partidas**.
 
@@ -322,6 +424,6 @@ Lo pendiente está en el [plan de mejoras](source/docs/hntr-plan-mejoras.md).
 
 ## Créditos y licencia
 
-HNTR parte de LarpMoreBetter 0.9.1, basado en larp-frontier de CuddlyBlanket. El contador de FPS viene de VODKA y el diseño del lanzador, de Vodka Continued, ambos de skuza y colaboradores. Las protecciones contra cierres vienen de Suspect y sus fuentes. La lista completa está en [CREDITS.md](source/CREDITS.md).
+HNTR parte de LarpMoreBetter 0.9.1, basado en larp-frontier de CuddlyBlanket. El contador de FPS viene de VODKA y el diseño del lanzador, de Vodka Continued, ambos de skuza y colaboradores. Las protecciones contra cierres vienen de Suspect y sus fuentes; las sombras cercanas y parte de la distancia de árboles, de Coroq. La lectura de la gráfica usa la interfaz ADLX de AMD. La lista completa está en [CREDITS.md](source/CREDITS.md).
 
 Se distribuye bajo la [GPL 3.0 o posterior](LICENSE.md). Los componentes de terceros conservan sus propias licencias. No tiene relación con AMD, Microsoft ni con los autores de ningún juego.
