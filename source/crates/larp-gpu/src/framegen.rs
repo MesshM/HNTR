@@ -3664,7 +3664,7 @@ fn present_frame(
                             depth: &inputs.copies.depth,
                             vectors: &inputs.copies.vectors,
                             picture: if bare_used { hudless.unwrap_or(&pictures.kept) } else { bare.unwrap_or(&pictures.kept) },
-                            output: &generated_slice[0],
+                            outputs: &generated_slice[..1],
                             size,
                             format,
                             render: inputs.render,

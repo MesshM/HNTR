@@ -48,8 +48,8 @@ use crate::ffx::{self, Header, OK, Resource};
 /// `FfxApiCreateContextFramegenerationFlags`.
 const MOTION_VECTORS_AT_OUTPUT: u32 = 1 << 1;
 const MOTION_VECTORS_JITTERED: u32 = 1 << 2;
-const DEPTH_INVERTED: u32 = 1 << 3;
-const HIGH_DYNAMIC_RANGE: u32 = 1 << 5;
+pub(crate) const DEPTH_INVERTED: u32 = 1 << 3;
+pub(crate) const HIGH_DYNAMIC_RANGE: u32 = 1 << 5;
 
 /// `FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY`.
 const NO_SWAP_CHAIN: u32 = 1 << 3;
@@ -122,13 +122,16 @@ struct Prepare {
     forward: [f32; 3],
 }
 
+/// The outputs one generation has room for.
+const OUTPUTS: usize = 4;
+
 /// `ffxDispatchDescFrameGeneration`.
 #[repr(C)]
 struct Generate {
     header: Header,
     list: *mut c_void,
     picture: Resource,
-    outputs: [Resource; 4],
+    outputs: [Resource; OUTPUTS],
     count: u32,
     reset: bool,
     transfer: u32,
@@ -190,7 +193,7 @@ fn hdr_with(picture: DXGI_FORMAT, hdr_active: bool) -> bool {
 
 #[cfg(test)]
 thread_local! {
-    static DESCRIBED: std::cell::Cell<Option<[f32; 2]>> = const { std::cell::Cell::new(None) };
+    pub(crate) static DESCRIBED: std::cell::Cell<Option<[f32; 2]>> = const { std::cell::Cell::new(None) };
 }
 
 fn transfer_and_luminance(picture: DXGI_FORMAT) -> (u32, [f32; 2]) {
@@ -323,10 +326,11 @@ pub(crate) struct Frame<'a> {
     /// a shader's read outside the pixel stage.
     pub depth: &'a ID3D12Resource,
     pub vectors: &'a ID3D12Resource,
-    /// The title's picture, in the same state; and the generated one's
-    /// texture, in the state of unordered access. Each is left as it was.
+    /// The title's picture, in the same state; and the generated ones'
+    /// textures (one to [`OUTPUTS`]), in the state of unordered access. Each
+    /// is left as it was.
     pub picture: &'a ID3D12Resource,
-    pub output: &'a ID3D12Resource,
+    pub outputs: &'a [ID3D12Resource],
     pub size: [u32; 2],
     pub format: DXGI_FORMAT,
     pub render: [u32; 2],
@@ -432,17 +436,22 @@ impl Context {
         if ffx::device_removed() {
             return Err("the host device is removed".to_owned());
         }
-        if let Some(why) = unfit_frame(
-            self.size,
-            self.max_render,
-            f.size,
-            f.render,
-            dims(f.depth),
-            dims(f.vectors),
-            dims(f.picture),
-            dims(f.output),
-        ) {
-            return Err(format!("the frame is not given to the context: {why}"));
+        if f.outputs.is_empty() || f.outputs.len() > OUTPUTS {
+            return Err(format!("the frame is not given to the context: {} pictures to generate", f.outputs.len()));
+        }
+        for output in f.outputs {
+            if let Some(why) = unfit_frame(
+                self.size,
+                self.max_render,
+                f.size,
+                f.render,
+                dims(f.depth),
+                dims(f.vectors),
+                dims(f.picture),
+                dims(output),
+            ) {
+                return Err(format!("the frame is not given to the context: {why}"));
+            }
         }
         let frame = self.next.fetch_add(1, Relaxed);
         let rect = [0, 0, f.size[0] as i32, f.size[1] as i32];
@@ -500,15 +509,17 @@ impl Context {
         if result != OK {
             return Err(format!("the preparation returned FidelityFX {result}"));
         }
-        let mut outputs = [Resource::NONE; 4];
-        outputs[0] = ffx::resource(f.output, ffx::STATE_UNORDERED_ACCESS);
+        let mut outputs = [Resource::NONE; OUTPUTS];
+        for (to, output) in outputs.iter_mut().zip(f.outputs) {
+            *to = ffx::resource(output, ffx::STATE_UNORDERED_ACCESS);
+        }
         let (transfer, luminance) = transfer_and_luminance(f.format);
         let generate = Generate {
             header: Header::new(ffx::DISPATCH_FRAMEGENERATION),
             list: list.as_raw(),
             picture: ffx::resource(f.picture, ffx::STATE_COMPUTE_READ),
             outputs,
-            count: 1,
+            count: f.outputs.len() as u32,
             reset: f.reset,
             transfer,
             luminance,
@@ -617,7 +628,7 @@ mod tests {
                 depth: &depth,
                 vectors: &vectors,
                 picture: &shown,
-                output: &output,
+                outputs: std::slice::from_ref(&output),
                 size: DISPLAY,
                 format: DXGI_FORMAT_R10G10B10A2_UNORM,
                 render: RENDER,

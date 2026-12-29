@@ -97,6 +97,8 @@ pub mod denoiser;
 pub mod fsr;
 #[cfg(test)]
 mod ffx_card;
+#[cfg(test)]
+mod fg_bench;
 mod fsrfg;
 pub mod xess;
 pub mod xefg;

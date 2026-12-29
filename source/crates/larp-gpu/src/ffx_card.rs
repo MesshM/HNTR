@@ -103,6 +103,29 @@ impl Card {
         }
     }
 
+    /// The card's milliseconds for what `record` puts in one list of its own.
+    pub(crate) fn time<R>(&self, record: impl FnOnce(&ID3D12GraphicsCommandList) -> R) -> (R, f64) {
+        let back = self.buffer(16, D3D12_HEAP_TYPE_READBACK);
+        unsafe {
+            let mut heap: Option<ID3D12QueryHeap> = None;
+            let desc = D3D12_QUERY_HEAP_DESC { Type: D3D12_QUERY_HEAP_TYPE_TIMESTAMP, Count: 2, NodeMask: 0 };
+            self.device.CreateQueryHeap(&desc, &mut heap).unwrap();
+            let heap = heap.unwrap();
+            let result = self.run(|list| {
+                list.EndQuery(&heap, D3D12_QUERY_TYPE_TIMESTAMP, 0);
+                let result = record(list);
+                list.EndQuery(&heap, D3D12_QUERY_TYPE_TIMESTAMP, 1);
+                list.ResolveQueryData(&heap, D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, &back, 0);
+                result
+            });
+            let mut mapped = std::ptr::null_mut();
+            back.Map(0, None, Some(&mut mapped)).unwrap();
+            let [from, to] = *mapped.cast::<[u64; 2]>();
+            back.Unmap(0, None);
+            (result, to.saturating_sub(from) as f64 * 1000.0 / self.queue.GetTimestampFrequency().unwrap() as f64)
+        }
+    }
+
     fn buffer(&self, bytes: u64, heap: D3D12_HEAP_TYPE) -> ID3D12Resource {
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,

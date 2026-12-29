@@ -63,9 +63,19 @@ const F_DEPTH_INVERTED: u32 = 1;
 const F_HDR: u32 = 2;
 const F_SHOW_B: u32 = 4;
 
+#[cfg(test)]
+thread_local! {
+    /// The switches of this thread's generations, in place of the environment's.
+    pub(crate) static RULES: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
 /// The rules turned off for comparing, as the shader's flag bits: `LARP_MVFG_OFF`, names separated by commas
 /// (nogap, noedge, noshade, nocore, noboth, nofringe), and `mvflip` for vectors that point the other way.
 fn switches() -> u32 {
+    #[cfg(test)]
+    if let Some(rules) = RULES.get() {
+        return rules;
+    }
     static FLAGS: OnceLock<u32> = OnceLock::new();
     *FLAGS.get_or_init(|| {
         let Ok(list) = std::env::var("LARP_MVFG_OFF") else { return 0 };
