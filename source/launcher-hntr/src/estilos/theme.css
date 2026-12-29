@@ -1,5 +1,5 @@
 /* Colores de los dos temas. «Cristal» es el claro y el inicial; «Atardecer», el oscuro.
- * La receta de vidrio de «Cristal» viene del frontend de Zafiro, con los colores de HNTR.
+ * Tema claro «Cristal»: paneles de vidrio con los colores de HNTR.
  * Contraste AA calculado en el peor caso del fondo: no usar grises más claros sobre vidrio. */
 :root,
 :root[data-theme="cristal"] {

@@ -88,7 +88,7 @@ El equipo y los ajustes son los mismos en las medidas de la 1.1.0 y de la 1.2.0.
 
 | | |
 |---|---|
-| Versión | HNTR 1.2.0 (`b24bb32`, 29-12-2026) y 1.1.0 (`6de3099`, 28-12-2026) |
+| Versión | HNTR 1.2.0 (29-12-2026) y 1.1.0 (`6de3099`, 28-12-2026) |
 | Gráfica | AMD Radeon RX 9060 XT 16 GB, controlador 32.0.32031.5009 (Adrenalin 26.12.1) |
 | Procesador | AMD Ryzen 7 5700X (8 núcleos, 16 hilos) |
 | Memoria | 64 GiB |
@@ -244,7 +244,7 @@ Otras opciones (`LARP_FG_REAL_AHEAD`, `LARP_LIGHTING_OWN_VIEW` y `LARP_WATER_GLA
 
 ## Qué está probado y qué no
 
-Las pruebas de la 1.2.0 en el juego son recorridos automáticos con la cámara volando. **Nadie ha conducido, andado ni jugado una misión con ella todavía.**
+Las pruebas de la 1.2.0 en el juego son recorridos automáticos con la cámara volando. **Nadie ha conducido, andado ni jugado una misión con ella todavía.** Las medidas son de la compilación anterior a retirar las sombras cercanas y cambiar «Ultra»; la final pasó las pruebas automáticas y no se ha vuelto a abrir en el juego.
 
 | Probado en el juego | Sin probar |
 |---|---|
