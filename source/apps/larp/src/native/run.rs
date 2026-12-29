@@ -20,6 +20,8 @@ mod pt_lights;
 mod pt_scene_hook;
 #[path = "stream_tick.rs"]
 mod stream_tick;
+#[path = "../run/tree_quality.rs"]
+mod tree_quality;
 #[path = "upscaler_vtable.rs"]
 mod upscaler_vtable;
 
@@ -532,6 +534,8 @@ pub fn run(
     crate::frustum::install(&rva_hash_hex, image.base());
     crate::loading_guard::install(image.base());
     near_shadows::install(&rva_hash_hex, image.base());
+    // SAFETY: the validated title image, before any title code runs.
+    unsafe { tree_quality::install_distance(&rva_hash_hex, image.base()) }?;
     // SAFETY: the validated title image, before any title code runs.
     unsafe { crate::guards::install(&rva_hash_hex, image.base()) };
     observe_frames(trace_jobs);
