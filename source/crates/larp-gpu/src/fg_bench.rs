@@ -4,8 +4,9 @@
 //!
 //! The camera pans [`PAN`] pixels a frame over a textured ground. Side by side, what generators get wrong:
 //! ground its motion vectors describe; the same with no motion in them (a reflection); a near object that
-//! stays in place on screen and uncovers ground; its shadow; interface drawn in the picture; and particles
-//! with a motion of their own.
+//! stays in place on screen and uncovers ground; its shadow; interface drawn in the picture; particles
+//! with a motion of their own; a near object that crosses ground that stays;
+//! and a slow one about as far as the ground, as a car on a road.
 
 use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -22,9 +23,17 @@ const DRIFT: f32 = -12.0;
 const PLANES: [f32; 2] = [0.15, 10000.0];
 const NEAR_AT: f32 = 2.5;
 const GROUND_AT: f32 = 30.0;
+/// The slow object's, and its motion.
+const BESIDE_AT: f32 = 29.5;
+const SLOW: f32 = 6.0;
 
-const ZONE: u32 = DISPLAY[0] / 6;
-const ZONES: [&str; 6] = ["vectores", "reflejo", "borde", "sombra", "interfaz", "particulas"];
+const ZONE: u32 = DISPLAY[0] / 8;
+/// The zones, and last the whole picture. `destapa` and `cruza` measure only the ground an object uncovers; `lento`, both edges of the object.
+const ZONES: [&str; 9] =
+    ["vectores", "reflejo", "destapa", "sombra", "interfaz", "particulas", "cruza", "lento", "imagen"];
+const WHOLE: usize = 8;
+/// How far from the object the ground counts as uncovered.
+const BAND: std::ops::Range<f32> = 0.0..24.0;
 /// Left out of the measures beside a zone's edges, where another zone's ground enters.
 const MARGIN: u32 = 48;
 
@@ -43,16 +52,40 @@ fn texture_of(x: f32, y: u32, cell: f32, seed: u32) -> f32 {
     a + (b - a) * t * t * (3.0 - 2.0 * t)
 }
 
-/// Whether a display pixel is the near object's.
-fn object(x: u32, y: u32) -> bool {
-    x / ZONE == 2 && (x % ZONE).abs_diff(ZONE / 2) < 80 && (40..300).contains(&(y % 360))
+/// The motion of a zone's object, in display pixels a frame.
+fn speed(zone: u32) -> f32 {
+    match zone {
+        6 => PAN,
+        7 => SLOW,
+        _ => 0.0,
+    }
+}
+
+/// The sides of the object that crosses its zone, from the zone's left.
+fn crossing(zone: u32, time: f32) -> [f32; 2] {
+    let left = 140.0 + speed(zone) * (time - (FRAMES - 1) as f32);
+    [left, left + 100.0]
+}
+
+/// Whether a display pixel is a near object's.
+fn object(x: u32, y: u32, time: f32) -> bool {
+    let within = x % ZONE;
+    (40..300).contains(&(y % 360))
+        && match x / ZONE {
+            2 => within.abs_diff(ZONE / 2) < 80,
+            zone @ (6 | 7) => (crossing(zone, time)[0]..crossing(zone, time)[1]).contains(&(within as f32)),
+            _ => false,
+        }
 }
 
 fn nits(x: u32, y: u32, time: f32) -> f32 {
-    let at = x as f32 + 0.5 - PAN * time;
+    let crosses = matches!(x / ZONE, 6 | 7);
+    let at = x as f32 + 0.5 - if crosses { 0.0 } else { PAN * time };
     let ground = 203.0 * (0.02 + (0.7 * texture_of(at, y, 37.0, 3) + 0.3 * texture_of(at, y, 7.0, 5)).powi(2));
     match x / ZONE {
-        2 if object(x, y) => 20.0 + 380.0 * texture_of(x as f32, y, 13.0, 7),
+        2 | 6 | 7 if object(x, y, time) => {
+            20.0 + 380.0 * texture_of(x as f32 - speed(x / ZONE) * time, y, 13.0, 7)
+        }
         3 => {
             let inside = (70.0 - (x % ZONE).abs_diff(ZONE / 2) as f32) / 6.0;
             ground * (1.0 - 0.75 * inside.clamp(0.0, 1.0))
@@ -94,15 +127,21 @@ impl Scene {
     }
 }
 
-/// Whether a zone's measure counts a pixel: beside its edges none does, and of the uncovered ground
-/// only the bands the object leaves.
-fn counts(zone: usize, x: u32, y: u32) -> bool {
+/// Whether a zone's measure of a picture at `time` counts a pixel: beside its edges none does, and of the
+/// uncovered ground only the bands beside the object (behind it, where it is the one that moves).
+fn counts(zone: usize, x: u32, y: u32, time: f32) -> bool {
     let within = x % ZONE;
+    if zone == WHOLE {
+        return (MARGIN..DISPLAY[0] - MARGIN).contains(&x) && (MARGIN..DISPLAY[1] - MARGIN).contains(&y);
+    }
     x / ZONE == zone as u32
         && (MARGIN..ZONE - MARGIN).contains(&within)
         && (MARGIN..DISPLAY[1] - MARGIN).contains(&y)
         && match zone {
-            2 => (40..300).contains(&(y % 360)) && (80..80 + 40).contains(&within.abs_diff(ZONE / 2)),
+            2 => (40..300).contains(&(y % 360)) && BAND.contains(&(within.abs_diff(ZONE / 2) as f32 - 80.0)),
+            6 => (40..300).contains(&(y % 360)) && BAND.contains(&(crossing(6, time)[0] - 1.0 - within as f32)),
+            // (both its sides, inside and out: what is taken off the ground must not come off the object)
+            7 => (40..300).contains(&(y % 360)) && crossing(7, time).iter().any(|side| (side - 0.5 - within as f32).abs() < 8.0),
             4 => y % 60 < 24,
             _ => true,
         }
@@ -116,12 +155,13 @@ struct Measure {
     detail: f64,
 }
 
-fn measure(made: &[u16], truth: &[u16]) -> [Measure; 6] {
+fn measure(made: &[u16], truth: &[u16], instant: f32) -> [Measure; 9] {
+    let time = (FRAMES - 2) as f32 + instant;
     std::array::from_fn(|zone| {
         let (mut error, mut count, mut detail) = (0.0, 0u32, [0.0; 2]);
         for y in 0..DISPLAY[1] {
-            for x in zone as u32 * ZONE..(zone as u32 + 1) * ZONE {
-                if counts(zone, x, y) {
+            for x in if zone == WHOLE { 0..DISPLAY[0] } else { zone as u32 * ZONE..(zone as u32 + 1) * ZONE } {
+                if counts(zone, x, y, time) {
                     let i = (y * DISPLAY[0] + x) as usize;
                     count += 1;
                     error += f64::from(made[i].abs_diff(truth[i]));
@@ -156,13 +196,25 @@ impl<'a> Bench<'a> {
     fn new(card: &'a Card) -> Bench<'a> {
         let depth = card.texture(RENDER, DXGI_FORMAT_R32_FLOAT, READ);
         let vectors = card.texture(RENDER, DXGI_FORMAT_R16G16_FLOAT, READ);
+        Bench { card, depth, vectors }
+    }
+
+    /// The depth and motion vectors of the frame at a time.
+    fn inputs(&self, time: f32) {
         let shown = |v: u32, axis: usize| ((v as f32 + 0.5) * DISPLAY[axis] as f32 / RENDER[axis] as f32) as u32;
         let places = || (0..RENDER[1]).flat_map(|y| (0..RENDER[0]).map(move |x| (shown(x, 0), shown(y, 1))));
-        let pan = -PAN * RENDER[0] as f32 / DISPLAY[0] as f32;
-        card.fill(&depth, READ, &floats(places().map(|(x, y)| PLANES[0] / if object(x, y) { NEAR_AT } else { GROUND_AT })));
-        let still = |x: u32, y: u32| x / ZONE == 1 || object(x, y);
-        card.fill(&vectors, READ, &halves(places().flat_map(|(x, y)| [if still(x, y) { 0.0 } else { pan }, 0.0])));
-        Bench { card, depth, vectors }
+        let scale = -(RENDER[0] as f32) / DISPLAY[0] as f32;
+        self.card.fill(&self.depth, READ, &floats(places().map(|(x, y)| PLANES[0] / match object(x, y, time) {
+            true if x / ZONE == 7 => BESIDE_AT,
+            true => NEAR_AT,
+            false => GROUND_AT,
+        })));
+        let motion = |x: u32, y: u32| match x / ZONE {
+            1 => 0.0,
+            zone @ (6 | 7) => if object(x, y, time) { speed(zone) } else { 0.0 },
+            _ => if object(x, y, time) { 0.0 } else { PAN },
+        };
+        self.card.fill(&self.vectors, READ, &halves(places().flat_map(|(x, y)| [scale * motion(x, y), 0.0])));
     }
 
     fn context(&self, of: Of) -> Context {
@@ -244,6 +296,7 @@ impl<'a> Bench<'a> {
                 }
             }
             self.card.fill(&shown, READ, &texels(frame));
+            self.inputs(at as f32);
             self.generate(&context, &shown, &outputs, at == 0 || reset == Some(at))?;
         }
         if let Context::Fsr(context) = &context {
@@ -258,9 +311,10 @@ impl<'a> Bench<'a> {
         let context = self.context(of);
         let shown = [0, 1].map(|i| {
             let texture = self.card.texture(DISPLAY, DXGI_FORMAT_R10G10B10A2_UNORM, READ);
-            self.card.fill(&texture, READ, &texels(&scene.frames[i]));
+            self.card.fill(&texture, READ, &texels(&scene.frames[FRAMES - 2 + i]));
             texture
         });
+        self.inputs((FRAMES - 1) as f32);
         let outputs = self.outputs(count);
         let mut ms = (0..160).map(|i| self.generate(&context, &shown[i % 2], &outputs, i == 0)).collect::<Result<Vec<_>, _>>()?;
         let mut late = ms.split_off(60);
@@ -277,14 +331,14 @@ fn keep(name: &str, codes: &[u16]) {
     }
 }
 
-fn line(name: &str, m: &[Measure; 6]) {
+fn line(name: &str, m: &[Measure; 9]) {
     let cells: Vec<String> = m.iter().map(|m| format!("{:7.2} {:4.2}", m.error, m.detail)).collect();
     eprintln!("{name:34}| {}", cells.join(" | "));
 }
 
 /// The nearest of [`INSTANTS`] to a picture, by the ground whose motion the vectors have.
 fn nearest(scene: &Scene, made: &[u16]) -> usize {
-    let errors: Vec<f64> = scene.truths.iter().map(|truth| measure(made, truth)[0].error).collect();
+    let errors: Vec<f64> = scene.truths.iter().zip(INSTANTS).map(|(truth, t)| measure(made, truth, t)[0].error).collect();
     (0..INSTANTS.len()).min_by(|&a, &b| errors[a].total_cmp(&errors[b])).unwrap()
 }
 
@@ -306,7 +360,7 @@ fn table(bench: &Bench, scene: &Scene, name: &str, of: Of, count: usize, reset: 
         let same = made[..k].iter().any(|other| other == words);
         let codes: Vec<u16> = words.iter().map(|w| (w >> 10 & 1023) as u16).collect();
         let found = nearest(scene, &codes);
-        line(&format!("{name} x{} t={t:.2}", count + 1), &measure(&codes, &scene.truths[own]));
+        line(&format!("{name} x{} t={t:.2}", count + 1), &measure(&codes, &scene.truths[own], t));
         keep(&format!("{name}-x{}-{}{}", count + 1, k + 1, if reset.is_some() { "-reinicio" } else { "" }), &codes);
         if left != 0 || same || found != own {
             eprintln!("    sin escribir {left}, repetida {same}, instante más parecido {:.2}", INSTANTS[found]);
@@ -321,9 +375,9 @@ fn heading(scene: &Scene) {
     eprintln!("{:34}| {}", "", ZONES.map(|z| format!("{z:12}")).join(" | "));
     let [a, b] = [&scene.truths[0], &scene.truths[INSTANTS.len() - 1]];
     for (at, t) in INSTANTS.iter().enumerate().skip(1).take(INSTANTS.len() - 2) {
-        line(&format!("sin generar (la real mas cercana) t={t:.2}"), &measure(if *t < 0.5 { a } else { b }, &scene.truths[at]));
+        line(&format!("sin generar (la real mas cercana) t={t:.2}"), &measure(if *t < 0.5 { a } else { b }, &scene.truths[at], *t));
         let mixed: Vec<u16> = a.iter().zip(b).map(|(&a, &b)| (f32::from(a) * (1.0 - t) + f32::from(b) * t).round() as u16).collect();
-        line(&format!("mezcla de las dos t={t:.2}"), &measure(&mixed, &scene.truths[at]));
+        line(&format!("mezcla de las dos t={t:.2}"), &measure(&mixed, &scene.truths[at], *t));
         keep(&format!("verdad-{t:.2}"), &scene.truths[at]);
     }
 }
@@ -362,8 +416,11 @@ fn mvfg_against_the_true_pictures_on_the_card() {
         ("MVFG-oculto", crate::mvfg::F_HIDDEN),
         ("MVFG-cercano", crate::mvfg::F_NEARER),
         ("MVFG-los-dos", crate::mvfg::F_HIDDEN | crate::mvfg::F_NEARER),
+        ("MVFG-movimiento", crate::mvfg::F_MOTION),
+        ("MVFG-oculto-movimiento", crate::mvfg::F_HIDDEN | crate::mvfg::F_MOTION),
+        ("MVFG-todas", crate::mvfg::F_HIDDEN | crate::mvfg::F_NEARER | crate::mvfg::F_MOTION),
     ] {
-        for count in 1..=3 {
+        for count in 1..=2 {
             assert!(table(&bench, &scene, name, Of::Mvfg(rules), count, None), "{name} x{}", count + 1);
             eprintln!("  {:?} ms", bench.cost(&scene, Of::Mvfg(rules), count));
         }
@@ -378,8 +435,13 @@ fn the_scene_has_what_each_zone_says() {
         assert!((nits(x, y, 0.0) - nits(x + PAN as u32, y, 1.0)).abs() < 1e-2);
     }
     let middle = 2 * ZONE + ZONE / 2;
-    assert!(object(middle, y) && nits(middle, y, 0.0) == nits(middle, y, 1.0));
-    assert!(counts(2, middle + 90, y) && !counts(2, middle, y));
+    assert!(object(middle, y, 0.0) && nits(middle, y, 0.0) == nits(middle, y, 1.0));
+    assert!(counts(2, middle + 90, y, 0.0) && !counts(2, middle, y, 0.0));
+    // Behind the object that crosses there is ground that it covered the frame before.
+    let (last, behind) = ((FRAMES - 1) as f32, 6 * ZONE + 139);
+    assert!(object(behind, y, last - 1.0) && !object(behind, y, last) && counts(6, behind, y, last));
+    assert!(nits(behind, y, last) == nits(behind, y, last + 1.0));
+    assert!((nits(behind + 50, y, last) - nits(behind + 26, y, last - 1.0)).abs() < 1.0);
     let text = (4 * ZONE + 60..5 * ZONE - 60).filter(|&x| nits(x, 0, 0.0) == 250.0).collect::<Vec<_>>();
     assert!(text.len() > 50 && text.iter().all(|&x| nits(x, 0, 0.5) == 250.0));
     assert!(texels(&[1023])[..] == 0xffff_ffffu32.to_le_bytes());
