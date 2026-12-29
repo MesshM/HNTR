@@ -93,7 +93,7 @@ fn link(id: SettingId) -> Link {
             picks: &["off", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1"],
         },
         SettingId::RtQuality => {
-            Link::Kept { key: RT_ULTRA, var: Some("LARP_RT_ULTRA"), values: &["", "crisp", "max", "auto", "raw", "rr"], takes: Takes::Reset }
+            Link::Kept { key: RT_ULTRA, var: Some("LARP_RT_ULTRA"), values: &["", "crisp", "max"], takes: Takes::Reset }
         }
         SettingId::Hdr => Link::Kept { key: "hdr", var: Some("LARP_HDR"), values: &["", "1"], takes: Takes::Start },
         SettingId::Prompts => Link::Kept {
@@ -294,6 +294,7 @@ fn link(id: SettingId) -> Link {
         | SettingId::RawMapMsaa
         | SettingId::RawVrsEnabled
         | SettingId::RawTimecycleQuality
+        | SettingId::RtTier
         | SettingId::StandaloneRtao
         | SettingId::RtDistantFull => Link::Canon,
         SettingId::RawManualMipBias => Link::Opt {
@@ -531,7 +532,10 @@ fn reread_canon(s: &mut State) {
 
 fn canon_doc(s: &State) -> &LmbDoc {
     s.store.canon_doc.get_or_init(|| {
-        lmb_config::active_path().and_then(|path| lmb_config::canonical_snapshot(&path).ok()).unwrap_or_default()
+        lmb_config::active_path()
+            .and_then(|path| lmb_config::canonical_snapshot(&path).ok())
+            .map(|doc| larp_settings_core::rt_quality::effective(&doc))
+            .unwrap_or_default()
     })
 }
 
@@ -1480,10 +1484,7 @@ fn apply_pending_lmb_edit(doc: &mut LmbDocument, edit: Option<PendingLmbEdit>, m
         }
         Some(PendingLmbEdit::Canonical { section, key, value }) => {
             let mut canonical = doc.canonical_doc();
-            match value {
-                Some(value) => canonical.set(section, key, value),
-                None => drop(canonical.remove(section, key)),
-            }
+            larp_settings_core::rt_quality::set(&mut canonical, section, key, value);
             *doc = LmbDocument::from_file_text(&canonical.to_toml());
         }
         Some(PendingLmbEdit::Template { template, profile }) => {

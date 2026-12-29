@@ -207,6 +207,7 @@ fn menu_choices_with_probe(
                 larp_hle::settings::lmb_config::LmbDocument::new()
             }
         };
+        larp_hle::settings::boot::note_rt_quality(&doc.canonical_doc());
         let mut ach_cfg = larp_hle::settings::lmb_config::read_achievements_config(&doc);
         if larp_hle::achievements::apply_env_override(
             &mut ach_cfg,

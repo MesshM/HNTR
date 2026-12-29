@@ -339,7 +339,7 @@ pub fn resolve(doc: &LmbDoc, caps: SystemCaps, overridden: BTreeSet<String>) -> 
         effective: Some(effective.clone()),
         caps,
         overridden,
-        raw: raw_stamps(doc),
+        raw: raw_stamps(&larp_settings_core::rt_quality::effective(doc)),
     });
     (intent, effective)
 }
@@ -353,6 +353,17 @@ fn env_value(env: &[(String, String)], name: &str) -> Option<String> {
 
 fn pipeline_intent(doc: &LmbDoc, env: &[(String, String)]) -> PipelineIntent {
     resolve_pipeline_intent(doc, |name| env_value(env, name))
+}
+
+/// Says which ray tracing tier this session runs, or which half of a hand-edited choice wins.
+pub fn note_rt_quality(saved: &larp_settings_core::toml::LmbDoc) {
+    use larp_settings_core::rt_quality;
+    if let Some(tier) = rt_quality::tier(saved) {
+        println!("settings       trazado de rayos: {}", tier.name());
+        tracing::info!(escalon = tier.name(), "trazado de rayos: el escalón fija los ajustes sueltos");
+    } else if let Some(why) = rt_quality::contradiction(saved) {
+        tracing::warn!("trazado de rayos: {why}");
+    }
 }
 
 /// Records that the startup set `var` to what the pipeline resolved.

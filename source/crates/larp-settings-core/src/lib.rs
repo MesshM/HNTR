@@ -6,6 +6,7 @@ pub mod lock;
 pub mod pipeline;
 pub mod presets;
 pub mod registry;
+pub mod rt_quality;
 pub mod toml;
 
 pub const FNV1A_64_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
