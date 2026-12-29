@@ -417,3 +417,36 @@ fn a_new_denoiser_waits_for_the_one_before_it_and_not_forever() {
     assert!(gone(&seen, Duration::from_secs(10)));
     holder.join().unwrap();
 }
+
+/// The debug view's pass binds a null stencil: with the first plane named, the
+/// software device is removed as the card's was.
+#[test]
+fn views_with_nothing_bound_do_not_remove_the_device() {
+    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, IDXGIAdapter, IDXGIFactory4};
+    assert_eq!(unbound_plane(DXGI_FORMAT_X32_TYPELESS_G8X24_UINT), 1);
+    assert_eq!(unbound_plane(DXGI_FORMAT_X24_TYPELESS_G8_UINT), 1);
+    assert_eq!(unbound_plane(COLOUR), 0);
+    // SAFETY: plain creations on the software adapter.
+    let device = unsafe {
+        let factory: IDXGIFactory4 = CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)).unwrap();
+        let adapter: IDXGIAdapter = factory.EnumWarpAdapter().unwrap();
+        let mut device: Option<ID3D12Device> = None;
+        D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_11_0, &mut device).expect("a software D3D12 device");
+        device.unwrap()
+    };
+    // Not one of the pool's, which are the card's.
+    let desc = D3D12_DESCRIPTOR_HEAP_DESC {
+        Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+        NumDescriptors: VIEWS as u32,
+        Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+        NodeMask: 0,
+    };
+    let nothing = [COLOUR, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT, DXGI_FORMAT_R32_UINT].map(|format| (None, format));
+    // SAFETY: a heap of the test's own, and room in it.
+    unsafe {
+        let heap: ID3D12DescriptorHeap = device.CreateDescriptorHeap(&desc).unwrap();
+        put_views(&device, &heap, 0, &nothing, &[]);
+        device.GetDeviceRemovedReason().expect("the device lives");
+    }
+}

@@ -380,6 +380,14 @@ impl<'a> Seen<'a> {
     }
 }
 
+/// The plane a view of `format` reads where no texture is bound. A stencil is
+/// always the second one: Windows removes the device
+/// (`DXGI_ERROR_INVALID_CALL`) for a view of it, even a null one, that names
+/// the first.
+fn unbound_plane(format: DXGI_FORMAT) -> u32 {
+    u32::from(matches!(format, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT | DXGI_FORMAT_X24_TYPELESS_G8_UINT))
+}
+
 unsafe fn put_views(
     device: &ID3D12Device,
     heap: &ID3D12DescriptorHeap,
@@ -398,7 +406,7 @@ unsafe fn put_views(
                 ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
                 Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
                 Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                    Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, PlaneSlice: seen.map_or(0, |seen| seen.plane), ..Default::default() },
+                    Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, PlaneSlice: seen.map_or_else(|| unbound_plane(unbound), |seen| seen.plane), ..Default::default() },
                 },
             };
             device.CreateShaderResourceView(seen.map(|seen| seen.texture), Some(&desc), at(i));
@@ -1066,6 +1074,10 @@ pub(crate) unsafe fn show_debug_view(
         Making::Made(denoiser) => denoiser.clone(),
         _ => return None,
     };
+    // Its texture holds nothing before the first frame.
+    if held(&denoiser.running).frame == 0 {
+        return None;
+    }
     // SAFETY: the caller's live texture.
     let format = match unsafe { picture.GetDesc() }.Format {
         DXGI_FORMAT_R16G16B16A16_TYPELESS => DXGI_FORMAT_R16G16B16A16_FLOAT,
