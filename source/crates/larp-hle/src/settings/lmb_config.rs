@@ -2162,6 +2162,17 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     if doc.get_bool("diag", "gpu_crash_details").unwrap_or(false) {
         push("LARP_D3D12_DRED", "1".to_owned());
     }
+    if doc.get_bool("graphics", "screen_res_textures").unwrap_or(false) {
+        push("LARP_SCREEN_RES_TEXTURES", "1".to_owned());
+    }
+    if doc.get_str("graphics", "near_shadows").is_some_and(|v| v.trim().eq_ignore_ascii_case("high")) {
+        push("LARP_NEAR_SHADOWS", "high".to_owned());
+    }
+    match doc.get_str("graphics", "tree_distance").as_deref().map(str::trim) {
+        Some("1.5x") => push("LARP_TREE_DISTANCE", "1.5".to_owned()),
+        Some("2x") => push("LARP_TREE_DISTANCE", "2".to_owned()),
+        _ => {}
+    }
     if doc.get_bool("graphics", "standalone_rtao").unwrap_or(false) {
         push("LARP_STANDALONE_RTAO", "1".to_owned());
     }
@@ -2818,6 +2829,22 @@ vignette = true
         assert!(!asked("") && !asked("[diag]\ngpu_crash_details = false\n"));
         let kept = LmbDocument::parse(&LmbDocument::parse("[diag]\ngpu_crash_details = true\n").serialize());
         assert_eq!(kept.get_bool("diag", "gpu_crash_details"), Some(true));
+    }
+
+    #[test]
+    fn startup_plan_asks_for_the_picture_options_only_when_they_are_saved() {
+        let asked = |text: &str| {
+            let plan = build_startup_plan(&LmbDocument::from_file_text(text), false);
+            ["LARP_SCREEN_RES_TEXTURES", "LARP_NEAR_SHADOWS", "LARP_TREE_DISTANCE"]
+                .map(|var| plan.menu_vars.iter().find(|(key, _)| *key == var).map(|(_, value)| value.clone()))
+        };
+        let of = |values: [Option<&str>; 3]| values.map(|v| v.map(str::to_owned));
+        assert_eq!(asked(""), of([None; 3]));
+        assert_eq!(asked("[graphics]\nscreen_res_textures = false\nnear_shadows = \"original\"\ntree_distance = \"1x\"\n"), of([None; 3]));
+        assert_eq!(asked("[graphics]\nscreen_res_textures = true\n"), of([Some("1"), None, None]));
+        assert_eq!(asked("[graphics]\nnear_shadows = \"high\"\n"), of([None, Some("high"), None]));
+        assert_eq!(asked("[graphics]\ntree_distance = \"1.5x\"\n"), of([None, None, Some("1.5")]));
+        assert_eq!(asked("[graphics]\ntree_distance = \"2x\"\n"), of([None, None, Some("2")]));
     }
 
     #[test]

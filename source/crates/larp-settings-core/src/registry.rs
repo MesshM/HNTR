@@ -314,6 +314,9 @@ registry! {
         MenuFpsLimit, "display", "menu_fps_limit", "Pause menu and map FPS", Restart, UserPersonal, int(0, 240, 1, "fps"), "0", Engine("LARP_MENU_FPS");
         GpuCrashDetails, "diag", "gpu_crash_details", "Graphics crash details", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_D3D12_DRED");
         SafeMode, "diag", "safe_mode", "Stable mode", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_SAFE_MODE");
+        ScreenResTextures, "graphics", "screen_res_textures", "Screen-resolution textures", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_SCREEN_RES_TEXTURES");
+        NearShadows, "graphics", "near_shadows", "Near sun shadows", Restart, UserPersonal, choices!("original", "high"), "original", Engine("LARP_NEAR_SHADOWS");
+        TreeDistance, "graphics", "tree_distance", "Tree detail distance", Restart, UserPersonal, choices!("1x", "1.5x", "2x"), "1x", Engine("LARP_TREE_DISTANCE");
         ShaderReplace, "graphics", "shader_replace", "Shader replacements", Restart, UserPersonal, choices!("auto", "on", "off"), "auto", Backend::LauncherOnly;
         UiHalf, "graphics", "ui_half", "HUD and UI resolution", Restart, Quality, choices!("default", "off"), "default", Backend::LauncherOnly;
         UltimateEdition, "addons", "ultimate_edition", "Ultimate Edition (owned)", Restart, UserPersonal, Kind::Bool, "off", Backend::LauncherOnly;
