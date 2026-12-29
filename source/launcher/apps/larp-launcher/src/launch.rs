@@ -415,31 +415,48 @@ pub(crate) fn crashed_session_dir(log: &Path, n: usize) -> PathBuf {
     }
 }
 
-/// Moves every kept crashed session one place back; the oldest goes. Where a
-/// folder cannot be moved, those before it stay, and the newest is written over.
-fn make_room_for_crashed_session(log: &Path) {
-    let oldest = crashed_session_dir(log, CRASHED_SESSIONS);
-    if clean(&oldest).is_err() {
-        return;
-    }
-    if oldest.is_dir() {
+/// Moves the kept crashed sessions one place back to free the first; the
+/// oldest goes. A folder with files that are not ours is left where it is,
+/// whole, and the others go round it. False: the first is not free.
+fn make_room_for_crashed_session(log: &Path) -> bool {
+    let place = |n| crashed_session_dir(log, n);
+    let free = (2..=CRASHED_SESSIONS).find(|&n| matches!(place(n).try_exists(), Ok(false)));
+    let Some(free) = free.or_else(|| (2..=CRASHED_SESSIONS).rev().find(|&n| holds_only_ours(&place(n)))) else {
+        return false;
+    };
+    let folder = place(free);
+    if folder.is_dir() {
         for name in CRASHED_SESSION_FILES {
-            let file = oldest.join(name);
-            if clean(&file).is_ok() && file.is_file() {
-                let _ = fs::remove_file(file);
-            }
+            let _ = fs::remove_file(folder.join(name));
         }
-        // Only when nothing else is in it.
-        if fs::remove_dir(&oldest).is_err() {
-            return;
+        if fs::remove_dir(&folder).is_err() {
+            return false;
         }
     }
-    for n in (1..CRASHED_SESSIONS).rev() {
-        let (from, to) = (crashed_session_dir(log, n), crashed_session_dir(log, n + 1));
-        if clean(&from).is_ok() && from.is_dir() && fs::rename(&from, &to).is_err() {
-            return;
+    // Into the free place, the nearest before it that can move, and so on.
+    let mut to = free;
+    for n in (1..free).rev() {
+        if n > 1 && !holds_only_ours(&place(n)) {
+            continue;
         }
+        if clean(&place(n)).is_err() || fs::rename(place(n), place(to)).is_err() {
+            return false;
+        }
+        to = n;
     }
+    true
+}
+
+/// `folder` is a real one with no other files than a kept session's.
+fn holds_only_ours(folder: &Path) -> bool {
+    clean(folder).is_ok()
+        && fs::read_dir(folder).is_ok_and(|mut entries| {
+            entries.all(|entry| {
+                entry.is_ok_and(|e| {
+                    e.file_type().is_ok_and(|t| t.is_file()) && CRASHED_SESSION_FILES.iter().any(|name| e.file_name() == *name)
+                })
+            })
+        })
 }
 
 const CRASHED_SESSION_FILES: [&str; 3] = ["session.json", "play.log", "play.log.err"];
@@ -469,8 +486,11 @@ fn preserve_crashed_session(log: &Path) {
     let kept = dest.join("session.json");
     let kept = (clean(&kept).is_ok() && kept.is_file()).then(|| read(&kept, 65536).ok()).flatten();
     // The same crash seen again takes its own place, not another's.
-    if kept.is_some_and(|raw| id(&raw) != id(&read(&session_path, 65536).unwrap_or_default())) {
-        make_room_for_crashed_session(log);
+    if kept.is_some_and(|raw| id(&raw) != id(&read(&session_path, 65536).unwrap_or_default()))
+        && !make_room_for_crashed_session(log)
+    {
+        // The one kept stays; this one's logs are still the `.prev` ones.
+        return;
     }
     if clean(&dest).is_err() || fs::create_dir_all(&dest).is_err() {
         return;
@@ -567,6 +587,39 @@ fn the_last_five_crashed_sessions_are_kept_newest_first() -> Result<()> {
         assert!(fs::read_to_string(kept.join("session.json"))?.contains(&format!("run-{run}")));
     }
     assert!(!crashed_session_dir(&log, CRASHED_SESSIONS + 1).exists());
+    Ok(())
+}
+
+#[test]
+fn a_crashed_session_with_a_file_of_the_users_is_never_touched() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("logs");
+    fs::create_dir_all(&log)?;
+    let crash = |n: usize| -> Result<()> {
+        fs::write(log.join("session.json"), format!(r#"{{"exit_code":-2005270522,"launch_id":"run-{n}","pending":false}}"#))?;
+        fs::write(log.join("play.log.err"), format!("err {n}"))?;
+        preserve_crashed_session(&log);
+        Ok(())
+    };
+    let kept = |place: usize| fs::read_to_string(crashed_session_dir(&log, place).join("play.log.err")).unwrap_or_default();
+    let all = || (1..=CRASHED_SESSIONS).map(|n| kept(n).replace("err ", "")).collect::<Vec<_>>().join(" ");
+    (1..=5).try_for_each(crash)?;
+    assert_eq!(all(), "5 4 3 2 1");
+    // In the oldest: it stays whole, and the next oldest goes.
+    fs::write(crashed_session_dir(&log, 5).join("notes.txt"), "mine")?;
+    crash(6)?;
+    assert_eq!(all(), "6 5 4 3 1");
+    assert_eq!(fs::read_to_string(crashed_session_dir(&log, 5).join("notes.txt"))?, "mine");
+    // In one of the middle: the others go round it.
+    fs::write(crashed_session_dir(&log, 3).join("notes.txt"), "mine")?;
+    crash(7)?;
+    assert_eq!(all(), "7 6 4 5 1");
+    // In every place but the first: nothing is written over.
+    for place in [2, 4] {
+        fs::write(crashed_session_dir(&log, place).join("notes.txt"), "mine")?;
+    }
+    crash(8)?;
+    assert_eq!(all(), "7 6 4 5 1");
     Ok(())
 }
 

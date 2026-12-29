@@ -281,6 +281,15 @@ fn menu_choices_with_probe(
         return (stream.or(plan.stream_budget_mb), card.or(plan.card_budget_mb));
     }
 
+    // With no `lmb.toml` too, and before anything reads these variables.
+    let safe_mode = std::env::var(larp_hle::settings::lmb_config::SAFE_MODE_VAR).ok();
+    for (var, value) in safe_mode_without_file(safe_mode.as_deref()) {
+        larp_hle::settings::record_override(var);
+        // SAFETY: single-threaded startup before worker threads spawn.
+        unsafe { std::env::set_var(var, &value) };
+        println!("settings       stable mode: {var}={value}");
+    }
+
     let mut ach_cfg = larp_hle::achievements::AchievementsConfig::default();
     if larp_hle::achievements::apply_env_override(
         &mut ach_cfg,
@@ -339,6 +348,52 @@ fn menu_choices_with_probe(
     }
     let budget = |key: &str| value(key).and_then(|v| crate::parse_budget_mb(&v).ok());
     (stream.or_else(|| budget("stream_budget")), card.or_else(|| budget("card_budget")))
+}
+
+/// The stable mode's variables for a run with no `lmb.toml`, given
+/// `LARP_SAFE_MODE`'s value.
+fn safe_mode_without_file(var: Option<&str>) -> Vec<(&'static str, String)> {
+    use larp_hle::settings::lmb_config::{LmbDocument, ask_safe_mode, build_startup_plan};
+    let mut doc = LmbDocument::new();
+    ask_safe_mode(&mut doc, var);
+    build_startup_plan(&doc, false).safe_mode
+}
+
+#[cfg(test)]
+#[test]
+fn the_stable_mode_needs_no_settings_file() {
+    assert!(safe_mode_without_file(None).is_empty() && safe_mode_without_file(Some("0")).is_empty());
+    let vars = safe_mode_without_file(Some("1"));
+    for (var, value) in [("LARP_RAY_REGENERATION", "0"), ("LARP_PT_LITE", "0"), ("LARP_FRAME_RATE", "40"), ("LARP_D3D12_DRED", "1")] {
+        assert!(vars.iter().any(|(v, to)| *v == var && to == value), "{var}");
+    }
+}
+
+/// The path a run with no `lmb.toml` takes, whole: in a process of its own,
+/// for it writes the environment.
+#[cfg(test)]
+#[test]
+fn a_run_without_a_settings_file_starts_in_the_stable_mode() {
+    const CHILD: &str = "LARP_TEST_SAFE_MODE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+            .env(CHILD, "1")
+            .env(larp_hle::settings::lmb_config::SAFE_MODE_VAR, "1")
+            .env("LARP_RAY_REGENERATION", "1")
+            .env("LARP_DATA_DIR", std::env::temp_dir().join("larp-no-title-data"))
+            .env_remove("LARP_CONFIG")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        return;
+    }
+    assert!(larp_hle::settings::lmb_config::active_path().is_none());
+    let nowhere = std::env::temp_dir().join("larp-no-title/title.exe");
+    menu_choices_with_probe(&nowhere, None, None, |_| unreachable!("no file, no pipeline"));
+    for (var, value) in [("LARP_RAY_REGENERATION", "0"), ("LARP_REJECT_INDIRECT_RANGES", "1"), ("LARP_MENU_FPS", "60"), ("LARP_FRAME_RATE", "40")] {
+        assert_eq!(std::env::var(var).as_deref(), Ok(value), "{var}");
+    }
 }
 
 fn menu_sets(key: &str, in_env: bool, bench: bool) -> bool {

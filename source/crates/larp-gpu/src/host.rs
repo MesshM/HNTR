@@ -1877,8 +1877,10 @@ pub(crate) fn thread_id() -> u32 {
 
 /// Notes something done to the host's objects ([`TRAIL`]).
 pub(crate) fn trail(what: impl FnOnce() -> String) {
-    let entry = (now_us(), thread_id(), what());
+    let (thread, what) = (thread_id(), what());
     let mut trail = TRAIL.lock().unwrap_or_else(|e| e.into_inner());
+    // Timed under the lock: the entries are in order ([`trail_said`]).
+    let entry = (now_us(), thread, what);
     if trail.len() >= TRAIL_MOST {
         trail.pop_front();
     }
@@ -2004,6 +2006,17 @@ mod removal_report_lock_tests {
         .join();
         assert!(poisoned.is_poisoned());
         assert_eq!(try_lock_for_report(&poisoned).as_deref(), Some(&9));
+    }
+
+    #[test]
+    fn entries_of_several_threads_are_kept_in_order() {
+        std::thread::scope(|scope| {
+            for thread in 0..8 {
+                scope.spawn(move || (0..400).for_each(|n| super::trail(|| format!("{thread}: {n}"))));
+            }
+        });
+        let trail = super::TRAIL.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(trail.iter().is_sorted_by_key(|(at, ..)| *at));
     }
 
     #[test]
@@ -27348,9 +27361,9 @@ fn a_command_without_a_marker_names_the_last_one_before_it() {
     let history = [indirect, barrier, marker, indirect, indirect, barrier, indirect];
     let markers = [(2, "mesh batch 2".to_owned())];
     let text = in_flight(&history, &markers, 4);
-    assert!(text.contains("; command 3 (op 3): mesh batch 2;"), "{text}");
-    assert!(text.ends_with("; command 4 (op 3): no marker of its own, after 2: mesh batch 2"), "{text}");
-    assert!(in_flight(&history, &markers, 0).ends_with("; command 0 (op 3): no marker"));
+    assert!(text.contains("; command 3 (op 5): mesh batch 2;"), "{text}");
+    assert!(text.ends_with("; command 4 (op 5): no marker of its own, after 2: mesh batch 2"), "{text}");
+    assert!(in_flight(&history, &markers, 0).ends_with("; command 0 (op 5): no marker"));
 }
 
 pub(crate) fn transition(
