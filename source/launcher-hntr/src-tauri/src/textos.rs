@@ -76,8 +76,8 @@ textos! {
     "graphics.upscaler" => "Escalado", "Más FPS", "Dibuja menos píxeles y reconstruye la imagen. En una gráfica AMD, elige FSR.";
     "graphics.upscaler_mode" => "Modo de escalado", "Imagen o fluidez", "Calidad se ve más nítida; Equilibrado y Rendimiento dan más FPS.", "Medido frente a Calidad: Equilibrado +7 % de FPS, Rendimiento +13 %.";
     "graphics.sharpening" => "Enfoque de imagen", "Nitidez", "Realza los bordes después de escalar. Demasiado deja halos.";
-    "graphics.fg_backend" => "Generador de fotogramas", "Fluidez", "Quién crea los fotogramas intermedios. «Automático» usa FSR en AMD; MVFG es el generador propio de HNTR.";
-    "graphics.fg_multiplier" => "Fotogramas generados", "Fluidez", "El movimiento se ve más fluido, pero la respuesta sigue la de los FPS reales. Con FSR y XeSS, ×2 como máximo.", "Medido con FSR ×2: sin generar hay un 11 % más de FPS reales y la mitad en pantalla.";
+    "graphics.fg_backend" => "Generador de fotogramas", "Fluidez", "Quién crea los fotogramas intermedios. «Automático» usa FSR en AMD.";
+    "graphics.fg_multiplier" => "Fotogramas generados", "Fluidez", "×2 añade un fotograma generado a cada uno real. El movimiento se ve más fluido, pero la respuesta sigue la de los FPS reales.", "Medido con FSR ×2: sin generar hay un 11 % más de FPS reales y la mitad en pantalla.";
     "graphics.fg_camera" => "Datos de cámara", "Avanzado", "«Real» usa la cámara del juego; «Proyección», solo si ves fallos en los fotogramas generados.";
     "graphics.ui_half" => "Resolución de la interfaz", "Avanzado", "«Del juego» respeta su tamaño; «No» la dibuja completa.";
 

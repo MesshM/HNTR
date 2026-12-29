@@ -13,7 +13,7 @@ interface Inicio {
   ramMib: number; monitores: [string, string][]; jugando: boolean; preparando: boolean; version: string; cierreGrafica: boolean
 }
 interface Ajuste {
-  id: string; clave: string; grupo: string; apartado: string; reinicia: boolean; nota: string; bloqueado: boolean; nombre: string; etiqueta: string; leyenda: string; coste: string; tipo: string; opciones: string[]
+  id: string; clave: string; grupo: string; apartado: string; reinicia: boolean; nota: string; bloqueado: boolean; efectivo: string; nombre: string; etiqueta: string; leyenda: string; coste: string; tipo: string; opciones: string[]
   minimo: number; maximo: number; paso: number; unidad: string; valor: string; defecto: string
 }
 interface Copia { id: string; fecha: number; bytes: number }
@@ -158,13 +158,10 @@ function estado(): [string, string, string, boolean] {
 const valor = (id: string) => ajustes.find(a => a.id === id)
 const ver = (id: string) => { const a = valor(id); return a ? opcion(a.clave, a.valor) : '—' }
 
-/** Lo que de verdad hará el juego: FSR y XeSS recortan un ×3 guardado a ×2. */
+/** Lo que de verdad hará el juego, según el mismo resolvedor que usa el arranque. */
 function generacion(): string {
-  const generador = valor('graphics.fg_backend'), m = valor('graphics.fg_multiplier')
-  // Sin escalado el motor no genera fotogramas.
-  if (!m || m.valor === 'off' || generador?.valor === 'off' || valor('graphics.upscaler')?.valor === 'off') return 'No'
-  const real = generador?.valor === 'mvfg' || m.opciones.includes(m.valor) ? m.valor : '2x'
-  return opcion('fg_multiplier', real)
+  const real = valor('graphics.fg_multiplier')?.efectivo
+  return real && real !== 'off' ? opcion('fg_multiplier', real) : 'No'
 }
 
 function pintarEstado(): void {

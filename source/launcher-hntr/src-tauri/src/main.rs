@@ -8,7 +8,8 @@ mod secciones;
 mod textos;
 
 use anyhow::{Context, Result, ensure};
-use larp_launcher::{discover, launch, mods, native_setup, saves, store};
+use larp_launcher::{discover, frontier::effective_pipeline, launch, mods, native_setup, saves, store};
+use larp_settings::lmb_config::LmbConfig;
 use serde::Serialize;
 use std::{
     fs,
@@ -129,10 +130,15 @@ fn inicio(app: State<'_, App>) -> Inicio {
     }
 }
 
+/// Los ajustes, con lo que el motor hará de verdad en este equipo.
+fn ajustes_de(app: &App, cfg: &LmbConfig) -> Vec<ajustes::Ajuste> {
+    ajustes::lista_con(cfg, &effective_pipeline(&app.root, cfg, &app.hardware()))
+}
+
 #[tauri::command(async)]
 fn leer_ajustes(app: State<'_, App>) -> Salida<Vec<ajustes::Ajuste>> {
     let _guard = app.guardar.lock().unwrap();
-    Ok(ajustes::lista(&store::load_lmb(&app.root).map_err(texto)?))
+    Ok(ajustes_de(&app, &store::load_lmb(&app.root).map_err(texto)?))
 }
 
 #[tauri::command(async)]
@@ -144,7 +150,7 @@ fn cambiar_ajuste(app: State<'_, App>, id: String, valor: String) -> Salida<Vec<
         let (mut cfg, _) = larp_launcher::migrate::migrate_if_needed(&app.root)?;
         ajustes::cambiar(&mut cfg, &id, &valor)?;
         store::save_lmb(&app.root, &cfg, &format!("HNTR: {id}"))?;
-        Ok(ajustes::lista(&store::load_lmb(&app.root)?))
+        Ok(ajustes_de(&app, &store::load_lmb(&app.root)?))
     })()
     .map_err(texto)
 }

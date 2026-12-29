@@ -2,6 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use larp_settings::lmb_config::LmbConfig;
 use larp_settings_core::{
+    pipeline::{self, EffectivePipeline, FG_MOST, FgBackend, FgMultiplier, MVFG_OFFERED, PipelineIntent, SystemCaps, fg_most},
     registry::{BlockKind, Kind, RAW_BLOCK_REGISTRY, REGISTRY, RawBlockDef, SettingDef, SettingId, When},
     toml::{LmbValue, parse_tolerant_bool},
 };
@@ -23,6 +24,8 @@ pub struct Ajuste {
     pub nota: &'static str,
     /// Lo decide otro ajuste: se ve pero no se cambia.
     pub bloqueado: bool,
+    /// Solo en el multiplicador: lo que de verdad aplica el motor («off» o «2x»).
+    pub efectivo: &'static str,
     pub nombre: &'static str,
     pub etiqueta: &'static str,
     pub leyenda: &'static str,
@@ -50,16 +53,6 @@ const SIN_LECTOR: [&str; 4] = ["desired_fps", "graphics_quality_preset", "textur
 /// `view_distance` y `lod_scale` mueven el mismo valor del juego: una sola lista para los dos.
 const DISTANCIAS: [&str; 8] = ["0.25", "0.5", "0.75", "1", "1.25", "1.5", "2", "4"];
 
-/// Lo que el motor hace de verdad con cada generador: FSR y XeSS se quedan en ×2 en estas
-/// gráficas y MVFG se ofrece hasta ×3 (experimental). Nunca ×4 o más.
-fn multiplicadores(generador: &str) -> &'static [&'static str] {
-    match generador {
-        "off" => &["off"],
-        "mvfg" => &["off", "2x", "3x"],
-        _ => &["off", "2x"],
-    }
-}
-
 /// Con un escalón de «Calidad del trazado de rayos» el motor pone estos por su cuenta.
 const CON_ESCALON: [&str; 7] = [
     "raw_block.global_illumination_quality",
@@ -75,12 +68,19 @@ fn lo_decide_el_escalon(escalon: &str, id: &str) -> bool {
     escalon != "custom" && CON_ESCALON.contains(&id)
 }
 
-/// El registro nombra perfiles que la biblioteca no sabe aplicar o que son otro con distinto nombre.
+/// El registro nombra perfiles que la biblioteca no sabe aplicar o que son otro con distinto
+/// nombre, y generadores y multiplicadores que esta versión no ofrece.
 fn sin_uso(def: &SettingDef, opcion: &str) -> bool {
-    let mut cfg = LmbConfig::default();
-    def.id == SettingId::GraphicsPreset
-        && (cfg.apply_profile(opcion).is_err()
-            || cfg.document().get(def.section, def.key).and_then(LmbValue::scalar_text).as_deref() != Some(opcion))
+    match def.id {
+        SettingId::GraphicsPreset => {
+            let mut cfg = LmbConfig::default();
+            cfg.apply_profile(opcion).is_err()
+                || cfg.document().get(def.section, def.key).and_then(LmbValue::scalar_text).as_deref() != Some(opcion)
+        }
+        SettingId::FgBackend => !MVFG_OFFERED && FgBackend::parse(opcion) == Some(FgBackend::Mvfg),
+        SettingId::FgMultiplier => FgMultiplier::from_token(opcion).is_some_and(|m| m.factor() > FG_MOST.factor()),
+        _ => false,
+    }
 }
 
 fn normal(texto: String, bool: bool) -> String {
@@ -101,6 +101,7 @@ fn de_registro(cfg: &larp_settings_core::toml::LmbDoc, def: &'static SettingDef)
         reinicia: def.when == When::Restart,
         nota: "",
         bloqueado: false,
+        efectivo: "",
         // Un ajuste sin texto propio sale con el nombre del motor; hay una prueba que lo impide.
         nombre: def.label,
         etiqueta: "",
@@ -151,6 +152,7 @@ fn de_bloque(cfg: &larp_settings_core::toml::LmbDoc, def: &'static RawBlockDef) 
         reinicia: def.when == When::Restart,
         nota: "",
         bloqueado: false,
+        efectivo: "",
         nombre: def.label,
         etiqueta: "",
         leyenda: "",
@@ -179,10 +181,13 @@ fn ajustar(a: &mut Ajuste, doc: &larp_settings_core::toml::LmbDoc) {
         }
         // Los valores de antes se usan como `crisp`; en el archivo se quedan como están.
         "rt_ultra" if ["raw", "rr", "auto"].contains(&a.valor.as_str()) => a.valor = "crisp".into(),
-        "fg_multiplier" => {
-            let generador = guardado("fg_backend").unwrap_or_else(|| "auto".into());
-            a.opciones = multiplicadores(&generador).iter().map(|v| v.to_string()).collect();
-        }
+        "fg_multiplier" => match guardado("fg_backend").and_then(|v| FgBackend::parse(&v)) {
+            Some(FgBackend::Off) => a.opciones = vec!["off".into()],
+            otro => {
+                let most = fg_most(otro.unwrap_or(FgBackend::Auto)).0.factor();
+                a.opciones.retain(|o| FgMultiplier::from_token(o).is_some_and(|m| m.factor() <= most));
+            }
+        },
         "view_distance" => {
             a.opciones = DISTANCIAS.map(String::from).to_vec();
             if let Some(objetos) = guardado("lod_scale").and_then(|v| v.parse::<f64>().ok())
@@ -208,12 +213,11 @@ fn nota(id: &str, valor: &str, de: &HashMap<String, String>) -> &'static str {
         "graphics.fg_multiplier" if valor != "off" && v("graphics.fg_backend") == "off" => {
             "El generador está en «No»: no se generan fotogramas."
         }
-        "graphics.fg_multiplier" if v("graphics.fg_backend") != "mvfg" && !["off", "2x"].contains(&valor) => {
-            "Con este generador se queda en ×2."
+        "graphics.fg_multiplier" if valor != "off" && v("efectivo") == "off" => {
+            "Con esta configuración no se generan fotogramas."
         }
-        "graphics.fg_multiplier" if valor == "3x" && si("display.vsync") => {
-            "Con sincronía vertical en un monitor de 60 Hz o menos se queda en ×2."
-        }
+        "graphics.fg_multiplier" if valor != "off" && valor != v("efectivo") => "En esta versión se queda en ×2.",
+        "graphics.fg_backend" if !MVFG_OFFERED && valor == "mvfg" => "MVFG no se usa en esta versión: se genera con FSR.",
         "graphics.fg_camera" if !genera => "Solo cuenta con la generación activada.",
         "graphics.standalone_rtao" if !["fsr", "xess"].contains(&v("graphics.upscaler")) => "Necesita FSR o XeSS.",
         "graphics.latency_mode" if valor != "off" && genera && !si("graphics.frame_warp_with_fg") => {
@@ -249,7 +253,14 @@ fn nota(id: &str, valor: &str, de: &HashMap<String, String>) -> &'static str {
     }
 }
 
+/// La lista sin saber nada del equipo.
 pub fn lista(cfg: &LmbConfig) -> Vec<Ajuste> {
+    let intento = PipelineIntent::from_lmb(&cfg.document());
+    lista_con(cfg, &pipeline::resolve_pipeline(&intento, &SystemCaps::default()))
+}
+
+/// `resuelto` es lo que el motor hará con estos ajustes en este equipo.
+pub fn lista_con(cfg: &LmbConfig, resuelto: &EffectivePipeline) -> Vec<Ajuste> {
     let doc = cfg.document();
     let mut lista: Vec<Ajuste> = REGISTRY
         .iter()
@@ -261,10 +272,14 @@ pub fn lista(cfg: &LmbConfig) -> Vec<Ajuste> {
             a
         })
         .collect();
-    let valores: HashMap<String, String> = lista.iter().map(|a| (a.id.clone(), a.valor.clone())).collect();
+    let mut valores: HashMap<String, String> = lista.iter().map(|a| (a.id.clone(), a.valor.clone())).collect();
+    valores.insert("efectivo".into(), resuelto.fg_multiplier.as_str().into());
     let escalon = valores.get("graphics.rt_quality").map_or("custom", String::as_str);
     for a in &mut lista {
         a.nota = nota(&a.id, &a.valor, &valores);
+        if a.clave == "fg_multiplier" {
+            a.efectivo = resuelto.fg_multiplier.as_str();
+        }
         a.bloqueado = lo_decide_el_escalon(escalon, &a.id);
         if a.bloqueado {
             a.nota = "Lo decide «Calidad del trazado de rayos»: el valor de aquí no se usa. Ponla en «Personalizada» para cambiarlo.";
@@ -393,19 +408,35 @@ mod tests {
     }
 
     #[test]
-    fn el_multiplicador_solo_ofrece_lo_que_da_el_generador() {
-        let casos: [(&str, &[&str]); 5] = [
-            ("auto", &["off", "2x"]),
-            ("fsr", &["off", "2x"]),
-            ("xess", &["off", "2x"]),
-            ("mvfg", &["off", "2x", "3x"]),
-            ("off", &["off"]),
-        ];
-        for (generador, esperado) in casos {
+    fn no_hay_mas_de_x2_ni_mvfg() {
+        for (generador, esperado) in [("auto", &["off", "2x"][..]), ("fsr", &["off", "2x"]), ("xess", &["off", "2x"]), ("off", &["off"])] {
             let mut cfg = LmbConfig::default();
             cambiar(&mut cfg, "graphics.fg_backend", generador).unwrap();
             assert_eq!(ajuste(&cfg, "graphics.fg_multiplier").opciones, esperado, "{generador}");
         }
+        assert!(!ajuste(&LmbConfig::default(), "graphics.fg_backend").opciones.iter().any(|o| o == "mvfg"));
+    }
+
+    #[test]
+    fn un_mvfg_o_x3_guardado_se_lee_se_conserva_y_corre_a_x2() {
+        let mut cfg = LmbConfig::parse("[graphics]\nfg_backend = \"mvfg\"\nfg_multiplier = \"3x\"\n").unwrap();
+        let multiplicador = ajuste(&cfg, "graphics.fg_multiplier");
+        assert_eq!((multiplicador.valor.as_str(), multiplicador.efectivo), ("3x", "2x"));
+        assert!(!multiplicador.nota.is_empty());
+        assert!(!ajuste(&cfg, "graphics.fg_backend").nota.is_empty());
+        cambiar(&mut cfg, "display.vsync", "on").unwrap();
+        for (clave, valor) in [("fg_backend", "mvfg"), ("fg_multiplier", "3x")] {
+            assert_eq!(cfg.document().get("graphics", clave).and_then(LmbValue::scalar_text).as_deref(), Some(valor), "{clave}");
+        }
+    }
+
+    #[test]
+    fn inicio_no_anuncia_una_generacion_que_el_motor_no_aplica() {
+        let efectivo = |texto: &str| ajuste(&LmbConfig::parse(texto).unwrap(), "graphics.fg_multiplier").efectivo;
+        assert_eq!(efectivo("[graphics]\nfg_multiplier = \"2x\"\n"), "2x");
+        assert_eq!(efectivo("[graphics]\nupscaler = \"off\"\nfg_multiplier = \"2x\"\n"), "off");
+        assert_eq!(efectivo("[graphics]\nfg_backend = \"off\"\nfg_multiplier = \"2x\"\n"), "off");
+        assert_eq!(efectivo("[graphics]\nfg_backend = \"xess\"\nfg_multiplier = \"2x\"\n"), "off");
     }
 
     #[test]

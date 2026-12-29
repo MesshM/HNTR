@@ -20,7 +20,6 @@ export function opcion(clave: string, valor: string): string {
   if (clave === 'tree_distance') return valor === '1x' ? 'Original' : '×' + valor.replace('x', '').replace('.', ',')
   if (clave === 'view_distance') return valor === '1' ? 'Del juego (×1)' : '×' + valor.replace('.', ',')
   if (clave === 'sharpening') return `${Math.round(Number(valor) * 100)} %`
-  if (clave === 'fg_multiplier' && valor === '3x') return '×3 (experimental)'
   if (clave === 'fg_multiplier') return valor.replace(/^(\d+)x$/, '×$1')
   return palabras[valor] ?? valor.replace(/^(\d+)x(\d+)$/, '$1 × $2').replace(/_/g, ' ')
 }

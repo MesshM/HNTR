@@ -498,6 +498,24 @@ fn auto_backend(intent: &PipelineIntent, caps: &SystemCaps) -> FgBackend {
     if intent.upscaler == Upscaler::Xess && caps.has_xess_fg_dll { FgBackend::Xess } else { FgBackend::Fsr }
 }
 
+/// The most any backend is asked for in this version. The menus, the startup and the generators
+/// (`larp_gpu::framegen`, `larp_gpu::xefg`) all take their limit from here.
+pub const FG_MOST: FgMultiplier = FgMultiplier::X2;
+
+/// Whether MVFG generates in this version. It leaves a second outline behind what moves, and its error in
+/// reflections, shadows and interface is far above FSR's (`larp_gpu::fg_bench`), so the menus do not list it and
+/// a saved `mvfg` runs FSR.
+pub const MVFG_OFFERED: bool = false;
+
+/// The most a backend is asked for, and why: [`FG_MOST`], less where the backend makes less.
+pub const fn fg_most(backend: FgBackend) -> (FgMultiplier, &'static str) {
+    match (backend, FG_MOST) {
+        (FgBackend::Fsr, _) => (FgMultiplier::X2, "This backend supports up to 2x"),
+        (_, FgMultiplier::X2) => (FG_MOST, "This version supports up to 2x"),
+        _ => (FG_MOST, "This version supports up to 3x"),
+    }
+}
+
 struct FrameGeneration {
     backend: FgBackend,
     multiplier: FgMultiplier,
@@ -506,7 +524,13 @@ struct FrameGeneration {
 
 fn frame_generation(intent: &PipelineIntent, caps: &SystemCaps) -> FrameGeneration {
     let requested = intent.fg_multiplier;
-    let backend = if intent.fg_backend == FgBackend::Auto { auto_backend(intent, caps) } else { intent.fg_backend };
+    let backend = match intent.fg_backend {
+        FgBackend::Auto => auto_backend(intent, caps),
+        FgBackend::Mvfg if !MVFG_OFFERED => FgBackend::Fsr,
+        named => named,
+    };
+    let replaced = (backend == FgBackend::Fsr && intent.fg_backend == FgBackend::Mvfg)
+        .then_some("MVFG leaves ghosting and is not offered in this version: FSR is used");
     let make_off = |truth| FrameGeneration { backend: FgBackend::Off, multiplier: FgMultiplier::Off, truth };
     if requested == FgMultiplier::Off {
         return make_off(FeatureTruth::resolved("off", "off", None));
@@ -533,13 +557,13 @@ fn frame_generation(intent: &PipelineIntent, caps: &SystemCaps) -> FrameGenerati
     let (multiplier, reason) = match backend {
         _ if requested.factor() < 3 => (requested, None),
         _ if limit_for_pacing => (FgMultiplier::X2, Some("VSync at 60 Hz or below limits frame generation to 2x")),
-        FgBackend::Fsr => (FgMultiplier::X2, Some("This backend supports up to 2x")),
-        FgBackend::Xess if requested.factor() > 4 => (FgMultiplier::X4, Some("XeSS supports up to 4x")),
+        _ if requested.factor() > fg_most(backend).0.factor() => (fg_most(backend).0, Some(fg_most(backend).1)),
         // libxess reports the supported multiplier at runtime.
-        FgBackend::Xess => (requested, Some("XeSS will check 3x and 4x support at runtime on this GPU")),
+        FgBackend::Xess => (requested, Some("XeSS will check 3x support at runtime on this GPU")),
         _ => (requested, None),
     };
     let effective = format!("{} {}", backend.as_str(), multiplier.as_str());
+    let reason = replaced.or(reason);
     FrameGeneration { backend, multiplier, truth: FeatureTruth::resolved(&requested_text, &effective, reason) }
 }
 
@@ -628,16 +652,33 @@ mod tests {
     }
 
     #[test]
-    fn xess_leaves_3x_and_4x_to_the_runtime() {
+    fn no_backend_is_asked_for_more_than_it_makes_and_the_reason_says_so() {
         let caps = SystemCaps { has_xess_fg_dll: true, ..SystemCaps::default() };
-        for factor in [FgMultiplier::X3, FgMultiplier::X4] {
-            let mut intent = PipelineIntent::from_lmb(&LmbDoc::new());
-            intent.upscaler = Upscaler::Xess;
-            intent.fg_backend = FgBackend::Xess;
-            intent.fg_multiplier = factor;
-            let resolved = resolve_pipeline(&intent, &caps);
-            assert_eq!(resolved.fg_multiplier, factor);
-            assert!(matches!(resolved.frame_gen.status, FeatureStatus::Adjusted { .. }));
+        for (upscaler, backend) in
+            [(Upscaler::Fsr, FgBackend::Auto), (Upscaler::Fsr, FgBackend::Fsr), (Upscaler::Fsr, FgBackend::Mvfg), (Upscaler::Xess, FgBackend::Xess)]
+        {
+            for asked in ["2x", "3x", "4x", "5x", "6x"].map(|m| FgMultiplier::from_token(m).unwrap()) {
+                let mut intent = PipelineIntent::from_lmb(&LmbDoc::new());
+                (intent.upscaler, intent.fg_backend, intent.fg_multiplier) = (upscaler, backend, asked);
+                let resolved = resolve_pipeline(&intent, &caps);
+                let (most, why) = fg_most(resolved.fg_backend);
+                assert!(MVFG_OFFERED || resolved.fg_backend != FgBackend::Mvfg);
+                assert_eq!(resolved.fg_multiplier.factor(), asked.factor().min(most.factor()), "{backend:?} {asked:?}");
+                if backend == FgBackend::Mvfg && !MVFG_OFFERED {
+                    assert_eq!(resolved.fg_backend, FgBackend::Fsr);
+                    assert!(
+                        matches!(&resolved.frame_gen.status, FeatureStatus::Adjusted { reason, .. } if reason.contains("ghosting")),
+                        "{:?}",
+                        resolved.frame_gen
+                    );
+                } else if asked.factor() > most.factor() {
+                    assert!(
+                        matches!(&resolved.frame_gen.status, FeatureStatus::Adjusted { reason, .. } if reason == why),
+                        "{backend:?} {asked:?}: {:?}",
+                        resolved.frame_gen
+                    );
+                }
+            }
         }
     }
 
