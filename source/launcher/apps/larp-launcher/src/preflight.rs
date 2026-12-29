@@ -684,7 +684,7 @@ pub fn decode_crash(exit_code: i32, root: &Path, gpu_vendor: &str) -> CrashDiagn
         .unwrap_or_default();
 
     let (title, summary, mut actions) = match code {
-        0x887A0005 | 0x887A0006 => {
+        0x887A0005 | 0x887A0006 | 0x887A0007 | 0x887A0020 => {
             let (summary, actions) = device_removed(gpu_vendor);
             (
                 "GPU Device Removed / Hung (DXGI)".to_string(),
@@ -1235,7 +1235,7 @@ mod tests {
                 gpu: Some(gpu.into()),
                 ..Default::default()
             };
-            for code in [0x887A0005_u32, 0x887A0006] {
+            for code in [0x887A0005_u32, 0x887A0006, 0x887A0007, 0x887A0020] {
                 let diag = decode_crash(code as i32, dir.path(), hw.vendor_name());
                 let summary = &diag.summary;
                 assert!(diag.actions.contains(&CrashAction::ClearShaderCache));

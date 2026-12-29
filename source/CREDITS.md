@@ -64,6 +64,10 @@ El diseño de `launcher-hntr` (estilos, iconos, fondo y tipografía Outfit, con 
 
 `crates/larp-gpu/src/antilag.rs` viene del mismo archivo de Vodka Continued, de skuza y colaboradores (GPL-3.0-or-later), que a su vez lo tomó de larpcity y de `eikkapine/jaxe`. Las llamadas y estructuras siguen la cabecera `ffx_antilag2_dx12.h` de AMD ([AntiLag2-SDK](https://github.com/GPUOpen-LibrariesAndSDKs/AntiLag2-SDK), licencia MIT, Copyright (c) 2024 Advanced Micro Devices, Inc.).
 
+## AMD ADLX
+
+`crates/larp-gpu/src/adlx.rs` lee la gráfica (uso, reloj, vatios, temperatura y si está de fábrica) con la biblioteca del controlador de AMD. Los nombres y las posiciones de los métodos están transcritos de las cabeceras del SDK oficial ([ADLX](https://github.com/GPUOpen-LibrariesAndSDKs/ADLX) 2.0, licencia MIT, Copyright Advanced Micro Devices, Inc.). No se incluye ningún archivo binario suyo.
+
 ## Estabilidad (de Suspect 3.0.1)
 
 Estas piezas vienen de [Suspect](https://github.com/DKSus17/Suspect) 3.0.1 (GPL-3.0-or-later), adaptadas al modo nativo. Suspect cita en su `NOTICE.md` a los autores de cada una, todas GPL-3.0-or-later:

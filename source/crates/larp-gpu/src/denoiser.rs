@@ -380,6 +380,14 @@ impl<'a> Seen<'a> {
     }
 }
 
+/// The plane a view of `format` reads where no texture is bound. A stencil is
+/// always the second one: Windows removes the device
+/// (`DXGI_ERROR_INVALID_CALL`) for a view of it, even a null one, that names
+/// the first.
+fn unbound_plane(format: DXGI_FORMAT) -> u32 {
+    u32::from(matches!(format, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT | DXGI_FORMAT_X24_TYPELESS_G8_UINT))
+}
+
 unsafe fn put_views(
     device: &ID3D12Device,
     heap: &ID3D12DescriptorHeap,
@@ -398,7 +406,7 @@ unsafe fn put_views(
                 ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
                 Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
                 Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                    Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, PlaneSlice: seen.map_or(0, |seen| seen.plane), ..Default::default() },
+                    Texture2D: D3D12_TEX2D_SRV { MipLevels: 1, PlaneSlice: seen.map_or_else(|| unbound_plane(unbound), |seen| seen.plane), ..Default::default() },
                 },
             };
             device.CreateShaderResourceView(seen.map(|seen| seen.texture), Some(&desc), at(i));
@@ -486,6 +494,9 @@ pub(crate) struct Denoiser {
     textures: Textures,
     running: Mutex<Running>,
     side: f32,
+    /// Let go only after [`Drop::drop`] has destroyed the context: with no
+    /// share of it left, the runtime has nothing of this one.
+    there: Arc<()>,
 }
 // SAFETY: D3D12 objects are free-threaded; the runtime's handle is under its lock.
 unsafe impl Send for Denoiser {}
@@ -678,6 +689,7 @@ impl Denoiser {
             textures,
             running: Mutex::new(Running { context, frame: 0, last: None, _made_from: made_from }),
             side: RIGHT_HANDED,
+            there: Arc::new(()),
         };
         denoiser.set(DISOCCLUSION_THRESHOLD, SAME_SURFACE)?;
         Ok(denoiser)
@@ -853,6 +865,21 @@ pub(crate) fn warm(size: [u32; 2]) {
     let _ = made_for(size);
 }
 
+/// How long a new denoiser waits for the one before it to go.
+const MOST_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Waits until what `there` was a share of is destroyed, `most` at most.
+fn gone(there: &std::sync::Weak<()>, most: std::time::Duration) -> bool {
+    let started = std::time::Instant::now();
+    while there.strong_count() > 0 {
+        if started.elapsed() >= most {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    true
+}
+
 /// The denoiser for `size`; while none is made one is being made aside, and the title denoises.
 fn made_for(size: [u32; 2]) -> Option<Arc<Denoiser>> {
     if !denoising() || ffx::device_removed() {
@@ -865,10 +892,20 @@ fn made_for(size: [u32; 2]) -> Option<Arc<Denoiser>> {
         _ => {}
     }
     let device = crate::host::host()?.device.clone();
+    let mut before = None;
     if let Making::Made(old) = std::mem::replace(&mut *making, Making::Being) {
+        before = Some(Arc::downgrade(&old.there));
         crate::host::retire(old);
     }
     let spawned = std::thread::Builder::new().name("larp-ray-regeneration".into()).spawn(move || {
+        // The old one is destroyed on the thread that sees its last list
+        // finish. Not while this one is made: two calls into the runtime at
+        // once are not promised to be safe, and the card would hold both.
+        if let Some(there) = before
+            && !gone(&there, MOST_WAIT)
+        {
+            tracing::warn!("ray regeneration: the denoiser of the earlier size is still in use; the new one is made beside it");
+        }
         // The resolve before it and the history's clearing are made here too.
         crate::rrdecode::frontdoor::prewarm_pipelines(&device);
         let made = if crate::rrdecode::frontdoor::pipelines_made() {
@@ -1037,6 +1074,10 @@ pub(crate) unsafe fn show_debug_view(
         Making::Made(denoiser) => denoiser.clone(),
         _ => return None,
     };
+    // Its texture holds nothing before the first frame.
+    if held(&denoiser.running).frame == 0 {
+        return None;
+    }
     // SAFETY: the caller's live texture.
     let format = match unsafe { picture.GetDesc() }.Format {
         DXGI_FORMAT_R16G16B16A16_TYPELESS => DXGI_FORMAT_R16G16B16A16_FLOAT,

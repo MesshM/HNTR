@@ -1849,6 +1849,37 @@ pub const LOW_MEMORY_VARS: [(&str, &str); 6] = [
     ("LARP_WC_KEEP", "16"),
 ];
 
+/// The launcher asks for one run in the stable mode with this variable set to
+/// `1`; `[diag] safe_mode` asks for every run.
+pub const SAFE_MODE_VAR: &str = "LARP_SAFE_MODE";
+
+/// The title's own frames a second in the stable mode, at most.
+const SAFE_MODE_FPS: i64 = 40;
+
+/// What the stable mode sets. It wins over the file, its `[overrides]` and
+/// the variables the launcher made of them, and none of it is saved.
+fn safe_mode_vars(doc: &LmbDocument) -> Vec<(&'static str, String)> {
+    let saved = doc.get_i64("display", "frame_rate").filter(|fps| *fps > 0);
+    let saved_menu = doc.get_i64("display", "menu_fps_limit").filter(|fps| *fps > 0);
+    vec![
+        ("LARP_D3D12_DRED", "1".to_owned()),
+        ("LARP_REJECT_INDIRECT_RANGES", "1".to_owned()),
+        ("LARP_RAY_REGENERATION", "0".to_owned()),
+        ("LARP_PT_LITE", "0".to_owned()),
+        ("LARP_PT_GI_ONLY", "0".to_owned()),
+        (larp_gpu::frame::MENU_FPS_VAR, saved_menu.map_or(60, |fps| fps.min(60)).to_string()),
+        ("LARP_FRAME_RATE", saved.map_or(SAFE_MODE_FPS, |fps| fps.min(SAFE_MODE_FPS)).to_string()),
+    ]
+}
+
+/// `doc` as this run takes it, given [`SAFE_MODE_VAR`]'s value. In memory
+/// only.
+pub fn ask_safe_mode(doc: &mut LmbDocument, var: Option<&str>) {
+    if let Some(on) = var.and_then(parse_tolerant_bool) {
+        doc.set("diag", "safe_mode", LmbValue::Bool(on));
+    }
+}
+
 /// One change startup makes to the process environment, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartupEnv {
@@ -1863,6 +1894,9 @@ pub enum StartupEnv {
 /// Ordered startup environment variables derived from `lmb.toml`.
 #[derive(Clone, Debug, Default)]
 pub struct LmbStartupPlan {
+    /// The stable mode's variables ([`safe_mode_vars`]), empty without it.
+    /// Applied over everything and WITHOUT `set_by_menu`.
+    pub safe_mode: Vec<(&'static str, String)>,
     /// Raw `[overrides]` entries applied WITHOUT `set_by_menu` (these lock F10 rows).
     pub overrides: Vec<(String, Option<String>)>,
     /// Normal `lmb.toml` settings applied WITH `set_by_menu` (F10 rows stay 100% unlocked).
@@ -1886,7 +1920,14 @@ impl LmbStartupPlan {
     pub fn resolve(&self, inherited: impl Fn(&str) -> bool) -> Vec<StartupEnv> {
         let mut out = Vec::new();
         let mut set: Vec<String> = Vec::new();
+        for (var, value) in &self.safe_mode {
+            set.push((*var).to_owned());
+            out.push(StartupEnv::Override((*var).to_owned(), value.clone()));
+        }
         for (key, value) in &self.overrides {
+            if self.safe_mode.iter().any(|(var, _)| key.eq_ignore_ascii_case(var)) {
+                continue;
+            }
             match value {
                 None => out.push(StartupEnv::Unset(key.clone())),
                 Some(value) if !inherited(key) && !set.iter().any(|s| s.eq_ignore_ascii_case(key)) => {
@@ -1899,13 +1940,13 @@ impl LmbStartupPlan {
         let effective =
             |set: &[String], var: &str| !self.clears(var) && (inherited(var) || set.iter().any(|s| s.eq_ignore_ascii_case(var)));
         for (var, value) in &self.menu_vars {
-            if self.clears(var) || effective(&set, var) {
+            if self.clears(var) || effective(&set, var) || self.safe_mode.iter().any(|(safe, _)| safe == var) {
                 continue;
             }
             set.push((*var).to_owned());
             out.push(StartupEnv::Menu(var, value.clone()));
         }
-        if effective(&set, "LARP_FRAME_RATE") {
+        if effective(&set, "LARP_FRAME_RATE") || !self.safe_mode.is_empty() {
             let auto_pacing = |var: &str, value: &str| {
                 var.eq_ignore_ascii_case("LARP_FRAME_PACING") && value.trim().eq_ignore_ascii_case("auto")
             };
@@ -1921,6 +1962,18 @@ impl LmbStartupPlan {
 
 pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     let mut plan = LmbStartupPlan::default();
+    let safe_doc;
+    let doc = if doc.get_bool("diag", "safe_mode").unwrap_or(false) {
+        plan.safe_mode = safe_mode_vars(doc);
+        let mut changed = doc.clone();
+        for key in ["ray_regeneration", "path_tracing"] {
+            changed.set("graphics", key, LmbValue::Bool(false));
+        }
+        safe_doc = changed;
+        &safe_doc
+    } else {
+        doc
+    };
 
     for (k, v) in doc.section_entries("overrides") {
         let val = v.as_str().unwrap_or_default();
@@ -2007,6 +2060,9 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     }
     if let Some(bg_fps) = doc.get_i64("display", "background_fps").filter(|fps| *fps >= 0) {
         push(larp_gpu::frame::UNFOCUSED_FPS_VAR, bg_fps.to_string());
+    }
+    if let Some(menu_fps) = doc.get_i64("display", "menu_fps_limit").filter(|fps| (1..=1000).contains(fps)) {
+        push(larp_gpu::frame::MENU_FPS_VAR, menu_fps.to_string());
     }
     if let Some(stretch) = doc.get_bool("display", "stretch") {
         if stretch {
@@ -2102,6 +2158,9 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     }
     if doc.get_bool("graphics", "ray_regeneration").unwrap_or(false) {
         push("LARP_RAY_REGENERATION", "1".to_owned());
+    }
+    if doc.get_bool("diag", "gpu_crash_details").unwrap_or(false) {
+        push("LARP_D3D12_DRED", "1".to_owned());
     }
     if doc.get_bool("graphics", "standalone_rtao").unwrap_or(false) {
         push("LARP_STANDALONE_RTAO", "1".to_owned());
@@ -2686,6 +2745,79 @@ vignette = true
         };
         assert!(asked("[graphics]\nray_regeneration = true\n") && asked("[graphics]\nray_regeneration = \"on\"\n"));
         assert!(!asked("") && !asked("[graphics]\nray_regeneration = false\n"));
+    }
+
+    #[test]
+    fn the_stable_mode_wins_over_every_setting_and_saves_none() {
+        let text = "[display]\nframe_rate = 120\n[graphics]\nray_regeneration = true\npath_tracing = true\n\
+                    [overrides]\nLARP_RAY_REGENERATION = \"1\"\nLARP_FRAME_RATE = \"\"\nLARP_KEPT = \"7\"\n";
+        // The variables as they end, `held` being there before.
+        let run = |doc: &LmbDocument, held: &[(&str, &str)]| {
+            let mut vars: BTreeMap<String, String> = held.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
+            for change in build_startup_plan(doc, false).resolve(|var| held.iter().any(|(k, _)| *k == var)) {
+                match change {
+                    StartupEnv::Unset(var) => drop(vars.remove(&var)),
+                    StartupEnv::Override(var, value) => drop(vars.insert(var, value)),
+                    StartupEnv::Menu(var, value) => drop(vars.insert(var.to_owned(), value)),
+                }
+            }
+            vars
+        };
+        let saved = LmbDocument::parse(text);
+        let plain = run(&saved, &[]);
+        assert_eq!(plain["LARP_RAY_REGENERATION"], "1");
+        assert!(!plain.contains_key("LARP_D3D12_DRED") && !plain.contains_key("LARP_REJECT_INDIRECT_RANGES"));
+
+        let mut doc = saved.clone();
+        ask_safe_mode(&mut doc, Some("1"));
+        let vars = run(&doc, &[("LARP_RAY_REGENERATION", "1"), ("LARP_PT_LITE", "1")]);
+        for (var, value) in [
+            ("LARP_D3D12_DRED", "1"),
+            ("LARP_REJECT_INDIRECT_RANGES", "1"),
+            ("LARP_RAY_REGENERATION", "0"),
+            ("LARP_PT_LITE", "0"),
+            ("LARP_PT_GI_ONLY", "0"),
+            ("LARP_MENU_FPS", "60"),
+            ("LARP_FRAME_RATE", "40"),
+            ("LARP_KEPT", "7"),
+        ] {
+            assert_eq!(vars.get(var).map(String::as_str), Some(value), "{var}");
+        }
+        assert_eq!(doc.get_bool("graphics", "ray_regeneration"), Some(true), "the setting stays");
+        assert_eq!(doc.get_i64("display", "frame_rate"), Some(120));
+
+        // A lower rate of the user's is kept; the variable can also turn the saved mode off.
+        let slow = LmbDocument::parse("[display]\nframe_rate = 30\nmenu_fps_limit = 45\n[diag]\nsafe_mode = true\n");
+        assert_eq!((run(&slow, &[])["LARP_FRAME_RATE"].as_str(), run(&slow, &[])["LARP_MENU_FPS"].as_str()), ("30", "45"));
+        let mut off = slow.clone();
+        ask_safe_mode(&mut off, Some("0"));
+        assert!(build_startup_plan(&off, false).safe_mode.is_empty());
+        ask_safe_mode(&mut off, None);
+        assert!(build_startup_plan(&off, false).safe_mode.is_empty());
+    }
+
+    #[test]
+    fn startup_plan_caps_the_menus_only_when_a_rate_is_saved() {
+        let asked = |text: &str| {
+            let plan = build_startup_plan(&LmbDocument::parse(text), false);
+            plan.menu_vars.iter().find(|(key, _)| *key == "LARP_MENU_FPS").map(|(_, value)| value.clone())
+        };
+        assert_eq!(asked("[display]\nmenu_fps_limit = 60\n").as_deref(), Some("60"));
+        for off in ["", "[display]\nmenu_fps_limit = 0\n", "[display]\nmenu_fps_limit = -5\n"] {
+            assert_eq!(asked(off), None, "{off:?}");
+        }
+    }
+
+    #[test]
+    fn startup_plan_asks_for_crash_details_only_when_they_are_saved_on() {
+        let asked = |text: &str| {
+            let plan = build_startup_plan(&LmbDocument::parse(text), false);
+            plan.menu_vars.iter().any(|(key, value)| *key == "LARP_D3D12_DRED" && value == "1")
+        };
+        assert!(asked("[diag]\ngpu_crash_details = true\n") && asked("[diag]\ngpu_crash_details = \"on\"\n"));
+        assert!(!asked("") && !asked("[diag]\ngpu_crash_details = false\n"));
+        let kept = LmbDocument::parse(&LmbDocument::parse("[diag]\ngpu_crash_details = true\n").serialize());
+        assert_eq!(kept.get_bool("diag", "gpu_crash_details"), Some(true));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use super::{Cpu, FrameGeneration, Full, Lows, PerfView, Pipelines, Vram};
+use super::{Cpu, FrameGeneration, Full, Gpu, Lows, PerfView, Pipelines, Vram};
 use crate::text::{self, Face, TextStyle};
 use crate::{Pool, Rect, Size, count};
 
@@ -66,16 +66,20 @@ impl<'a> Layout<'a> {
             }
         }
         if let Some(full) = full {
+            layout.gpu(view.gpu, true);
             layout.resources(full);
             if let Some(warp) = &full.frame_warp {
                 layout.warp(warp);
             }
             layout.pipelines(full.pipelines);
             layout.size.height += 14.0;
-        } else if view.frames_ms.is_empty() {
-            layout.size.height += 12.0;
         } else {
-            layout.push(10.0, CAPTION + 38.0, Block::Graph(view));
+            layout.gpu(view.gpu, false);
+            if view.frames_ms.is_empty() {
+                layout.size.height += 12.0;
+            } else {
+                layout.push(10.0, CAPTION + 38.0, Block::Graph(view));
+            }
         }
         layout
     }
@@ -99,10 +103,26 @@ impl<'a> Layout<'a> {
         self.push(gap, ROW, Block::Meter { label, value, fraction, warn });
     }
 
-    fn resources(&mut self, full: &'a Full) {
-        if let Some(gpu) = full.gpu_percent {
-            self.meter("GPU", percent(gpu), Some(gpu / 100.0), false);
+    fn gpu(&mut self, gpu: Option<Gpu>, details: bool) {
+        let Some(gpu) = gpu else { return };
+        if let Some(busy) = gpu.percent {
+            self.meter("GPU", percent(busy), Some(busy / 100.0), false);
         }
+        if !details {
+            return;
+        }
+        let known = [
+            gpu.clock_mhz.map(|v| format!("{v} MHz")),
+            gpu.watts.map(|v| format!("{v:.0} W")),
+            gpu.celsius.map(|v| format!("{v:.0} °C")),
+        ];
+        let value = known.into_iter().flatten().collect::<Vec<_>>().join("  ");
+        if !value.is_empty() {
+            self.line(3.0, "GPU clock", value, false);
+        }
+    }
+
+    fn resources(&mut self, full: &'a Full) {
         if let Some(Cpu { own, pc, busiest_thread }) = full.cpu {
             self.meter("CPU", percent(own), Some(own / 100.0), own >= 90.0);
             self.meter("Whole PC", percent(pc), Some(pc / 100.0), pc >= 90.0);

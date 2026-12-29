@@ -14604,7 +14604,10 @@ impl State {
             self.op_text(format!("indirect kind {kind} max {max} at {arguments:#x}"), kind == DISPATCH)
         });
         #[cfg(not(feature = "diagnostics"))]
-        list.note_program(|| self.program_text("indirect"));
+        list.note_program(|| {
+            let counted = if count.is_some() { " counted" } else { "" };
+            self.program_text(&format!("indirect kind {kind} max {max}{counted} at {arguments:#x}"))
+        });
         #[cfg(feature = "diagnostics")]
         self.draw_bytes(
             list,

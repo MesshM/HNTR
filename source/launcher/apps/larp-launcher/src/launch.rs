@@ -404,6 +404,46 @@ impl NativeLaunch {
     }
 }
 
+/// How many crashed sessions' logs are kept.
+pub(crate) const CRASHED_SESSIONS: usize = 5;
+
+/// Where the logs of the `n`th newest crashed session are kept, from 1.
+pub(crate) fn crashed_session_dir(log: &Path, n: usize) -> PathBuf {
+    match n {
+        1 => log.join("crashed-session"),
+        n => log.join(format!("crashed-session-{n}")),
+    }
+}
+
+/// Moves every kept crashed session one place back; the oldest goes. Where a
+/// folder cannot be moved, those before it stay, and the newest is written over.
+fn make_room_for_crashed_session(log: &Path) {
+    let oldest = crashed_session_dir(log, CRASHED_SESSIONS);
+    if clean(&oldest).is_err() {
+        return;
+    }
+    if oldest.is_dir() {
+        for name in CRASHED_SESSION_FILES {
+            let file = oldest.join(name);
+            if clean(&file).is_ok() && file.is_file() {
+                let _ = fs::remove_file(file);
+            }
+        }
+        // Only when nothing else is in it.
+        if fs::remove_dir(&oldest).is_err() {
+            return;
+        }
+    }
+    for n in (1..CRASHED_SESSIONS).rev() {
+        let (from, to) = (crashed_session_dir(log, n), crashed_session_dir(log, n + 1));
+        if clean(&from).is_ok() && from.is_dir() && fs::rename(&from, &to).is_err() {
+            return;
+        }
+    }
+}
+
+const CRASHED_SESSION_FILES: [&str; 3] = ["session.json", "play.log", "play.log.err"];
+
 fn preserve_crashed_session(log: &Path) {
     let session_path = log.join("session.json");
     if clean(&session_path).is_err() || !session_path.is_file() {
@@ -424,11 +464,18 @@ fn preserve_crashed_session(log: &Path) {
     if !crashed {
         return;
     }
-    let dest = log.join("crashed-session");
+    let dest = crashed_session_dir(log, 1);
+    let id = |raw: &[u8]| parse::<serde_json::Value>(raw).ok().and_then(|v| v["launch_id"].as_str().map(str::to_owned));
+    let kept = dest.join("session.json");
+    let kept = (clean(&kept).is_ok() && kept.is_file()).then(|| read(&kept, 65536).ok()).flatten();
+    // The same crash seen again takes its own place, not another's.
+    if kept.is_some_and(|raw| id(&raw) != id(&read(&session_path, 65536).unwrap_or_default())) {
+        make_room_for_crashed_session(log);
+    }
     if clean(&dest).is_err() || fs::create_dir_all(&dest).is_err() {
         return;
     }
-    for name in ["session.json", "play.log", "play.log.err"] {
+    for name in CRASHED_SESSION_FILES {
         let target = dest.join(name);
         if clean(&target).is_ok() && target.try_exists().unwrap_or(false) {
             let _ = fs::remove_file(&target);
@@ -494,6 +541,33 @@ impl LaunchPlan {
     pub fn runtime_variables(&self) -> &Map<String> {
         &self.vars
     }
+}
+
+#[test]
+fn the_last_five_crashed_sessions_are_kept_newest_first() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let log = dir.path().join("logs");
+    fs::create_dir_all(&log)?;
+    let end = |n: usize, code: i64| -> Result<()> {
+        fs::write(log.join("session.json"), format!(r#"{{"exit_code":{code},"launch_id":"run-{n}","pending":false}}"#))?;
+        fs::write(log.join("play.log"), format!("out {n}"))?;
+        Ok(fs::write(log.join("play.log.err"), format!("err {n}"))?)
+    };
+    for n in 1..=7 {
+        end(n, -2005270522)?;
+        preserve_crashed_session(&log);
+        // Seen twice: still one place.
+        preserve_crashed_session(&log);
+    }
+    end(8, 0)?;
+    preserve_crashed_session(&log);
+    for (place, run) in (1..=CRASHED_SESSIONS).zip((3..=7).rev()) {
+        let kept = crashed_session_dir(&log, place);
+        assert_eq!(fs::read_to_string(kept.join("play.log.err"))?, format!("err {run}"), "place {place}");
+        assert!(fs::read_to_string(kept.join("session.json"))?.contains(&format!("run-{run}")));
+    }
+    assert!(!crashed_session_dir(&log, CRASHED_SESSIONS + 1).exists());
+    Ok(())
 }
 
 #[test]
