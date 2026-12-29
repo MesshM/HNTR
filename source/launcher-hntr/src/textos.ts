@@ -22,8 +22,26 @@ export function opcion(clave: string, valor: string): string {
   return palabras[valor] ?? valor.replace(/^(\d+)x(\d+)$/, '$1 × $2').replace(/_/g, ' ')
 }
 
-export const grupos: [string, string, string][] = [
-  ['graficos', 'Gráficos', ''], ['pantalla', 'Pantalla', ''], ['controles', 'Controles', ''], ['contador', 'Contador y menú', ''],
-  ['arranque', 'Arranque', ''], ['experimental', 'Experimental', 'En pruebas: pueden bajar los FPS o dar fallos.'],
-  ['avanzado', 'Avanzado', 'Valores internos del juego. «Del juego» deja el del perfil base.'],
+export const secciones: [string, string, string][] = [
+  ['pantalla', 'Pantalla', 'Dónde y cómo se ve el juego.'],
+  ['graficos', 'Gráficos', 'Elige un preajuste y retoca lo que quieras.'],
+  ['escalado', 'Escalado y fotogramas', 'Más fluidez sin bajar la resolución de tu pantalla.'],
+  ['rayos', 'Iluminación y rayos', 'Luz, reflejos y sombras. Es lo que más pide a la gráfica.'],
+  ['latencia', 'Latencia', 'Que el juego responda antes a tus manos.'],
+  ['interfaz', 'Interfaz', 'Contador, menú del juego y avisos.'],
+  ['controles', 'Controles', 'Teclado, ratón y mando.'],
+  ['contenido', 'Contenido y arranque', 'Qué se carga y cómo empieza.'],
+  ['avanzado', 'Avanzado', 'Para expertos. «Del juego» no cambia nada.'],
+]
+
+/** Apartados que empiezan cerrados. */
+export const plegados = new Set(['DualSense', 'Ajustes internos del juego'])
+
+/** Los preajustes de `meta.profile`: [valor, nombre, qué trae]. Ninguno promete FPS. */
+export const preajustes: [string, string, string][] = [
+  ['series_x', 'Consola', 'Series X. FSR Calidad con ×2.'],
+  ['ps5_pro', 'PS5 Pro', 'FSR Equilibrado, ×2 y reflejos nítidos.'],
+  ['series_s', 'Series S', 'Más ligero: FSR Equilibrado con ×2.'],
+  ['low_spec_8gb', 'Tarjeta de 8 GB', 'Cuida la memoria de vídeo.'],
+  ['high_end_pc', 'Máxima calidad', 'Casi todo en Ultra. Sin medir: puede bajar de 35 FPS.'],
 ]

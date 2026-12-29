@@ -4,7 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open } from '@tauri-apps/plugin-dialog'
 import { icons } from './icons'
 import { scene } from './scene'
-import { grupos, opcion } from './textos'
+import { opcion, plegados, preajustes, secciones } from './textos'
 import './estilos/mods.css'
 import './estilos/theme.css'
 import './estilos/style.css'
@@ -21,7 +21,7 @@ interface Inicio {
   ramMib: number; monitores: [string, string][]; jugando: boolean; preparando: boolean; version: string
 }
 interface Ajuste {
-  id: string; clave: string; grupo: string; nombre: string; etiqueta: string; leyenda: string; coste: string; tipo: string; opciones: string[]
+  id: string; clave: string; grupo: string; apartado: string; reinicia: boolean; nota: string; nombre: string; etiqueta: string; leyenda: string; coste: string; tipo: string; opciones: string[]
   minimo: number; maximo: number; paso: number; unidad: string; valor: string; defecto: string
 }
 interface Copia { id: string; fecha: number; bytes: number }
@@ -38,8 +38,10 @@ let copias: Copia[] | undefined
 let mods: Mod[] | undefined
 let registro = ''
 let pagina: Pagina = 'Play'
-let grupo = 'graficos'
+let seccion = 'graficos'
 let buscar = ''
+/** Apartados plegables que se han abierto. */
+const abiertos = new Set<string>()
 let paso: Paso | undefined
 let desde = 0
 let carga = ''
@@ -199,27 +201,67 @@ function control(a: Ajuste, nombre: string): string {
 function fila(a: Ajuste): string {
   const cambiado = a.valor !== a.defecto
   return `<div class="setting-row${cambiado ? ' is-modified' : ''}"><div class="setting-info"><div class="setting-label-row">
-    <label class="setting-label" for="aj-${esc(a.id)}">${esc(a.nombre)}</label>${a.etiqueta ? `<span class="chip">${esc(a.etiqueta)}</span>` : ''}</div>
-    ${a.leyenda ? `<p class="setting-desc">${esc(a.leyenda)}</p>` : ''}${a.coste ? `<p class="setting-coste">${esc(a.coste)}</p>` : ''}</div>
+    <label class="setting-label" for="aj-${esc(a.id)}">${esc(a.nombre)}</label>${a.etiqueta ? `<span class="chip">${esc(a.etiqueta)}</span>` : ''}${a.reinicia ? '<span class="chip reinicia" title="Si lo cambias desde el menú F10, hay que reiniciar el juego.">Pide reiniciar</span>' : ''}</div>
+    ${a.leyenda ? `<p class="setting-desc">${esc(a.leyenda)}</p>` : ''}${a.coste ? `<p class="setting-coste">${esc(a.coste)}</p>` : ''}${a.nota ? `<p class="setting-nota">${esc(a.nota)}</p>` : ''}</div>
     <div class="setting-control-cell">${cambiado && !ocupado() ? `<button type="button" class="btn sm icon-only ghost" data-volver="${esc(a.id)}" title="Volver al valor inicial" aria-label="Volver al valor inicial: ${esc(a.nombre)}">${icons.revert}</button>` : ''}${control(a, a.nombre)}</div></div>`
 }
 
 const plano = (t: string) => t.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
 
+function tarjetas(a: Ajuste): string {
+  const bloqueo = ocupado() ? ' disabled' : ''
+  return `<h2 class="bloque">Preajuste</h2><div class="preajustes">${preajustes.filter(([v]) => a.opciones.includes(v)).map(([v, t, d]) =>
+    `<button type="button" class="preajuste" id="pre-${v}" data-preajuste="${v}" aria-pressed="${a.valor === v}"${bloqueo}><b>${t}</b><span>${d}</span></button>`).join('')}</div>
+    <p class="setting-desc">${esc(a.leyenda)}${a.valor === 'custom' ? ' Ahora: personalizado.' : ''}</p>`
+}
+
+/** Las filas de una sección, apartado por apartado. */
+function apartados(lista: Ajuste[], plegar: boolean): string {
+  const grupos = new Map<string, Ajuste[]>()
+  for (const a of lista) grupos.set(a.apartado, [...(grupos.get(a.apartado) ?? []), a])
+  return [...grupos].map(([nombre, filas]) => {
+    const preajuste = filas.find(a => a.id === 'meta.profile')
+    const resto = filas.filter(a => a !== preajuste)
+    const cuerpo = resto.length ? `<div class="grupo">${resto.map(fila).join('')}</div>` : ''
+    if (preajuste) return tarjetas(preajuste) + cuerpo
+    if (plegar && plegados.has(nombre)) return `<details data-apartado="${esc(nombre)}"${abiertos.has(nombre) ? ' open' : ''}><summary>${esc(nombre)} <small>${filas.length} ajustes</small></summary>${cuerpo}</details>`
+    return `<h2 class="bloque">${esc(nombre)}</h2>${cuerpo}`
+  }).join('')
+}
+
 function filas(): string {
+  const aviso = ocupado() ? '<p class="setting-nota">Con el juego abierto, cambia los ajustes con F10.</p>' : ''
   const q = plano(buscar.trim())
-  const lista = ajustes.filter(a => q ? plano([a.nombre, a.etiqueta, a.leyenda, a.clave].join(' ')).includes(q) : a.grupo === grupo)
-  const nota = q ? '' : grupos.find(([id]) => id === grupo)![2]
-  return `${ocupado() ? '<p class="setting-desc">Cierra el juego para cambiar los ajustes desde aquí. Dentro del juego usa F10.</p>' : ''}
-    ${nota ? `<p class="setting-desc">${nota}</p>` : ''}<div class="flat-rows">${lista.map(fila).join('') || '<p class="setting-desc">No hay ajustes con ese nombre.</p>'}</div>`
+  if (q) {
+    const lista = ajustes.filter(a => plano([a.nombre, a.etiqueta, a.leyenda, a.apartado, a.clave].join(' ')).includes(q))
+    return `<h1>Resultados</h1>${aviso}${secciones.map(([id, nombre]) => {
+      const suyos = lista.filter(a => a.grupo === id)
+      return suyos.length ? `<h2 class="seccion">${nombre}</h2>${apartados(suyos, false)}` : ''
+    }).join('') || '<p class="setting-desc">No hay ajustes con ese nombre.</p>'}`
+  }
+  const [, nombre, intro] = secciones.find(([id]) => id === seccion)!
+  return `<h1>${nombre}</h1><p class="intro">${intro}</p>${aviso}${apartados(ajustes.filter(a => a.grupo === seccion), true)}`
+}
+
+function marcarSeccion(): void {
+  for (const b of document.querySelectorAll<HTMLElement>('[data-seccion]'))
+    b.setAttribute('aria-selected', String(!buscar.trim() && b.dataset.seccion === seccion))
 }
 
 function pintarAjustes(): void {
-  el('pane-Settings').innerHTML = `<div class="tabs"><div class="tab-track" role="tablist" aria-label="Grupos de ajustes"><span class="ul"></span>
-    ${grupos.map(([id, t]) => `<button class="tab" role="tab" data-grupo="${id}" aria-selected="${!buscar && id === grupo}">${t}</button>`).join('')}</div><span class="grow"></span>
-    <div class="search-wrap"><input class="input" id="buscar" type="search" placeholder="Buscar" aria-label="Buscar ajustes" value="${esc(buscar)}"></div></div>
-    <div class="settings-content" id="filas">${filas()}</div>`
-  marcas()
+  el('pane-Settings').innerHTML = `<div class="ajustes"><div class="lado">
+    <div class="search-wrap"><input class="input" id="buscar" type="search" placeholder="Buscar un ajuste" aria-label="Buscar un ajuste" value="${esc(buscar)}"></div>
+    <div class="secciones" role="tablist" aria-label="Secciones" aria-orientation="vertical">${secciones.map(([id, t]) => `<button type="button" class="seccion-btn" role="tab" data-seccion="${id}">${t}</button>`).join('')}</div></div>
+    <div class="settings-content" id="filas">${filas()}</div></div>`
+  marcarSeccion()
+}
+
+/** Vuelve a dibujar las filas sin mover la lista ni el foco. */
+function repintarFilas(foco?: string): void {
+  const caja = el('filas'), arriba = caja.scrollTop
+  caja.innerHTML = filas()
+  caja.scrollTop = arriba
+  if (foco) document.getElementById(foco)?.focus({ preventScroll: true })
 }
 
 function pintarPartidas(): void {
@@ -281,8 +323,7 @@ async function ir(id: Pagina): Promise<void> {
 async function guardar(id: string, nuevo: string): Promise<void> {
   const lista = await pedir<Ajuste[]>('cambiar_ajuste', { id, valor: nuevo })
   if (lista) ajustes = lista
-  el('filas').innerHTML = filas()
-  document.getElementById('aj-' + id)?.focus({ preventScroll: true })
+  repintarFilas(id === 'meta.profile' ? 'pre-' + nuevo : 'aj-' + id)
   pintarEstado()
 }
 
@@ -355,13 +396,18 @@ document.addEventListener('click', evento => {
   if (!b) return
   if (b.dataset.accion) void accion(b)
   else if (b.dataset.pagina) void ir(b.dataset.pagina as Pagina)
-  else if (b.dataset.grupo) { grupo = b.dataset.grupo; buscar = ''; pintarAjustes() }
+  else if (b.dataset.seccion) {
+    seccion = b.dataset.seccion
+    buscar = el<HTMLInputElement>('buscar').value = ''
+    marcarSeccion(); el('filas').innerHTML = filas(); el('filas').scrollTop = 0
+  }
+  else if (b.dataset.preajuste) void guardar('meta.profile', b.dataset.preajuste)
   else if (b.dataset.tema) { tema(b.dataset.tema); pintarSistema() }
   else if (b.dataset.volver) void guardar(b.dataset.volver, valor(b.dataset.volver)!.defecto)
 })
 document.addEventListener('input', evento => {
   const campo = evento.target as HTMLInputElement
-  if (campo.id === 'buscar') { buscar = campo.value; el('filas').innerHTML = filas() }
+  if (campo.id === 'buscar') { buscar = campo.value; marcarSeccion(); el('filas').innerHTML = filas(); el('filas').scrollTop = 0 }
   if (campo.type === 'range') campo.nextElementSibling!.textContent = `${campo.value} ${valor(campo.dataset.ajuste!)?.unidad ?? ''}`
 })
 document.addEventListener('change', evento => {
@@ -369,6 +415,11 @@ document.addEventListener('change', evento => {
   if (campo.dataset.ajuste) void guardar(campo.dataset.ajuste, campo.type === 'checkbox' ? (campo.checked ? 'on' : 'off') : campo.value.trim())
   if (campo.dataset.mod) void pedir('alternar_mod', { id: campo.dataset.mod }).then(() => ir('Mods'))
 })
+document.addEventListener('toggle', evento => {
+  const caja = evento.target as HTMLDetailsElement
+  const nombre = caja.dataset?.apartado
+  if (nombre) caja.open ? abiertos.add(nombre) : abiertos.delete(nombre)
+}, true)
 window.addEventListener('resize', marcas)
 
 window.setInterval(async () => {

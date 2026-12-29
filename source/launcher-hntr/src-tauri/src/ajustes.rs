@@ -2,12 +2,13 @@
 use anyhow::{Context, Result, ensure};
 use larp_settings::lmb_config::LmbConfig;
 use larp_settings_core::{
-    registry::{BlockKind, Kind, RAW_BLOCK_REGISTRY, REGISTRY, RawBlockDef, SettingDef, SettingId, Tab},
+    registry::{BlockKind, Kind, RAW_BLOCK_REGISTRY, REGISTRY, RawBlockDef, SettingDef, SettingId, When},
     toml::{LmbValue, parse_tolerant_bool},
 };
 use serde::Serialize;
 
-use crate::textos;
+use crate::{secciones, textos};
+use std::collections::HashMap;
 
 const BLOQUE: &str = "raw_block";
 
@@ -16,6 +17,10 @@ pub struct Ajuste {
     pub id: String,
     pub clave: &'static str,
     pub grupo: &'static str,
+    pub apartado: &'static str,
+    pub reinicia: bool,
+    /// Aviso cuando otra opción hace que esta no cuente.
+    pub nota: &'static str,
     pub nombre: &'static str,
     pub etiqueta: &'static str,
     pub leyenda: &'static str,
@@ -63,18 +68,6 @@ fn sin_uso(def: &SettingDef, opcion: &str) -> bool {
             || cfg.document().get(def.section, def.key).and_then(LmbValue::scalar_text).as_deref() != Some(opcion))
 }
 
-fn grupo(def: &SettingDef) -> &'static str {
-    match def.tab {
-        _ if def.id == SettingId::RayRegeneration => "experimental",
-        Tab::Graphics => "graficos",
-        Tab::DisplayHdr => "pantalla",
-        Tab::Controls => "controles",
-        Tab::OverlayHud => "contador",
-        Tab::Experimental => "experimental",
-        Tab::PreLaunch => "arranque",
-    }
-}
-
 fn normal(texto: String, bool: bool) -> String {
     if bool {
         return parse_tolerant_bool(&texto).map_or(texto, |on| if on { "on" } else { "off" }.into());
@@ -88,7 +81,10 @@ fn de_registro(cfg: &larp_settings_core::toml::LmbDoc, def: &'static SettingDef)
     let mut a = Ajuste {
         id: format!("{}.{}", def.section, def.key),
         clave: def.key,
-        grupo: grupo(def),
+        grupo: "",
+        apartado: "",
+        reinicia: def.when == When::Restart,
+        nota: "",
         // Un ajuste sin texto propio sale con el nombre del motor; hay una prueba que lo impide.
         nombre: def.label,
         etiqueta: "",
@@ -134,7 +130,10 @@ fn de_bloque(cfg: &larp_settings_core::toml::LmbDoc, def: &'static RawBlockDef) 
     Ajuste {
         id: format!("{BLOQUE}.{}", def.key),
         clave: def.key,
-        grupo: "avanzado",
+        grupo: "",
+        apartado: "",
+        reinicia: def.when == When::Restart,
+        nota: "",
         nombre: def.label,
         etiqueta: "",
         leyenda: "",
@@ -155,6 +154,7 @@ fn ajustar(a: &mut Ajuste, doc: &larp_settings_core::toml::LmbDoc) {
     if let Some(t) = textos::de(&a.id) {
         (a.nombre, a.etiqueta, a.leyenda, a.coste) = (t.nombre, t.etiqueta, t.leyenda, t.coste);
     }
+    (_, a.grupo, a.apartado) = secciones::lugar(&a.id);
     let guardado = |clave: &str| doc.get("graphics", clave).and_then(LmbValue::scalar_text);
     match a.clave {
         "rt_ultra" => a.opciones = FILTROS_RT.map(String::from).to_vec(),
@@ -174,9 +174,57 @@ fn ajustar(a: &mut Ajuste, doc: &larp_settings_core::toml::LmbDoc) {
     }
 }
 
+/// Qué otra opción manda sobre esta, según lo que hay guardado.
+fn nota(id: &str, valor: &str, de: &HashMap<String, String>) -> &'static str {
+    let v = |id: &str| de.get(id).map_or("", String::as_str);
+    let si = |id: &str| v(id) == "on";
+    let escala = v("graphics.upscaler") != "off";
+    let genera = v("graphics.fg_multiplier") != "off" && v("graphics.fg_backend") != "off";
+    match id {
+        "graphics.upscaler_mode" | "graphics.sharpening" if !escala => "Solo cuenta con el escalado activado.",
+        "graphics.taa" | "graphics.scaling_mode" if escala => "Con el escalado activado no se usa.",
+        "graphics.fg_multiplier" if valor != "off" && !escala => "La generación necesita el escalado activado.",
+        "graphics.fg_multiplier" if valor != "off" && v("graphics.fg_backend") == "off" => {
+            "El generador está en «No»: no se generan fotogramas."
+        }
+        "graphics.fg_multiplier" if v("graphics.fg_backend") != "mvfg" && !["off", "2x"].contains(&valor) => {
+            "Con este generador se queda en ×2."
+        }
+        "graphics.fg_camera" if !genera => "Solo cuenta con la generación activada.",
+        "graphics.standalone_rtao" if !["fsr", "xess"].contains(&v("graphics.upscaler")) => "Necesita FSR o XeSS.",
+        "graphics.latency_mode" if valor != "off" && genera && !si("graphics.frame_warp_with_fg") => {
+            "Con generación de fotogramas, activa también «Frame Warp con generación»."
+        }
+        "graphics.frame_warp_with_fg" if v("graphics.latency_mode") == "off" => "Solo cuenta con Frame Warp activado.",
+        "graphics.ray_regeneration" | "graphics.path_tracing" if si("graphics.ray_regeneration") && si("graphics.path_tracing") => {
+            "Path tracing y Reflejos con IA no se pueden usar a la vez: apaga uno."
+        }
+        "display.hdr_tonemap" | "display.hdr_peak_nits" | "display.hdr_paper_white" | "display.hdr_brightness"
+            if !si("display.hdr") && !si("display.hdr_auto") =>
+        {
+            "Solo cuenta con HDR activado."
+        }
+        "display.vsync" | "display.frame_rate" if v("display.frame_pacing") == "auto_vrr" => {
+            "El modo VRR automático lo controla."
+        }
+        "graphics.motion_blur_scale" | "graphics.motion_blur_limit" if !si("graphics.motion_blur") => {
+            "Solo cuenta con el desenfoque activado."
+        }
+        "graphics.aim_vignette" if !si("graphics.vignette") => "No se ve con «Bordes oscuros» apagado.",
+        "controls.ds_haptics_gain" if !si("controls.ds_haptics") => "Solo cuenta con la vibración detallada activada.",
+        "controls.ds_trigger_strength" | "controls.ds_trigger_rumble" if !si("controls.ds_triggers") => {
+            "Solo cuenta con los gatillos con resistencia activados."
+        }
+        "controls.ds_speaker_gain" | "controls.ds_police_radio" if !si("controls.ds_speaker") => {
+            "Solo cuenta con el altavoz del mando activado."
+        }
+        _ => "",
+    }
+}
+
 pub fn lista(cfg: &LmbConfig) -> Vec<Ajuste> {
     let doc = cfg.document();
-    REGISTRY
+    let mut lista: Vec<Ajuste> = REGISTRY
         .iter()
         .filter(|def| !oculto(def))
         .map(|def| de_registro(&doc, def))
@@ -185,7 +233,13 @@ pub fn lista(cfg: &LmbConfig) -> Vec<Ajuste> {
             ajustar(&mut a, &doc);
             a
         })
-        .collect()
+        .collect();
+    let valores: HashMap<String, String> = lista.iter().map(|a| (a.id.clone(), a.valor.clone())).collect();
+    for a in &mut lista {
+        a.nota = nota(&a.id, &a.valor, &valores);
+    }
+    lista.sort_by_cached_key(|a| secciones::lugar(&a.id).0);
+    lista
 }
 
 pub fn cambiar(cfg: &mut LmbConfig, id: &str, valor: &str) -> Result<()> {
@@ -351,6 +405,29 @@ mod tests {
         let mut vistos = std::collections::HashSet::new();
         let repetidos: Vec<_> = textos::TEXTOS.iter().filter(|t| !vistos.insert(t.id)).map(|t| t.id).collect();
         assert!(repetidos.is_empty(), "{repetidos:?}");
+    }
+
+    #[test]
+    fn cada_ajuste_tiene_seccion() {
+        let sueltos: Vec<_> = lista(&LmbConfig::default())
+            .into_iter()
+            .filter(|a| a.apartado == "Otros")
+            .map(|a| a.id)
+            .collect();
+        assert!(sueltos.is_empty(), "{sueltos:?}");
+        let mut vistos = std::collections::HashSet::new();
+        let repetidos: Vec<_> = secciones::SECCIONES.iter().flat_map(|s| s.2).filter(|id| !vistos.insert(**id)).collect();
+        assert!(repetidos.is_empty(), "{repetidos:?}");
+    }
+
+    #[test]
+    fn avisa_de_lo_que_depende_de_otra_opcion() {
+        let mut cfg = LmbConfig::default();
+        assert_eq!(ajuste(&cfg, "graphics.upscaler_mode").nota, "");
+        cambiar(&mut cfg, "graphics.upscaler", "off").unwrap();
+        assert!(!ajuste(&cfg, "graphics.upscaler_mode").nota.is_empty());
+        cambiar(&mut cfg, "graphics.fg_multiplier", "2x").unwrap();
+        assert!(!ajuste(&cfg, "graphics.fg_multiplier").nota.is_empty());
     }
 
     #[test]

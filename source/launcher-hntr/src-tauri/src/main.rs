@@ -4,6 +4,7 @@
 
 mod ajustes;
 mod preparar;
+mod secciones;
 mod textos;
 
 use anyhow::{Context, Result, ensure};
