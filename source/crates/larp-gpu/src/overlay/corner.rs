@@ -254,7 +254,7 @@ fn place(size: (u32, u32), (width, height): (u32, u32), aside: u32) -> (u32, u32
 #[cfg(test)]
 mod tests {
     use super::*;
-    use larp_overlay::perf::{Cpu, FrameGeneration, Full, Lows, Pipelines};
+    use larp_overlay::perf::{Cpu, FrameGeneration, Full, Gpu, Lows, Pipelines};
     use larp_overlay::{Pool, Vram};
 
     fn sample(full: bool) -> PerfView {
@@ -268,9 +268,9 @@ mod tests {
             frame_generation: Some(FrameGeneration { backend: "FSR".into(), ratio: 2.0, fps: 76.0 }),
             render: Some(([1712, 960], [2560, 1440])),
             lows: Some(Lows { one_percent_ms: 34.5, tenth_percent_ms: 41.7, longest_ms: 48.2 }),
+            gpu: Some(Gpu { percent: Some(97.0), clock_mhz: Some(3130), watts: Some(165.0), celsius: Some(58.0) }),
             full: full.then(|| {
                 Box::new(Full {
-                    gpu_percent: Some(97.0),
                     copied_mb: Some(18.4),
                     cpu: Some(Cpu { own: 76.0, pc: 83.0, busiest_thread: Some(55.0) }),
                     ram: 11 << 30,
@@ -291,9 +291,10 @@ mod tests {
     #[test]
     fn the_panel_has_vodkas_sizes_at_common_outputs() {
         let mut view = sample(false);
+        view.gpu = None;
+        let graph = view.size();
         view.frames_ms.clear();
         let plain = view.size();
-        let graph = sample(false).size();
         for (output, small, large) in [
             ([1920, 1080], (269, 114), (269, 173)),
             ([2560, 1440], (358, 152), (358, 230)),

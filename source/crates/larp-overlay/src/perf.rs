@@ -25,8 +25,19 @@ pub struct PerfView {
     /// The size rendered at and the size put out.
     pub render: Option<([u32; 2], [u32; 2])>,
     pub lows: Option<Lows>,
+    pub gpu: Option<Gpu>,
     /// Everything else; `None` draws the compact panel.
     pub full: Option<Box<Full>>,
+}
+
+/// The graphics card's own figures; those not known are not shown.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Gpu {
+    /// How busy it is, of 100.
+    pub percent: Option<f32>,
+    pub clock_mhz: Option<u32>,
+    pub watts: Option<f32>,
+    pub celsius: Option<f32>,
 }
 
 /// The last minute's slowest frames, as frame times.
@@ -47,7 +58,6 @@ pub struct FrameGeneration {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Full {
-    pub gpu_percent: Option<f32>,
     pub copied_mb: Option<f32>,
     pub cpu: Option<Cpu>,
     pub ram: u64,
@@ -180,6 +190,30 @@ mod tests {
     }
 
     #[test]
+    fn the_card_has_a_row_in_both_sizes_only_while_its_use_is_known() {
+        let mut v = PerfView {
+            fps: Some(62.0), frame_ms: Some(16.1), frames_ms: vec![16.1; 120],
+            render: Some(([1712, 960], [2560, 1440])),
+            ..Default::default()
+        };
+        let gpu = |v: &PerfView| Layout::new(v).blocks.iter()
+            .filter(|(_, b)| matches!(b, Block::Meter { label: "GPU", .. } | Block::Line { label: "GPU clock", .. })).count();
+        assert_eq!((gpu(&v), v.size().height), (0, 180.0));
+        v.gpu = Some(Gpu { clock_mhz: Some(3130), ..Gpu::default() });
+        assert_eq!((gpu(&v), v.size().height), (0, 180.0));
+        v.gpu = Some(Gpu { percent: Some(97.0), clock_mhz: Some(3130), watts: Some(165.0), celsius: Some(58.0) });
+        assert_eq!((gpu(&v), v.size().height), (1, 210.0));
+        check_size(&v, 1.0);
+        v.full = Some(Box::default());
+        assert_eq!(gpu(&v), 2);
+        let layout = Layout::new(&v);
+        assert!(layout.blocks.iter().any(|(_, b)| matches!(
+            b, Block::Line { label: "GPU clock", value, .. } if value == "3130 MHz  165 W  58 °C"
+        )));
+        check_size(&v, 1.0);
+    }
+
+    #[test]
     fn generation_without_render_size_keeps_the_badge_and_real_rate() {
         let mut v = PerfView {
             fps: Some(312.0), frame_ms: Some(3.2), frames_ms: vec![3.2; 120],
@@ -211,9 +245,9 @@ mod tests {
             frame_generation: Some(FrameGeneration { backend: long.clone(), ratio: 4.0, fps: 9999.0 }),
             render: Some(([u32::MAX; 2], [u32::MAX; 2])),
             lows: Some(Lows { one_percent_ms: 0.0, tenth_percent_ms: f32::NAN, longest_ms: f32::MAX }),
+            gpu: Some(Gpu { percent: Some(f32::NAN), clock_mhz: Some(u32::MAX), watts: Some(f32::MAX), celsius: Some(f32::NAN) }),
             frames_ms: vec![5.0, 5.0, f32::MAX, 500.0, f32::NAN, -1.0, f32::INFINITY],
             full: Some(Box::new(Full {
-                gpu_percent: Some(f32::NAN),
                 ram: u64::MAX,
                 vram: Some(Vram {
                     used: u64::MAX, target: Some(1), budget: 0,

@@ -29,6 +29,7 @@ pub mod uma_harvest;
 pub mod framewaits;
 pub mod framewarp;
 pub mod antilag;
+mod adlx;
 mod allocators;
 mod askwhy;
 mod texheap;
