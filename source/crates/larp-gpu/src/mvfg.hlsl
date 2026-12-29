@@ -36,6 +36,7 @@ cbuffer Constants : register(b0)
 #define F_NOCORE 64u
 #define F_NOBOTH 128u
 #define F_MVFLIP 256u  // the title's vectors point the other way
+#define F_HIDDEN 512u  // off by default: what neither frame shows comes from the frame that is farther there
 #define F_NOFRINGE 0x80000000u
 
 Texture2D<float4> frameA : register(t0);
@@ -419,7 +420,11 @@ bool near_edge(bool inA_, int2 q, float zP)
     const float shA = visA ? (1.0 - t) * softA * max(fA, 0.02) : 0.0;
     const float shB = visB ? t * max(fB, 0.02) : 0.0;
     // neither usable: if only one of the two samples is inside the frame, take that one
-    const float wNone = inA != inB ? (inA ? 1.0 : 0.0) : 1.0 - t;
+    float wNone = inA != inB ? (inA ? 1.0 : 0.0) : 1.0 - t;
+    // Both inside: one of them shows whatever covers the place, and the blend is a see-through second copy of it
+    // beside itself. The farther of the two is not the cover (ps5-mvfg v0.9's rule).
+    if ((flags & F_HIDDEN) != 0u && inA && inB)
+        wNone = rzA(int2(qA / scA)) <= rzB(int2(qB / sc)) ? 1.0 : 0.0;
     const float wA = (shA + shB) > 0.0 ? shA / (shA + shB) : wNone;
     float4 o = cA * wA + cB * (1.0 - wA);
     const float4 a0 = fetch(frameA, p), b0 = fetch(frameB, p);

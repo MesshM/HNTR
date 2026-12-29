@@ -359,6 +359,7 @@ fn mvfg_against_the_true_pictures_on_the_card() {
     heading(&scene);
     for (name, rules) in [
         ("MVFG", 0),
+        ("MVFG-oculto", crate::mvfg::F_HIDDEN),
     ] {
         for count in 1..=3 {
             assert!(table(&bench, &scene, name, Of::Mvfg(rules), count, None), "{name} x{}", count + 1);
