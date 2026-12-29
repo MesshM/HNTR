@@ -498,6 +498,14 @@ fn auto_backend(intent: &PipelineIntent, caps: &SystemCaps) -> FgBackend {
     if intent.upscaler == Upscaler::Xess && caps.has_xess_fg_dll { FgBackend::Xess } else { FgBackend::Fsr }
 }
 
+/// The most a backend is asked for, and why: 3x in this version, less where the backend makes less.
+pub const fn fg_most(backend: FgBackend) -> (FgMultiplier, &'static str) {
+    match backend {
+        FgBackend::Fsr => (FgMultiplier::X2, "This backend supports up to 2x"),
+        _ => (FgMultiplier::X3, "This version supports up to 3x"),
+    }
+}
+
 struct FrameGeneration {
     backend: FgBackend,
     multiplier: FgMultiplier,
@@ -533,10 +541,9 @@ fn frame_generation(intent: &PipelineIntent, caps: &SystemCaps) -> FrameGenerati
     let (multiplier, reason) = match backend {
         _ if requested.factor() < 3 => (requested, None),
         _ if limit_for_pacing => (FgMultiplier::X2, Some("VSync at 60 Hz or below limits frame generation to 2x")),
-        FgBackend::Fsr => (FgMultiplier::X2, Some("This backend supports up to 2x")),
-        FgBackend::Xess if requested.factor() > 4 => (FgMultiplier::X4, Some("XeSS supports up to 4x")),
+        _ if requested.factor() > fg_most(backend).0.factor() => (fg_most(backend).0, Some(fg_most(backend).1)),
         // libxess reports the supported multiplier at runtime.
-        FgBackend::Xess => (requested, Some("XeSS will check 3x and 4x support at runtime on this GPU")),
+        FgBackend::Xess => (requested, Some("XeSS will check 3x support at runtime on this GPU")),
         _ => (requested, None),
     };
     let effective = format!("{} {}", backend.as_str(), multiplier.as_str());
@@ -628,16 +635,25 @@ mod tests {
     }
 
     #[test]
-    fn xess_leaves_3x_and_4x_to_the_runtime() {
+    fn no_backend_is_asked_for_more_than_it_makes_and_the_reason_says_so() {
         let caps = SystemCaps { has_xess_fg_dll: true, ..SystemCaps::default() };
-        for factor in [FgMultiplier::X3, FgMultiplier::X4] {
-            let mut intent = PipelineIntent::from_lmb(&LmbDoc::new());
-            intent.upscaler = Upscaler::Xess;
-            intent.fg_backend = FgBackend::Xess;
-            intent.fg_multiplier = factor;
-            let resolved = resolve_pipeline(&intent, &caps);
-            assert_eq!(resolved.fg_multiplier, factor);
-            assert!(matches!(resolved.frame_gen.status, FeatureStatus::Adjusted { .. }));
+        for (upscaler, backend) in
+            [(Upscaler::Fsr, FgBackend::Auto), (Upscaler::Fsr, FgBackend::Fsr), (Upscaler::Fsr, FgBackend::Mvfg), (Upscaler::Xess, FgBackend::Xess)]
+        {
+            for asked in ["2x", "3x", "4x", "5x", "6x"].map(|m| FgMultiplier::from_token(m).unwrap()) {
+                let mut intent = PipelineIntent::from_lmb(&LmbDoc::new());
+                (intent.upscaler, intent.fg_backend, intent.fg_multiplier) = (upscaler, backend, asked);
+                let resolved = resolve_pipeline(&intent, &caps);
+                let (most, why) = fg_most(resolved.fg_backend);
+                assert_eq!(resolved.fg_multiplier.factor(), asked.factor().min(most.factor()), "{backend:?} {asked:?}");
+                if asked.factor() > most.factor() {
+                    assert!(
+                        matches!(&resolved.frame_gen.status, FeatureStatus::Adjusted { reason, .. } if reason == why),
+                        "{backend:?} {asked:?}: {:?}",
+                        resolved.frame_gen
+                    );
+                }
+            }
         }
     }
 

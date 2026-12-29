@@ -68,6 +68,10 @@ use crate::object::This;
 /// The most frames generated to one of the title's (a 6x rate).
 const MOST_GENERATED: u32 = 5;
 
+/// The most any generator is offered for in this version (3x). What is asked
+/// for past it is lowered, and [`status`] says so.
+const OFFERED_MOST: u32 = 2;
+
 /// The state our input copies are in between the lists that use them.
 const INPUT_REST: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 
@@ -201,7 +205,7 @@ pub fn ask(count: u32) -> u32 {
     let count = count.min(MOST_GENERATED);
     let prev = ASKED.swap(count, Relaxed);
     if crate::xefg::presents() {
-        crate::xefg::ask_live(count);
+        crate::xefg::ask_live(count.min(OFFERED_MOST));
     }
     if prev != count {
         crate::hudless::update_wanted();
@@ -537,7 +541,7 @@ pub fn prepare() -> Vec<String> {
 /// there: AMD's runtime, and a version of its frame generation for the card.
 /// The layer's own generator needs only the frame's inputs, which come with the title's upscaler dispatch.
 fn available_mvfg() -> Result<u32, String> {
-    Ok(crate::mvfg::MOST)
+    Ok(crate::mvfg::MOST.min(OFFERED_MOST))
 }
 
 fn available_fsr() -> Result<u32, String> {
