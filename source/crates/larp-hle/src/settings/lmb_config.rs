@@ -2103,6 +2103,9 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     if doc.get_bool("graphics", "ray_regeneration").unwrap_or(false) {
         push("LARP_RAY_REGENERATION", "1".to_owned());
     }
+    if doc.get_bool("graphics", "screen_res_textures").unwrap_or(false) {
+        push("LARP_SCREEN_RES_TEXTURES", "1".to_owned());
+    }
     if doc.get_bool("graphics", "standalone_rtao").unwrap_or(false) {
         push("LARP_STANDALONE_RTAO", "1".to_owned());
     }
@@ -2686,6 +2689,19 @@ vignette = true
         };
         assert!(asked("[graphics]\nray_regeneration = true\n") && asked("[graphics]\nray_regeneration = \"on\"\n"));
         assert!(!asked("") && !asked("[graphics]\nray_regeneration = false\n"));
+    }
+
+    #[test]
+    fn startup_plan_asks_for_the_picture_options_only_when_they_are_saved() {
+        let asked = |text: &str| {
+            let plan = build_startup_plan(&LmbDocument::from_file_text(text), false);
+            ["LARP_SCREEN_RES_TEXTURES"]
+                .map(|var| plan.menu_vars.iter().find(|(key, _)| *key == var).map(|(_, value)| value.clone()))
+        };
+        let of = |values: [Option<&str>; 1]| values.map(|v| v.map(str::to_owned));
+        assert_eq!(asked(""), of([None]));
+        assert_eq!(asked("[graphics]\nscreen_res_textures = false\n"), of([None]));
+        assert_eq!(asked("[graphics]\nscreen_res_textures = true\n"), of([Some("1")]));
     }
 
     #[test]
