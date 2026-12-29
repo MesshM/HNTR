@@ -43,10 +43,30 @@ fn traducido(clave: &str, parte: &str, si_no: &str) -> String {
     TEXTOS.get(&format!("setting.{clave}.{parte}")).cloned().unwrap_or_else(|| si_no.into())
 }
 
-/// Sin actualizador propio no hay nada que elegir ahí.
+/// Sin actualizador propio no hay nada que elegir ahí. La nitidez de sombras del sol no
+/// se ofrece y `lod_scale` va dentro de «Distancia de dibujado». Lo que ya esté guardado se conserva.
 fn oculto(def: &SettingDef) -> bool {
-    def.section == "updates"
+    def.section == "updates" || matches!(def.id, SettingId::SunShadowSharpness | SettingId::LodScale)
 }
+
+/// Campos del juego que no se ha visto que lea nadie.
+const SIN_LECTOR: [&str; 4] = ["desired_fps", "graphics_quality_preset", "texture_quality", "sharpen_intensity"];
+
+/// `view_distance` y `lod_scale` mueven el mismo valor del juego: una sola lista para los dos.
+const DISTANCIAS: [&str; 8] = ["0.25", "0.5", "0.75", "1", "1.25", "1.5", "2", "4"];
+
+/// Lo que el motor hace de verdad con cada generador: FSR y XeSS se quedan en ×2 en estas
+/// gráficas y MVFG se ofrece hasta ×3 (experimental). Nunca ×4 o más.
+fn multiplicadores(generador: &str) -> &'static [&'static str] {
+    match generador {
+        "off" => &["off"],
+        "mvfg" => &["off", "2x", "3x"],
+        _ => &["off", "2x"],
+    }
+}
+
+/// El trazado de rayos solo ofrece los filtros que no dejan los reflejos sin limpiar.
+const FILTROS_RT: [&str; 3] = ["off", "crisp", "max"];
 
 /// El registro nombra perfiles que la biblioteca no sabe aplicar o que son otro con distinto nombre.
 fn sin_uso(def: &SettingDef, opcion: &str) -> bool {
@@ -138,13 +158,38 @@ fn de_bloque(cfg: &larp_settings_core::toml::LmbDoc, def: &'static RawBlockDef) 
     }
 }
 
+/// Retoca lo que depende de otros ajustes: qué se ofrece y qué valor manda.
+fn ajustar(a: &mut Ajuste, doc: &larp_settings_core::toml::LmbDoc) {
+    let guardado = |clave: &str| doc.get("graphics", clave).and_then(LmbValue::scalar_text);
+    match a.clave {
+        "rt_ultra" => a.opciones = FILTROS_RT.map(String::from).to_vec(),
+        "fg_multiplier" => {
+            let generador = guardado("fg_backend").unwrap_or_else(|| "auto".into());
+            a.opciones = multiplicadores(&generador).iter().map(|v| v.to_string()).collect();
+        }
+        "view_distance" => {
+            a.opciones = DISTANCIAS.map(String::from).to_vec();
+            if let Some(objetos) = guardado("lod_scale").and_then(|v| v.parse::<f64>().ok())
+                && objetos > 0.0
+            {
+                a.valor = objetos.to_string();
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn lista(cfg: &LmbConfig) -> Vec<Ajuste> {
     let doc = cfg.document();
     REGISTRY
         .iter()
         .filter(|def| !oculto(def))
         .map(|def| de_registro(&doc, def))
-        .chain(RAW_BLOCK_REGISTRY.iter().map(|def| de_bloque(&doc, def)))
+        .chain(RAW_BLOCK_REGISTRY.iter().filter(|def| !SIN_LECTOR.contains(&def.key)).map(|def| de_bloque(&doc, def)))
+        .map(|mut a| {
+            ajustar(&mut a, &doc);
+            a
+        })
         .collect()
 }
 
@@ -168,6 +213,20 @@ pub fn cambiar(cfg: &mut LmbConfig, id: &str, valor: &str) -> Result<()> {
         .iter()
         .find(|d| d.section == seccion && d.key == clave && !oculto(d))
         .context("Ajuste desconocido")?;
+    if def.id == SettingId::ViewDistance {
+        // Lo que no cabe en `view_distance` se guarda como detalle de objetos, que manda sobre él.
+        ensure!(DISTANCIAS.contains(&valor), "Valor no admitido: {valor}");
+        cfg.edit_document(|doc| {
+            let cabe = def.accepts(valor);
+            doc.set(seccion, clave, if cabe { valor } else { def.default });
+            if cabe {
+                doc.remove(seccion, "lod_scale");
+            } else {
+                doc.set(seccion, "lod_scale", valor);
+            }
+        });
+        return Ok(());
+    }
     ensure!(def.accepts(valor), "Valor no admitido: {valor}");
     match def.id {
         SettingId::GraphicsPreset => return cfg.apply_profile(valor),
@@ -228,6 +287,62 @@ mod tests {
         assert_eq!(valor(&cfg, "display.vsync"), "off");
         cambiar(&mut cfg, "display.frame_pacing", "manual").unwrap();
         assert_eq!(valor(&cfg, "display.vsync"), "on");
+    }
+
+    fn ajuste(cfg: &LmbConfig, id: &str) -> Ajuste {
+        lista(cfg).into_iter().find(|a| a.id == id).unwrap()
+    }
+
+    #[test]
+    fn el_multiplicador_solo_ofrece_lo_que_da_el_generador() {
+        let casos: [(&str, &[&str]); 5] = [
+            ("auto", &["off", "2x"]),
+            ("fsr", &["off", "2x"]),
+            ("xess", &["off", "2x"]),
+            ("mvfg", &["off", "2x", "3x"]),
+            ("off", &["off"]),
+        ];
+        for (generador, esperado) in casos {
+            let mut cfg = LmbConfig::default();
+            cambiar(&mut cfg, "graphics.fg_backend", generador).unwrap();
+            assert_eq!(ajuste(&cfg, "graphics.fg_multiplier").opciones, esperado, "{generador}");
+        }
+    }
+
+    #[test]
+    fn un_valor_guardado_que_ya_no_se_ofrece_se_conserva() {
+        let texto = "[graphics]\nfg_multiplier = \"4x\"\nrt_ultra = \"rr\"\nsun_shadow_sharpness = \"200\"\n";
+        let mut cfg = LmbConfig::parse(texto).unwrap();
+        assert_eq!(ajuste(&cfg, "graphics.fg_multiplier").valor, "4x");
+        assert_eq!(ajuste(&cfg, "graphics.rt_ultra").valor, "rr");
+        // Cambiar otra cosa no lo toca.
+        cambiar(&mut cfg, "display.vsync", "on").unwrap();
+        let cfg = LmbConfig::parse(&cfg.serialize()).unwrap();
+        for (clave, valor) in [("fg_multiplier", "4x"), ("rt_ultra", "rr"), ("sun_shadow_sharpness", "200")] {
+            assert_eq!(cfg.document().get("graphics", clave).and_then(LmbValue::scalar_text).as_deref(), Some(valor), "{clave}");
+        }
+    }
+
+    #[test]
+    fn la_distancia_de_dibujado_es_un_solo_control() {
+        let mut cfg = LmbConfig::default();
+        let ids: Vec<_> = lista(&cfg).into_iter().map(|a| a.id).collect();
+        assert!(!ids.iter().any(|id| id == "graphics.lod_scale"));
+        for valor in DISTANCIAS {
+            cambiar(&mut cfg, "graphics.view_distance", valor).unwrap();
+            assert_eq!(ajuste(&cfg, "graphics.view_distance").valor, valor);
+        }
+        // Un detalle de objetos guardado antes manda y se ve en el mismo control.
+        let cfg = LmbConfig::parse("[graphics]\nview_distance = \"1.5\"\nlod_scale = \"4\"\n").unwrap();
+        assert_eq!(ajuste(&cfg, "graphics.view_distance").valor, "4");
+    }
+
+    #[test]
+    fn lo_que_nadie_lee_no_se_ofrece() {
+        let cfg = LmbConfig::default();
+        for a in lista(&cfg) {
+            assert!(!SIN_LECTOR.contains(&a.clave) && a.clave != "sun_shadow_sharpness", "{}", a.id);
+        }
     }
 
     #[test]

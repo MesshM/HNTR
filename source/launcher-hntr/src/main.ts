@@ -147,6 +147,14 @@ function estado(): [string, string, string, boolean] {
 const valor = (id: string) => ajustes.find(a => a.id === id)
 const ver = (id: string) => { const a = valor(id); return a ? opcion(a.clave, a.valor) : '—' }
 
+/** Lo que de verdad hará el juego: FSR y XeSS recortan un ×3 guardado a ×2. */
+function generacion(): string {
+  const generador = valor('graphics.fg_backend'), m = valor('graphics.fg_multiplier')
+  if (!m || m.valor === 'off' || generador?.valor === 'off') return 'No'
+  const real = generador?.valor === 'mvfg' || m.opciones.includes(m.valor) ? m.valor : '2x'
+  return `${ver('graphics.fg_backend')} ${opcion('fg_multiplier', real)}`
+}
+
 function pintarEstado(): void {
   const [titulo, detalle, texto, activo] = estado()
   for (const [id, t] of [['home-title', titulo], ['home-detail', detalle], ['pie-titulo', titulo], ['pie-detalle', detalle]]) el(id).textContent = t
@@ -170,7 +178,7 @@ function pintarEstado(): void {
   el('home-facts').innerHTML = [
     ['Gráficos', `${ver('graphics.upscaler')} · ${ver('graphics.upscaler_mode')}`],
     ['Pantalla', ver('display.resolution') + (valor('display.hdr')?.valor === 'on' ? ' · HDR' : '')],
-    ['Generación', valor('graphics.fg_backend')?.valor === 'off' ? 'No' : `${ver('graphics.fg_backend')} ${ver('graphics.fg_multiplier')}`],
+    ['Generación', generacion()],
     ['Contador', ver('ui.perf_overlay')],
   ].map(([t, d]) => `<div><dt>${t}</dt><dd>${esc(d)}</dd></div>`).join('')
 }
@@ -180,7 +188,8 @@ function control(a: Ajuste, nombre: string): string {
   if (a.tipo === 'interruptor') return `<span class="switch"><input type="checkbox" role="switch" ${comun}${a.valor === 'on' ? ' checked' : ''}><span class="switch-track" aria-hidden="true"></span></span>`
   if (a.tipo === 'lista' || a.tipo === 'monitor') {
     const lista: [string, string][] = a.tipo === 'monitor' ? [...(datos?.monitores ?? [])] : a.opciones.map(o => [o, opcion(a.clave, o)])
-    if (!lista.some(([v]) => v === a.valor)) lista.push([a.valor, opcion(a.clave, a.valor)])
+    // Un valor guardado que ya no se ofrece se sigue viendo; no se cambia solo.
+    if (!lista.some(([v]) => v === a.valor)) lista.push([a.valor, `${opcion(a.clave, a.valor)} (guardado)`])
     return `<div class="select-wrap"><select class="select-native" ${comun}>${lista.map(([v, t]) => `<option value="${esc(v)}"${v === a.valor ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select><span class="select-chevron">${icons.chevron}</span></div>`
   }
   if (a.tipo === 'deslizador') return `<div class="slider-control"><input type="range" class="slider-input" ${comun} min="${a.minimo}" max="${a.maximo}" step="${a.paso}" value="${esc(a.valor)}"><output class="slider-readout">${esc(a.valor)} ${a.unidad}</output></div>`
