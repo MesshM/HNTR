@@ -68,9 +68,9 @@ use crate::object::This;
 /// The most frames generated to one of the title's (a 6x rate).
 const MOST_GENERATED: u32 = 5;
 
-/// The most any generator is offered for in this version (3x). What is asked
+/// The most any generator is offered for in this version ([`larp_settings_core::pipeline::FG_MOST`]). What is asked
 /// for past it is lowered, and [`status`] says so.
-const OFFERED_MOST: u32 = 2;
+const OFFERED_MOST: u32 = larp_settings_core::pipeline::FG_MOST.factor() as u32 - 1;
 
 /// The state our input copies are in between the lists that use them.
 const INPUT_REST: D3D12_RESOURCE_STATES = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -170,10 +170,11 @@ fn offered_by(generator: Generator) -> Result<u32, String> {
     OFFERED[generator.index()].get().cloned().unwrap_or_else(|| Err(NO_UPSCALER.to_owned()))
 }
 
-/// The generator [`ask_generator`] named; FSR unless it named one.
+/// The generator [`ask_generator`] named; FSR unless it named one that this
+/// version offers.
 pub fn chosen() -> Generator {
     match ASKED_GENERATOR.load(Relaxed) {
-        3 => Generator::Mvfg,
+        3 if larp_settings_core::pipeline::MVFG_OFFERED => Generator::Mvfg,
         4 => Generator::Ditto,
         _ => Generator::Fsr,
     }
@@ -541,6 +542,9 @@ pub fn prepare() -> Vec<String> {
 /// there: AMD's runtime, and a version of its frame generation for the card.
 /// The layer's own generator needs only the frame's inputs, which come with the title's upscaler dispatch.
 fn available_mvfg() -> Result<u32, String> {
+    if !larp_settings_core::pipeline::MVFG_OFFERED {
+        return Err("it leaves ghosting and is not offered in this version".to_owned());
+    }
     Ok(crate::mvfg::MOST.min(OFFERED_MOST))
 }
 

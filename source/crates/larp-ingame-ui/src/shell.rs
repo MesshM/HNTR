@@ -3042,7 +3042,7 @@ mod tests {
     fn clicks_resolve_only_against_the_frame_that_was_presented() {
         let mut r = Rig::quiet();
         let shown = r.open_settled();
-        let id = SettingId::FrameGen;
+        let id = SettingId::FgBackend;
         let at = r.hit_center(node::ROW_BASE + id.index() as u32, Some(Part::StepRight));
         let start = r.shell.settings().get(id);
         r.advance(0.016);

@@ -165,7 +165,8 @@ fn exhaustive_pipeline_matrix_has_no_silent_noops_or_broken_fixes() {
                         );
                         assert!(pipeline.fg_backend != FgBackend::Xess || caps.has_xess_fg_dll);
                         assert!(pipeline.fg_backend != FgBackend::Fsr || pipeline.fg_multiplier.factor() <= 2);
-                        assert!(pipeline.fg_multiplier.factor() <= 3);
+                        assert!(pipeline.fg_multiplier.factor() <= larp_settings_core::pipeline::FG_MOST.factor());
+                        assert!(pipeline.fg_backend != FgBackend::Mvfg || larp_settings_core::pipeline::MVFG_OFFERED);
                         states += 1;
                     }
                 }

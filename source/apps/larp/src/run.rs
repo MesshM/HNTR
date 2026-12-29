@@ -1115,7 +1115,7 @@ mod menu_choice_tests {
     }
 
     #[test]
-    fn mvfg_boot_keeps_the_native_generator_through_title_settings_load() {
+    fn a_saved_mvfg_runs_fsr_at_2x_through_title_settings_load() {
         use larp_gpu::framegen;
         use larp_hle::settings::{self, lmb_config};
         use settings::boot::{FgBackend, SystemCaps};
@@ -1125,7 +1125,7 @@ mod menu_choice_tests {
             for case in ["canonical", "overrides", "backend_only"] {
                 let mut child = std::process::Command::new(std::env::current_exe().unwrap());
                 child
-                    .args(["--exact", "run::menu_choice_tests::mvfg_boot_keeps_the_native_generator_through_title_settings_load"])
+                    .args(["--exact", "run::menu_choice_tests::a_saved_mvfg_runs_fsr_at_2x_through_title_settings_load"])
                     .env(CHILD, case);
                 for var in super::PIPELINE_VARS {
                     child.env_remove(var);
@@ -1138,7 +1138,7 @@ mod menu_choice_tests {
         let (text, count, _) = match case.as_str() {
             "canonical" => (
                 "[graphics]\nupscaler = \"fsr\"\nfg_backend = \"mvfg\"\nfg_multiplier = \"3x\"\n",
-                2,
+                1,
                 "mvfg",
             ),
             "overrides" => (
@@ -1163,13 +1163,12 @@ mod menu_choice_tests {
 
         super::menu_choices_with_probe(&dir.join("title.exe"), None, None, |_| SystemCaps::default());
 
-        assert_eq!(settings::boot::boot_effective().unwrap().fg_backend, FgBackend::Mvfg);
-        assert_eq!(std::env::var("LARP_FRAME_GENERATOR").as_deref(), Ok("mvfg"));
-        assert_eq!(framegen::chosen(), framegen::Generator::Mvfg);
+        assert_eq!(settings::boot::boot_effective().unwrap().fg_backend, FgBackend::Fsr);
+        assert_eq!(framegen::chosen(), framegen::Generator::Fsr);
         assert_eq!(framegen::asked_count(), count);
 
         settings::load(stale);
-        assert_eq!(framegen::chosen(), framegen::Generator::Mvfg);
+        assert_eq!(framegen::chosen(), framegen::Generator::Fsr);
         assert_eq!(framegen::asked_count(), count);
         settings::boot::release_lock();
         std::fs::remove_dir_all(dir).unwrap();

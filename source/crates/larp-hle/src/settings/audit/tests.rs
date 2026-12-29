@@ -174,7 +174,7 @@ fn a_blocked_request_shows_what_was_asked_what_runs_and_why() {
     assert!(rendered.contains(&format!("\"blocked\":{{\"hdr\":\"{}\"", ours.hdr.blocked.unwrap())), "{rendered}");
     let full = pipeline_of(&resolve_pipeline(&PipelineIntent::from_lmb(&doc), &ALL_CAPS), &doc);
     assert_eq!((full.upscaler.requested.as_str(), full.upscaler.effective.as_str()), ("fsr", "fsr"));
-    assert_eq!((full.fg_backend.as_str(), full.fg_multiplier.as_str()), ("mvfg", "x3"));
+    assert_eq!((full.fg_backend.as_str(), full.fg_multiplier.as_str()), ("fsr", "x2"));
     assert!(render(&Audit { pipeline: Some(full), ..Audit::default() }).contains("\"blocked\":{}"));
 }
 
