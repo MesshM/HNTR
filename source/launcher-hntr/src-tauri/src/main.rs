@@ -4,6 +4,7 @@
 
 mod ajustes;
 mod preparar;
+mod textos;
 
 use anyhow::{Context, Result, ensure};
 use larp_launcher::{discover, launch, mods, native_setup, saves, store};

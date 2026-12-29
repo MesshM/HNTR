@@ -6,29 +6,20 @@ use larp_settings_core::{
     toml::{LmbValue, parse_tolerant_bool},
 };
 use serde::Serialize;
-use std::{collections::HashMap, sync::LazyLock};
+
+use crate::textos;
 
 const BLOQUE: &str = "raw_block";
-
-/// Los textos en español que ya usa el menú del juego.
-static TEXTOS: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
-    let json: serde_json::Value =
-        serde_json::from_str(include_str!("../../../locales/es.json")).expect("locales/es.json");
-    json["messages"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
-        .collect()
-});
 
 #[derive(Debug, Serialize)]
 pub struct Ajuste {
     pub id: String,
     pub clave: &'static str,
     pub grupo: &'static str,
-    pub etiqueta: String,
-    pub ayuda: String,
+    pub nombre: &'static str,
+    pub etiqueta: &'static str,
+    pub leyenda: &'static str,
+    pub coste: &'static str,
     pub tipo: &'static str,
     pub opciones: Vec<String>,
     pub minimo: i64,
@@ -37,10 +28,6 @@ pub struct Ajuste {
     pub unidad: &'static str,
     pub valor: String,
     pub defecto: String,
-}
-
-fn traducido(clave: &str, parte: &str, si_no: &str) -> String {
-    TEXTOS.get(&format!("setting.{clave}.{parte}")).cloned().unwrap_or_else(|| si_no.into())
 }
 
 /// Sin actualizador propio no hay nada que elegir ahí. La nitidez de sombras del sol no
@@ -102,8 +89,11 @@ fn de_registro(cfg: &larp_settings_core::toml::LmbDoc, def: &'static SettingDef)
         id: format!("{}.{}", def.section, def.key),
         clave: def.key,
         grupo: grupo(def),
-        etiqueta: traducido(def.key, "label", def.label),
-        ayuda: traducido(def.key, "about", ""),
+        // Un ajuste sin texto propio sale con el nombre del motor; hay una prueba que lo impide.
+        nombre: def.label,
+        etiqueta: "",
+        leyenda: "",
+        coste: "",
         tipo: "texto",
         opciones: vec![],
         minimo: 0,
@@ -145,8 +135,10 @@ fn de_bloque(cfg: &larp_settings_core::toml::LmbDoc, def: &'static RawBlockDef) 
         id: format!("{BLOQUE}.{}", def.key),
         clave: def.key,
         grupo: "avanzado",
-        etiqueta: traducido(def.key, "label", def.label),
-        ayuda: traducido(def.key, "about", ""),
+        nombre: def.label,
+        etiqueta: "",
+        leyenda: "",
+        coste: "",
         tipo: "lista",
         opciones: std::iter::once("default".into()).chain(def.choices.iter().map(|c| c.text.into())).collect(),
         minimo: 0,
@@ -160,6 +152,9 @@ fn de_bloque(cfg: &larp_settings_core::toml::LmbDoc, def: &'static RawBlockDef) 
 
 /// Retoca lo que depende de otros ajustes: qué se ofrece y qué valor manda.
 fn ajustar(a: &mut Ajuste, doc: &larp_settings_core::toml::LmbDoc) {
+    if let Some(t) = textos::de(&a.id) {
+        (a.nombre, a.etiqueta, a.leyenda, a.coste) = (t.nombre, t.etiqueta, t.leyenda, t.coste);
+    }
     let guardado = |clave: &str| doc.get("graphics", clave).and_then(LmbValue::scalar_text);
     match a.clave {
         "rt_ultra" => a.opciones = FILTROS_RT.map(String::from).to_vec(),
@@ -343,6 +338,19 @@ mod tests {
         for a in lista(&cfg) {
             assert!(!SIN_LECTOR.contains(&a.clave) && a.clave != "sun_shadow_sharpness", "{}", a.id);
         }
+    }
+
+    #[test]
+    fn cada_ajuste_visible_tiene_nombre_y_leyenda_en_espanol() {
+        let sin_texto: Vec<_> = lista(&LmbConfig::default())
+            .into_iter()
+            .filter(|a| textos::de(&a.id).is_none_or(|t| t.nombre.is_empty() || t.etiqueta.is_empty() || t.leyenda.is_empty()))
+            .map(|a| a.id)
+            .collect();
+        assert!(sin_texto.is_empty(), "{sin_texto:#?}");
+        let mut vistos = std::collections::HashSet::new();
+        let repetidos: Vec<_> = textos::TEXTOS.iter().filter(|t| !vistos.insert(t.id)).map(|t| t.id).collect();
+        assert!(repetidos.is_empty(), "{repetidos:?}");
     }
 
     #[test]

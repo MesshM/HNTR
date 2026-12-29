@@ -4,7 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open } from '@tauri-apps/plugin-dialog'
 import { icons } from './icons'
 import { scene } from './scene'
-import { grupos, opcion, textos } from './textos'
+import { grupos, opcion } from './textos'
 import './estilos/mods.css'
 import './estilos/theme.css'
 import './estilos/style.css'
@@ -21,7 +21,7 @@ interface Inicio {
   ramMib: number; monitores: [string, string][]; jugando: boolean; preparando: boolean; version: string
 }
 interface Ajuste {
-  id: string; clave: string; grupo: string; etiqueta: string; ayuda: string; tipo: string; opciones: string[]
+  id: string; clave: string; grupo: string; nombre: string; etiqueta: string; leyenda: string; coste: string; tipo: string; opciones: string[]
   minimo: number; maximo: number; paso: number; unidad: string; valor: string; defecto: string
 }
 interface Copia { id: string; fecha: number; bytes: number }
@@ -197,18 +197,18 @@ function control(a: Ajuste, nombre: string): string {
 }
 
 function fila(a: Ajuste): string {
-  const [nombre, ayuda] = [textos[a.clave]?.[0] ?? a.etiqueta, textos[a.clave]?.[1] ?? a.ayuda]
   const cambiado = a.valor !== a.defecto
   return `<div class="setting-row${cambiado ? ' is-modified' : ''}"><div class="setting-info"><div class="setting-label-row">
-    <label class="setting-label" for="aj-${esc(a.id)}">${esc(nombre)}</label></div>${ayuda ? `<p class="setting-desc">${esc(ayuda)}</p>` : ''}</div>
-    <div class="setting-control-cell">${cambiado && !ocupado() ? `<button type="button" class="btn sm icon-only ghost" data-volver="${esc(a.id)}" title="Volver al valor inicial" aria-label="Volver al valor inicial: ${esc(nombre)}">${icons.revert}</button>` : ''}${control(a, nombre)}</div></div>`
+    <label class="setting-label" for="aj-${esc(a.id)}">${esc(a.nombre)}</label>${a.etiqueta ? `<span class="chip">${esc(a.etiqueta)}</span>` : ''}</div>
+    ${a.leyenda ? `<p class="setting-desc">${esc(a.leyenda)}</p>` : ''}${a.coste ? `<p class="setting-coste">${esc(a.coste)}</p>` : ''}</div>
+    <div class="setting-control-cell">${cambiado && !ocupado() ? `<button type="button" class="btn sm icon-only ghost" data-volver="${esc(a.id)}" title="Volver al valor inicial" aria-label="Volver al valor inicial: ${esc(a.nombre)}">${icons.revert}</button>` : ''}${control(a, a.nombre)}</div></div>`
 }
 
 const plano = (t: string) => t.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
 
 function filas(): string {
   const q = plano(buscar.trim())
-  const lista = ajustes.filter(a => q ? plano([textos[a.clave]?.[0], a.etiqueta, a.clave].join(' ')).includes(q) : a.grupo === grupo)
+  const lista = ajustes.filter(a => q ? plano([a.nombre, a.etiqueta, a.leyenda, a.clave].join(' ')).includes(q) : a.grupo === grupo)
   const nota = q ? '' : grupos.find(([id]) => id === grupo)![2]
   return `${ocupado() ? '<p class="setting-desc">Cierra el juego para cambiar los ajustes desde aquí. Dentro del juego usa F10.</p>' : ''}
     ${nota ? `<p class="setting-desc">${nota}</p>` : ''}<div class="flat-rows">${lista.map(fila).join('') || '<p class="setting-desc">No hay ajustes con ese nombre.</p>'}</div>`
