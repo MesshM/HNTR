@@ -54,12 +54,14 @@ impl Tier {
     }
 
     /// Los valores del escalón, en el orden de [`OWNED`]. `Performance` es lo medido en la 1.1.0.
+    /// Las sombras del sol con rayos no pasan de «low»: en «medium» desaparece la mancha de sol que
+    /// entra por las ventanas.
     pub const fn values(self) -> [&'static str; OWNED.len()] {
         match self {
             Self::Performance => ["medium", "off", "low", "high", "low", "low", "off", "off"],
             Self::Balanced => ["high", "off", "medium", "high", "low", "low", "crisp", "off"],
             Self::Quality => ["high", "off", "high", "ultra", "low", "medium", "crisp", "off"],
-            Self::Ultra => ["ultra", "on", "ultra", "ultra+", "medium", "high", "crisp", "on"],
+            Self::Ultra => ["ultra", "on", "ultra", "ultra+", "low", "high", "crisp", "on"],
         }
     }
 
@@ -183,6 +185,7 @@ mod tests {
             let saved = doc(&MIXED.replacen("[graphics]\n", &format!("[graphics]\nrt_quality = \"{}\"\n", tier.name()), 1));
             let got = effective(&saved);
             assert_eq!(contradiction(&got), None, "{tier:?}");
+            assert_eq!(text(&got, (RAW, "rt_directional_shadows")).as_deref(), Some("low"), "{tier:?}");
             assert_eq!(text(&got, ("graphics", "vignette")).as_deref(), Some("false"));
             assert_eq!(text(&got, ("raw_block", "tree_quality")).as_deref(), Some("high"));
             for (section, key) in OWNED {

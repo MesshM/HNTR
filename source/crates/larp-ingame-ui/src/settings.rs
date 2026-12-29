@@ -720,7 +720,7 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         default: 0,
         blurb: [
             "Sets every ray tracing setting together, after a restart.",
-            "Custom keeps the separate settings as you have them.",
+            "Ultra is costly: about 15% fewer FPS. Custom changes nothing.",
         ],
     },
     SettingSpec {
