@@ -50,13 +50,12 @@ textos! {
     "meta.console" => "Valores de partida", "Base", "De qué consola salen los ajustes que no toques.";
     "graphics.texture_detail" => "Ahorro de texturas", "Memoria", "Usa texturas más simples si la memoria de vídeo se llena. De cerca se ven más borrosas.";
     "graphics.texture_bias" => "Nitidez de texturas lejanas", "Distancia", "Valores bajos: más detalle y posible centelleo. Valores altos: imagen más suave.";
-    "graphics.screen_res_textures" => "Texturas para tu resolución", "Detalle", "Carga las texturas para la resolución de tu pantalla y no para la interna del escalado. Cambian menos al acercarte y ocupan más memoria de vídeo.";
+    "graphics.screen_res_textures" => "Texturas para tu resolución", "Detalle", "Carga las texturas para la resolución de tu pantalla y no para la interna del escalado. Casi no cuesta FPS; en las pruebas a 1440p no se vio diferencia.";
     "graphics.aniso_16" => "Suelos y paredes nítidos", "16×", "Las texturas se mantienen claras también vistas de lado.";
     "graphics.view_distance" => "Distancia de dibujado", "Horizonte", "Retrasa el cambio a modelos simples. Más distancia: menos saltos a la vista y más carga para el equipo.";
-    "graphics.tree_distance" => "Distancia de árboles", "Vegetación", "Los árboles mantienen su modelo detallado hasta más lejos y cambian menos a la vista. Pide más a la gráfica.";
+    "graphics.tree_distance" => "Distancia de árboles", "Vegetación", "Los árboles mantienen su modelo detallado hasta más lejos. Casi no cuesta FPS; en las pruebas no se vio diferencia.";
     "graphics.tree_tessellation" => "Relieve de árboles", "Detalle", "Troncos y ramas con más volumen.";
     "graphics.directional_shadow_quality" => "Sombras del sol", "Calidad", "Más definición en las sombras al aire libre.";
-    "graphics.near_shadows" => "Sombras cercanas", "Definición", "«Alta» afina las sombras junto al personaje y amplía la zona nítida. Usa más memoria de vídeo.";
     "graphics.local_shadow_quality" => "Sombras de farolas y focos", "Calidad", "Más definición en las sombras de las luces artificiales.";
     "graphics.soft_shadows" => "Sombras suaves", "Realismo", "Bordes que se difuminan con la distancia.";
     "graphics.hair_tile_shadows" => "Sombras del pelo", "Personajes", "El pelo se oscurece a sí mismo y gana volumen.";
@@ -88,7 +87,7 @@ textos! {
     "raw_block.rt_directional_shadows" => "Sombras del sol con rayos", "Trazado", "Calcula las sombras del sol con trazado de rayos.";
     "raw_block.rt_local_shadows" => "Sombras de luces con rayos", "Trazado", "Calcula las sombras de farolas y focos con trazado de rayos.";
     "raw_block.bvh_quality" => "Detalle de la escena para rayos", "Avanzado", "Cuánta geometría ven los rayos.";
-    "graphics.rt_quality" => "Calidad del trazado de rayos", "Trazado", "Un solo mando para la luz y los reflejos calculados con rayos. «Rendimiento» es lo más ligero; «Personalizada» respeta tus ajustes sueltos.", "«Equilibrado» casi no cambió los FPS en una pasada. «Calidad» y «Ultra» están sin medir tal como quedan.";
+    "graphics.rt_quality" => "Calidad del trazado de rayos", "Trazado", "Un solo mando para la luz y los reflejos calculados con rayos. «Rendimiento» es lo más ligero; «Personalizada» respeta tus ajustes sueltos.", "Medido: «Equilibrado» y «Calidad» bajan menos de un 1 %. «Ultra», un 7 %, y los peores momentos un 17 %.";
     "graphics.rt_ultra" => "Limpieza de reflejos", "Imagen", "«Nítido» y «Máximo» reducen el ruido y la estela de los reflejos con rayos.";
     "graphics.ray_regeneration" => "Reflejos con IA", "AMD", "La IA de AMD (FSR Ray Regeneration) limpia los reflejos. Algún cristal puede verse mal. Necesita una RX 9000 y la DLL de AMD.", "Medido en ciudad: de 42 a 34 FPS reales.";
 
@@ -145,7 +144,7 @@ textos! {
     "graphics.rain_fix" => "Arreglo de la lluvia", "Recomendado", "Recupera la lluvia en el mundo libre. Déjalo activo.";
     "graphics.water_disturber_order" => "Arreglo de las ondas del agua", "Recomendado", "Estelas y salpicaduras en el orden correcto. Déjalo activo.";
     "audio.legacy_audio_clamp" => "Sonido compatible", "Si se corta", "Actívalo solo si el sonido se corta.";
-    "diag.gpu_crash_details" => "Guardar diagnóstico de cierres", "Diagnóstico", "Anota qué hacía la gráfica para explicar un cierre. Cuánto rendimiento cuesta no se ha medido.";
+    "diag.gpu_crash_details" => "Guardar diagnóstico de cierres", "Diagnóstico", "Anota qué hacía la gráfica para explicar un cierre. Baja los FPS un 8 %: enciéndelo solo para buscar la causa.";
     "diag.safe_mode" => "Modo estable", "Diagnóstico", "Máximo 40 FPS reales y 60 en menús, sin Reflejos con IA. No cambia tus ajustes guardados. Úsalo si la gráfica cierra el juego.";
 
     // Ajustes internos del juego

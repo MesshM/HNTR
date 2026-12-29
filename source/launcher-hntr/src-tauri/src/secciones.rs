@@ -9,7 +9,7 @@ pub static SECCIONES: &[(&str, &str, &[&str])] = &[
     ("pantalla", "Fluidez", &["display.vsync", "display.no_tearing", "display.frame_pacing", "display.frame_rate", "display.sync_interval", "display.background_fps", "display.menu_fps_limit"]),
     ("graficos", "Preajuste", &["meta.profile", "meta.console"]),
     ("graficos", "Distancia y detalle", &["graphics.view_distance", "graphics.tree_distance", "graphics.tree_tessellation", "graphics.texture_detail", "graphics.texture_bias", "graphics.screen_res_textures", "graphics.aniso_16"]),
-    ("graficos", "Sombras", &["graphics.directional_shadow_quality", "graphics.near_shadows", "graphics.local_shadow_quality", "graphics.soft_shadows", "graphics.hair_tile_shadows"]),
+    ("graficos", "Sombras", &["graphics.directional_shadow_quality", "graphics.local_shadow_quality", "graphics.soft_shadows", "graphics.hair_tile_shadows"]),
     ("graficos", "Agua y ambiente", &["graphics.water_quality", "graphics.volumetrics_quality", "graphics.heatwave"]),
     ("graficos", "Efectos de cine", &["graphics.motion_blur", "graphics.motion_blur_scale", "graphics.motion_blur_limit", "graphics.depth_of_field", "graphics.vignette", "graphics.aim_vignette"]),
     ("graficos", "Imagen del juego", &["graphics.taa", "graphics.scaling_mode"]),

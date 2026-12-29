@@ -16,7 +16,6 @@ const palabras: Record<string, string> = {
 export function opcion(clave: string, valor: string): string {
   if (clave === 'perf_overlay') return { off: 'No', mini: 'Simple', medium: 'Completo' }[valor] ?? valor
   if (clave === 'rt_quality' && valor === 'custom') return 'Personalizada'
-  if (clave === 'near_shadows' && valor === 'high') return 'Alta'
   if (clave === 'tree_distance') return valor === '1x' ? 'Original' : '×' + valor.replace('x', '').replace('.', ',')
   if (clave === 'view_distance') return valor === '1' ? 'Del juego (×1)' : '×' + valor.replace('.', ',')
   if (clave === 'sharpening') return `${Math.round(Number(valor) * 100)} %`

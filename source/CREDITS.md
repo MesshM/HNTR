@@ -105,5 +105,4 @@ Estas piezas vienen de [Suspect](https://github.com/DKSus17/Suspect) 3.0.1 (GPL-
 
 ## Imagen
 
-- **Sombras cercanas** (`apps/larp/src/native/near_shadows.rs`): los tres cambios (anchura del primer tramo, corte de los tramos y mapa de 3072), sus direcciones y parte de las pruebas vienen de Coroq, de sus colaboradores (GPL-3.0-or-later), archivos `apps/coroq-engine/src/hooks/sun_shadows/sharper.rs` y `sun_shadows.rs`.
 - **Distancia de árboles** (`apps/larp/src/run/tree_quality.rs`): la causa de los árboles que desaparecen y la idea de las pruebas del gancho entero vienen de Coroq (GPL-3.0-or-later), archivo `apps/coroq-engine/src/hooks/tree_detail.rs`.

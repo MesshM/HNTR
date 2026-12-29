@@ -238,9 +238,6 @@ fn nota(id: &str, valor: &str, de: &HashMap<String, String>) -> &'static str {
         "graphics.motion_blur_scale" | "graphics.motion_blur_limit" if !si("graphics.motion_blur") => {
             "Solo cuenta con el desenfoque activado."
         }
-        "graphics.near_shadows" if valor != "original" && ["low", "medium"].contains(&v("graphics.directional_shadow_quality")) => {
-            "Solo se nota con «Sombras del sol» en Alto o Ultra."
-        }
         "graphics.aim_vignette" if !si("graphics.vignette") => "No se ve con «Bordes oscuros» apagado.",
         "controls.ds_haptics_gain" if !si("controls.ds_haptics") => "Solo cuenta con la vibración detallada activada.",
         "controls.ds_trigger_strength" | "controls.ds_trigger_rumble" if !si("controls.ds_triggers") => {
@@ -542,7 +539,7 @@ mod tests {
     fn las_opciones_de_la_1_2_0_se_ven() {
         let ids: Vec<_> = lista(&LmbConfig::default()).into_iter().map(|a| a.id).collect();
         for id in [
-            "graphics.screen_res_textures", "graphics.near_shadows", "graphics.tree_distance",
+            "graphics.screen_res_textures", "graphics.tree_distance",
             "graphics.rt_quality", "display.menu_fps_limit", "diag.gpu_crash_details", "diag.safe_mode",
         ] {
             assert!(ids.iter().any(|x| x == id), "{id}");
