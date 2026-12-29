@@ -152,7 +152,10 @@ struct Api {
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
 static VERSION: OnceLock<String> = OnceLock::new();
 
-/// The multiplier asked for at startup (`LARP_XESS_FG`: 2 to 4; anything else: off).
+/// The most asked of Intel's library in this version, whoever asks: an inherited `LARP_XESS_FG=4` too.
+const MOST: u32 = larp_settings_core::pipeline::FG_MOST.factor() as u32;
+
+/// The multiplier asked for at startup (`LARP_XESS_FG`: 2 to 4, within [`MOST`]; anything else: off).
 fn asked() -> u32 {
     static ASKED: OnceLock<u32> = OnceLock::new();
     *ASKED.get_or_init(|| {
@@ -171,13 +174,13 @@ fn asked_from(xess_fg: Option<&str>, generator: Option<&str>, backend: Option<&s
         return 0;
     }
     if let Some(xess_fg) = named(xess_fg) {
-        return parse_asked_multiplier(Some(xess_fg));
+        return parse_asked_multiplier(Some(xess_fg)).min(MOST);
     }
     let xess_named = match named(generator) {
         Some(generator) => generator.eq_ignore_ascii_case("xess"),
         None => named(backend).is_some_and(|backend| backend.eq_ignore_ascii_case("xess")),
     };
-    if xess_named { multiplier_of_generation(named(generation)) } else { 0 }
+    if xess_named { multiplier_of_generation(named(generation)).min(MOST) } else { 0 }
 }
 
 fn names_another_generator(value: Option<&str>) -> bool {
@@ -222,7 +225,7 @@ fn live_multiplier() -> u32 {
 
 /// Updates live XeSS FG multiplier (`generated`: 0 = off, 1..=3 = 2x..=4x) when XeSS owns the swap chain.
 pub(crate) fn ask_live(generated: u32) {
-    let mult = if generated == 0 { 0 } else { generated.saturating_add(1).clamp(2, 4) };
+    let mult = if generated == 0 { 0 } else { generated.saturating_add(1).clamp(2, MOST) };
     LIVE_ASKED.store(mult, Relaxed);
 }
 
@@ -1602,17 +1605,17 @@ mod context_tests {
     #[test]
     fn fg_backend_xess_asks_for_xess_fg_at_the_frame_generation_multiplier_unless_xess_fg_says_otherwise() {
         assert_eq!(asked_from(None, None, Some("xess"), None), 2);
-        assert_eq!(asked_from(None, None, Some(" XeSS "), Some("3x")), 3);
-        assert_eq!(asked_from(None, None, Some("xess"), Some("4")), 4);
-        assert_eq!(asked_from(None, None, Some("xess"), Some("6x")), 4);
+        assert_eq!(asked_from(None, None, Some(" XeSS "), Some("3x")), MOST.min(3));
+        assert_eq!(asked_from(None, None, Some("xess"), Some("4")), MOST);
+        assert_eq!(asked_from(None, None, Some("xess"), Some("6x")), MOST);
         assert_eq!(asked_from(None, None, Some("xess"), Some("2")), 2);
         assert_eq!(asked_from(None, None, Some("xess"), Some("off")), 0);
         assert_eq!(asked_from(None, None, Some("xess"), Some("0")), 0);
-        assert_eq!(asked_from(None, Some("xess"), None, Some("3x")), 3);
+        assert_eq!(asked_from(None, Some("xess"), None, Some("3x")), MOST.min(3));
         assert_eq!(asked_from(None, Some(" XESS "), None, None), 2);
         assert_eq!(asked_from(Some("0"), None, Some("xess"), Some("3x")), 0);
-        assert_eq!(asked_from(Some("4"), None, Some("xess"), Some("2x")), 4);
-        assert_eq!(asked_from(Some(" "), None, Some("xess"), Some("3x")), 3);
+        assert_eq!(asked_from(Some("4"), None, Some("xess"), Some("2x")), MOST, "an inherited 4x is lowered");
+        assert_eq!(asked_from(Some(" "), None, Some("xess"), Some("3x")), MOST.min(3));
         assert_eq!(asked_from(None, Some("dlss"), Some("xess"), Some("3x")), 0);
         for backend in [None, Some("fsr"), Some("dlss_ngx"), Some("dlss_streamline"), Some("auto")] {
             assert_eq!(asked_from(None, None, backend, Some("3x")), 0, "{backend:?}");
@@ -1626,7 +1629,7 @@ mod context_tests {
             assert_eq!(asked_from(Some("2"), Some(other), None, None), 0, "generator {other:?}");
         }
         assert_eq!(asked_from(Some("2"), None, Some("xess"), None), 2);
-        assert_eq!(asked_from(Some("3"), Some("xess"), None, None), 3);
+        assert_eq!(asked_from(Some("3"), Some("xess"), None, None), MOST.min(3));
         assert_eq!(asked_from(Some("2"), None, Some("auto"), None), 2);
         assert_eq!(asked_from(Some("2"), None, None, None), 2);
         assert_eq!(asked_from(Some("2"), Some("xess"), Some("streamline"), None), 2);

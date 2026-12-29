@@ -1,4 +1,4 @@
-use larp_settings_core::pipeline::FgBackend;
+use larp_settings_core::pipeline::{FG_MOST, FgBackend, FgMultiplier, MVFG_OFFERED, fg_most};
 
 // larp-game owns the option definitions. Compile its data here without adding a
 // package dependency, so both settings surfaces use the same choices and timing.
@@ -569,7 +569,6 @@ pub mod value {
     pub const FG_OFF: u16 = 0;
     pub const FG_2X: u16 = 1;
     pub const FG_3X: u16 = 2;
-    pub const FG_4X: u16 = 3;
     pub const FG_6X: u16 = 5;
     pub const FG_BACKEND_AUTO: u16 = 0;
     pub const FG_BACKEND_OFF: u16 = 1;
@@ -2971,11 +2970,44 @@ impl Settings {
         self
     }
 
+    /// The last choice of a row that can be picked: of the frame generation multiplier, the most the
+    /// chosen backend is asked for (as the startup resolves it); of the backends, the last offered.
+    fn last(&self, id: SettingId) -> u16 {
+        let last = id.spec().options.len() as u16 - 1;
+        if id == SettingId::FgBackend && !MVFG_OFFERED {
+            return last - 1;
+        }
+        if id != SettingId::FrameGen {
+            return last;
+        }
+        let backend = self
+            .known(SettingId::FgBackend)
+            .and_then(|index| SettingId::FgBackend.canon()?.tokens.get(usize::from(index)))
+            .and_then(|token| FgBackend::from_token(token))
+            .unwrap_or(FgBackend::Auto);
+        let backend = match backend {
+            FgBackend::Auto if self.known(SettingId::Upscaler) == Some(value::UPSCALER_XESS) => FgBackend::Xess,
+            FgBackend::Auto => FgBackend::Fsr,
+            FgBackend::Mvfg if !MVFG_OFFERED => FgBackend::Fsr,
+            named => named,
+        };
+        last.min(u16::from(fg_most(backend).0.factor()) - 1)
+    }
+
+    /// What a row's value comes to: a multiplier saved by an older version stays saved as it is, and is
+    /// shown as the most the backend makes, which is what runs; so does MVFG, as FSR.
+    fn effective(&self, id: SettingId) -> u16 {
+        if id == SettingId::FgBackend && self.get(id) > self.last(id) {
+            return value::FG_BACKEND_FSR;
+        }
+        self.get(id).min(self.last(id))
+    }
+
     pub fn label(&self, id: SettingId) -> &'static str {
         if !self.is_known(id) {
             return CUSTOM;
         }
-        match id.spec().options[usize::from(self.get(id))] {
+        match id.spec().options[usize::from(self.effective(id))] {
             "" => "Default",
             text => text,
         }
@@ -3002,6 +3034,7 @@ impl Settings {
 
         let backend = self
             .known(id)
+            .map(|_| self.effective(id))
             .and_then(|index| id.canon()?.tokens.get(usize::from(index)))
             .and_then(|token| FgBackend::from_token(token));
         match backend {
@@ -3011,11 +3044,17 @@ impl Settings {
                 "Restart to apply.",
             ],
             Some(FgBackend::Xess) => &[
-                "Uses Intel's frame generation. Intel Arc supports up to 4×.",
+                const { match FG_MOST {
+                    FgMultiplier::X2 => "Uses Intel's frame generation, up to 2×.",
+                    _ => "Uses Intel's frame generation. Intel Arc supports up to 3×.",
+                } },
                 "Restart to apply.",
             ],
             Some(FgBackend::Mvfg) => &[
-                "Uses the game's motion to generate frames at 2×–6×.",
+                const { match FG_MOST {
+                    FgMultiplier::X2 => "Uses the game's motion to generate frames at 2×.",
+                    _ => "Uses the game's motion to generate frames at 2× or 3×.",
+                } },
                 "Works on any card. Restart to apply.",
             ],
             Some(FgBackend::Auto) | None => &id.spec().blurb,
@@ -3023,11 +3062,11 @@ impl Settings {
     }
 
     pub fn stepped(&self, id: SettingId, delta: i32, wrap: bool) -> u16 {
-        let n = id.spec().options.len() as i32;
+        let n = i32::from(self.last(id)) + 1;
         if !self.is_known(id) {
             return if delta > 0 { 0 } else { (n - 1) as u16 };
         }
-        let v = self.get(id) as i32 + delta;
+        let v = i32::from(self.effective(id)) + delta;
         if wrap {
             v.rem_euclid(n) as u16
         } else {
@@ -3199,8 +3238,19 @@ mod tests {
             .position(|token| *token == "mvfg")
             .unwrap();
         let settings = settings.with(id, mvfg as u16);
-        assert_eq!(settings.label(id), "MVFG");
-        assert!(settings.blurb(id)[1].contains("any card"));
+        if MVFG_OFFERED {
+            assert_eq!(settings.label(id), "MVFG");
+            assert!(settings.blurb(id)[1].contains("any card"));
+        } else {
+            // Read as it was saved, shown as what runs, and not to be picked again.
+            assert_eq!((settings.get(id), settings.label(id)), (mvfg as u16, "FSR"));
+            assert_eq!(settings.blurb(id), settings.with(id, value::FG_BACKEND_FSR).blurb(id));
+            for from in 0..mvfg as u16 {
+                for step in [-1, 1] {
+                    assert_ne!(settings.with(id, from).stepped(id, step, true), mvfg as u16);
+                }
+            }
+        }
     }
 
     #[test]
@@ -3215,23 +3265,36 @@ mod tests {
     #[test]
     fn set_clamps_and_steps_wrap_or_stop() {
         let mut s = Settings::defaults();
-        assert!(s.set(SettingId::FrameGen, 9));
-        assert_eq!(s.get(SettingId::FrameGen), value::FG_6X);
-        assert_eq!(s.stepped(SettingId::FrameGen, 1, true), value::FG_OFF);
-        assert_eq!(s.stepped(SettingId::FrameGen, 1, false), value::FG_6X);
-        assert!(!s.set(SettingId::FrameGen, value::FG_6X));
+        assert!(s.set(SettingId::Refresh, 99));
+        let last = SettingId::Refresh.spec().options.len() as u16 - 1;
+        assert_eq!(s.get(SettingId::Refresh), last);
+        assert_eq!(s.stepped(SettingId::Refresh, 1, true), 0);
+        assert_eq!(s.stepped(SettingId::Refresh, 1, false), last);
+        assert!(!s.set(SettingId::Refresh, last));
     }
 
     #[test]
-    fn frame_generation_steps_live_from_2x_to_4x_and_up_to_6x() {
-        let mut s = Settings::defaults().with(SettingId::FrameGen, value::FG_2X);
-        assert_eq!(s.label(SettingId::FrameGen), "2×");
-        let to = s.stepped(SettingId::FrameGen, 2, false);
-        assert_eq!(to, value::FG_4X);
-        assert!(s.set(SettingId::FrameGen, to));
-        assert_eq!(s.label(SettingId::FrameGen), "4×");
-        assert_eq!(s.stepped(SettingId::FrameGen, 9, false), value::FG_6X);
-        assert_eq!(SettingId::FrameGen.spec().options, &["Off", "2×", "3×", "4×", "5×", "6×"]);
+    fn frame_generation_steps_to_what_the_backend_makes_and_an_older_choice_is_kept() {
+        let id = SettingId::FrameGen;
+        assert_eq!(id.spec().options, &["Off", "2×", "3×", "4×", "5×", "6×"]);
+        for (backend, upscaler, resolved) in [
+            ("auto", value::UPSCALER_FSR, FgBackend::Fsr),
+            ("auto", value::UPSCALER_XESS, FgBackend::Xess),
+            ("fsr", value::UPSCALER_FSR, FgBackend::Fsr),
+            ("xess", value::UPSCALER_XESS, FgBackend::Xess),
+            ("mvfg", value::UPSCALER_FSR, if MVFG_OFFERED { FgBackend::Mvfg } else { FgBackend::Fsr }),
+        ] {
+            let index = SettingId::FgBackend.canon().unwrap().tokens.iter().position(|t| *t == backend).unwrap() as u16;
+            let most = u16::from(fg_most(resolved).0.factor()) - 1;
+            let s = Settings::defaults().with(SettingId::Upscaler, upscaler).with(SettingId::FgBackend, index);
+            assert_eq!(s.stepped(id, 9, false), most, "{backend}");
+            assert_eq!(s.with(id, most).stepped(id, 1, true), value::FG_OFF, "{backend}");
+            assert_eq!(s.stepped(id, -1, true), most, "{backend}");
+            let old = s.with(id, value::FG_6X);
+            assert_eq!(old.get(id), value::FG_6X, "{backend}: read as it was saved");
+            assert_eq!(old.label(id), id.spec().options[usize::from(most)], "{backend}: shown as it runs");
+            assert_eq!(old.stepped(id, -1, false), most - 1, "{backend}");
+        }
     }
 
     #[test]

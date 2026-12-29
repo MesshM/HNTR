@@ -162,6 +162,7 @@ impl Opt {
     /// Display text for the F10 overlay menu (localised, unlike [`Self::text`]).
     fn display_text(&self, pick: Pick) -> String {
         match pick {
+            Some(i) if i >= listed(self.def) => display_choice(self.def.target, "fsr"),
             Some(i) => display_choice(self.def.target, self.def.choices[i].text),
             None if self.def.key == "tree_tessellation_enabled" => {
                 let default = larp_core::i18n::text("menu.value.default");
@@ -723,6 +724,13 @@ fn output_size_alias(text: &str) -> &str {
 fn legacy_nvidia(target: Target, text: &str) -> bool {
     matches!(target, Target::Upscaler | Target::FrameGenerator)
         && ["dlss", "dlss-rr", "skodar", "1", "5"].iter().any(|old| text.trim().eq_ignore_ascii_case(old))
+}
+
+/// How many of `s`'s choices, from the first, the menus list. MVFG, the last generator, is only read from
+/// a file or a variable that still names it: this version runs FSR for it.
+fn listed(s: &Setting) -> usize {
+    let hidden = s.target == Target::FrameGenerator && !larp_settings_core::pipeline::MVFG_OFFERED;
+    s.choices.len() - usize::from(hidden)
 }
 
 /// The choice of `s` whose text is `value` (any case) or whose number it
@@ -3311,6 +3319,15 @@ mod tests {
         assert_eq!(parse(fg, "dlss"), parse(fg, "fsr"));
         assert!(!fg.choices.iter().any(|c| c.text == "skodar"));
         assert_eq!(fg.when_for_choice("fsr"), When::Now);
+    }
+
+    #[test]
+    fn a_saved_mvfg_is_read_and_neither_listed_nor_run() {
+        let fg = SETTINGS.iter().find(|s| s.key == "frame_generator").unwrap();
+        let mvfg = parse(fg, "mvfg").expect("read").expect("a choice");
+        assert_eq!(mvfg + 1, fg.choices.len(), "the last choice: the lists stop before it");
+        assert_eq!(mvfg < super::listed(fg), larp_settings_core::pipeline::MVFG_OFFERED);
+        assert!(["fsr", "ditto", "xess"].iter().all(|name| parse(fg, name).flatten().unwrap() < super::listed(fg)));
     }
 
     #[test]

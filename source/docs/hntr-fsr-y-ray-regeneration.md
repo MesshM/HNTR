@@ -22,6 +22,39 @@ SDK oficial: `GPUOpen-LibrariesAndSDKs/FidelityFX-SDK`, etiqueta `v2.4.0` (commi
 
 No había nada demostrado que mejorase la imagen, así que el comportamiento de FSR no cambia.
 
+## Más de un cuadro generado: no funciona
+
+La API de AMD tiene sitio para cuatro salidas y un campo `numGeneratedFrames`, pero `amd_fidelityfx_framegeneration_dx12.dll` 4.0.2.4555 (la oficial, con cargador 2.3.0.4555) solo hace una. Probado en la tarjeta el 28-12-2026, 14 cuadros a 2560×1440 con 24 píxeles de movimiento por cuadro:
+
+| Se piden | Respuesta | Salidas escritas | Instante de la imagen | Tiempo de gráfica |
+|---|---|---|---|---|
+| 1 | Correcta | 1 | 1/2 | 2,00 ms |
+| 2 | Correcta | Solo la primera | 1/2, no 1/3 | 2,00 ms |
+| 3 | Correcta | Solo la primera | 1/2, no 1/4 | 2,00 ms |
+
+Da lo mismo con un reinicio tres cuadros antes. No hay error que avise: las demás salidas se quedan como estaban. Por eso HNTR pide siempre una, y FSR se queda en ×2. Prueba: `fsr_asked_for_several_pictures_on_the_card`; conviene repetirla si cambia la DLL.
+
+## MVFG, el generador propio: retirado de las opciones
+
+Hace ×3 de verdad, pero deja fantasmas. Banco `mvfg_against_the_true_pictures_on_the_card` del 29-12-2026: 2560×1440, 14 cuadros, 24 píxeles de movimiento por cuadro (6 en el objeto lento). Error medio frente a la imagen verdadera, en códigos PQ de 10 bits (menos es mejor). En ×3, el peor de los dos cuadros generados:
+
+| Zona | FSR ×2 | MVFG ×2 | MVFG ×3 | MVFG ×3 con `motion` |
+|---|---|---|---|---|
+| Suelo con vectores | 0,04 | 1,5 | 5,4 | 5,4 |
+| Reflejo (sin vectores) | 17,6 | 31,0 | 29,8 | 29,8 |
+| Suelo que destapa un objeto cercano | 10,8 | 9,9 | 10,7 | 10,7 |
+| Objeto cercano que cruza | 3,2 | 4,5 | 2,1 | 1,8 |
+| Bordes de un objeto lento, casi tan lejos como el suelo | 3,1 | 13,8 | 13,7 | 22,8 |
+| Sombra | 3,5 | 9,3 | 9,3 | 9,3 |
+| Interfaz dentro de la imagen | 20,5 | 37,4 | 35,4 | 35,4 |
+| Partículas | 7,7 | 11,1 | 12,3 | 12,3 |
+| Imagen entera | 5,5 | 9,3 | 9,8 | 9,8 |
+| Tiempo de gráfica | 2,00 ms | 1,08 ms | 2,10 ms | 2,18 ms |
+
+- **En el juego se ve igual:** silueta fantasma detrás de un coche en los cuadros generados de ×3 y detalle roto en ×2; FSR ×2 sale limpio (VIrage, 28-12-2026).
+- **Arreglos probados** (`LARP_MVFG_ON`, apagados): `hidden` no cambia nada; `nearer` empeora casi todo; `motion` limpia el suelo destapado, pero borra parte del propio objeto.
+- **Decisión:** `MVFG_OFFERED = false` y tope de ×2 (`FG_MOST`), los dos en `larp-settings-core/src/pipeline.rs`. Un `mvfg` o un ×3 guardados se leen y funcionan como FSR ×2. El tope vale también para XeSS.
+
 ## Ray Regeneration
 
 ### Estado: experimental, apagada

@@ -38,6 +38,7 @@ cbuffer Constants : register(b0)
 #define F_MVFLIP 256u  // the title's vectors point the other way
 #define F_HIDDEN 512u  // off by default: what neither frame shows comes from the frame that is farther there
 #define F_NEARER 1024u // off by default: what both frames show comes from the one nearer in time alone
+#define F_MOTION 2048u // off by default: A is left out where what it shows there, or beside it, moved otherwise
 #define F_NOFRINGE 0x80000000u
 
 Texture2D<float4> frameA : register(t0);
@@ -399,6 +400,20 @@ bool near_edge(bool inA_, int2 q, float zP)
         {
             const float lim_m = max(4.0, 0.6 * length(v.xy));
             softA = 1.0 - saturate((length(mA_land - v.xy) - lim_m) / (0.5 * lim_m));
+            // A slow car on the road is within both limits, and stayed behind itself see-through. B shows this place
+            // (no hole), so leaving A out costs nothing: any other motion there, or at the soft edge beside it.
+            if ((flags & F_MOTION) != 0u)
+            {
+                float off_ = length(mA_land - v.xy);
+                [unroll]
+                for (int k = 0; k < 8; ++k)
+                {
+                    const int2 d = int2(k < 4 ? 1 : 2, 0) * ((k & 1) != 0 ? -1 : 1);
+                    off_ = max(off_, length(mA(ra + ((k & 2) != 0 ? d.yx : d)) - v.xy));
+                }
+                const float lim_o = max(0.75, 0.1 * length(v.xy));
+                softA = min(softA, 1.0 - saturate((off_ - lim_o) / lim_o));
+            }
         }
     }
     const float dA0 = rzA(int2(float2(p) / scA));
@@ -454,7 +469,8 @@ bool near_edge(bool inA_, int2 q, float zP)
             want = kdis > 0.0;
         }
         else if (wA <= 0.05 && !hole && inA && inB)
-            want = dot(mA_land, mA_land) * (sc.x * sc.x) < 256.0;
+            // (where nothing moves the place itself is B's already: A's would bring back what left it)
+            want = dot(mA_land, mA_land) * (sc.x * sc.x) < 256.0 && ((flags & F_MOTION) == 0u || dot(m, m) > 1.0);
         else if (wA >= 0.95 && hole && inA)
         {
             want = !inB;

@@ -158,7 +158,7 @@ pub(super) fn values(setting: &Setting) -> String {
         );
     }
     let mut out = String::from("default");
-    for c in setting.choices {
+    for c in &setting.choices[..super::listed(setting)] {
         out.push_str(", ");
         out.push_str(c.text);
     }
