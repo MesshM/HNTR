@@ -55,13 +55,14 @@ impl Tier {
 
     /// Los valores del escalón, en el orden de [`OWNED`]. `Performance` es lo medido en la 1.1.0.
     /// Las sombras del sol con rayos no pasan de «low»: en «medium» desaparece la mancha de sol que
-    /// entra por las ventanas.
+    /// entra por las ventanas. Las de luces tampoco: en otra RX 9000 dieron bloques en interiores con
+    /// «medium» y «high» (pruebas de Victory, 16-12-2026).
     pub const fn values(self) -> [&'static str; OWNED.len()] {
         match self {
             Self::Performance => ["medium", "off", "low", "high", "low", "low", "off", "off"],
             Self::Balanced => ["high", "off", "medium", "high", "low", "low", "crisp", "off"],
-            Self::Quality => ["high", "off", "high", "ultra", "low", "medium", "crisp", "off"],
-            Self::Ultra => ["ultra", "on", "ultra", "ultra+", "low", "high", "crisp", "on"],
+            Self::Quality => ["high", "off", "high", "ultra", "low", "low", "crisp", "off"],
+            Self::Ultra => ["ultra", "on", "ultra", "ultra+", "low", "low", "crisp", "on"],
         }
     }
 

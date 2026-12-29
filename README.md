@@ -312,7 +312,7 @@ Escalones de «Calidad del trazado de rayos». `custom` respeta los ajustes suel
 | Iluminación global | `Medium` | `High` | `High` | `Ultra`, con trazado Ultra |
 | Reflejos | `Low` | `Medium` | `High` | `Ultra` |
 | Estructura de trazado (BVH) | `High` | `High` | `Ultra` | `Ultra+` |
-| Sombras con rayos, sol / locales | `Low` / `Low` | `Low` / `Low` | `Low` / `Medium` | `Low` / `High` |
+| Sombras con rayos, sol / locales | `Low` / `Low` | `Low` / `Low` | `Low` / `Low` | `Low` / `Low` |
 | Acabado de reflejos | apagado | nítido | nítido | nítido |
 | Sombras lejanas completas | no | no | no | sí |
 
@@ -360,7 +360,7 @@ Todo está dentro de la carpeta de HNTR. Se puede mover entera.
 | Faltan archivos al compilar | Copia en la carpeta de destino los [componentes](#componentes-que-no-están-en-el-repositorio) que indique el mensaje |
 | La imagen se ve mal después de cambiar HDR | **Sistema → Volver a preparar** |
 | El juego se cierra | Mira **Sistema → Último registro**, `larp-startup.log` y `data\<título>\crashes.log` |
-| Se cierra por un fallo de la gráfica | Inicio ofrece **Abrir en modo estable**: 40 FPS reales como mucho, 60 en menús, sin Ray Regeneration y sin guardar nada. Puede dejar algo de geometría sin dibujar. No arregla un overclock inestable |
+| Se cierra por un fallo de la gráfica | Inicio ofrece **Abrir en modo estable**: 40 FPS reales como mucho, 60 en menús, sin Ray Regeneration y solo para esa partida: no cambia tus ajustes. Puede dejar algo de geometría sin dibujar. No arregla un overclock inestable |
 | Hay que averiguar la causa de un cierre | Enciende **Guardar diagnóstico de cierres**, juega **sin** modo estable y, tras el cierre, vuelve a abrir HNTR: el registro queda en `logs\crashed-session`. Al arrancar, `play.log.err` debe decir `device-removed data on` |
 | Se cierra después de instalar un mod | Desactívalo en **Mods** y, si hace falta, restaura la copia en **Partidas** |
 | Van pocos FPS reales | Apaga Ray Regeneration (de 36,1 a 43,6 en las pruebas). FSR Equilibrado da un 7 % más que Calidad y Rendimiento un 13 % más |
