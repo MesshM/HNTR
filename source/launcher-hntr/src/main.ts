@@ -4,24 +4,16 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open } from '@tauri-apps/plugin-dialog'
 import { icons } from './icons'
 import { scene } from './scene'
-import { grupos, opcion, textos } from './textos'
-import './estilos/mods.css'
+import { opcion, plegados, preajustes, secciones } from './textos'
 import './estilos/theme.css'
-import './estilos/style.css'
-import './estilos/shell.css'
-import './estilos/redesign.css'
-import './estilos/saves.css'
-import './estilos/system.css'
-import './estilos/first-run.css'
-import './estilos/ajustes.css'
-import './estilos/hntr.css'
+import './estilos/lanzador.css'
 
 interface Inicio {
   raiz: string; juego: string | null; listo: boolean; detalle: string; grafica: string | null; vramMib: number | null
   ramMib: number; monitores: [string, string][]; jugando: boolean; preparando: boolean; version: string
 }
 interface Ajuste {
-  id: string; clave: string; grupo: string; etiqueta: string; ayuda: string; tipo: string; opciones: string[]
+  id: string; clave: string; grupo: string; apartado: string; reinicia: boolean; nota: string; nombre: string; etiqueta: string; leyenda: string; coste: string; tipo: string; opciones: string[]
   minimo: number; maximo: number; paso: number; unidad: string; valor: string; defecto: string
 }
 interface Copia { id: string; fecha: number; bytes: number }
@@ -30,7 +22,7 @@ interface Paso { etapa: string; hecho: number; total: number; bytes: number; byt
 
 const paginas = [['Play', 'Jugar'], ['Settings', 'Ajustes'], ['Saves', 'Partidas'], ['Mods', 'Mods'], ['System', 'Sistema']] as const
 type Pagina = (typeof paginas)[number][0]
-const temas: [string, string][] = [['ember', 'Atardecer'], ['obsidian', 'Obsidiana'], ['paper', 'Papel'], ['vice', 'Vice']]
+const temas: [string, string][] = [['cristal', 'Cristal'], ['ember', 'Atardecer']]
 
 let datos: Inicio | undefined
 let ajustes: Ajuste[] = []
@@ -38,8 +30,10 @@ let copias: Copia[] | undefined
 let mods: Mod[] | undefined
 let registro = ''
 let pagina: Pagina = 'Play'
-let grupo = 'graficos'
+let seccion = 'graficos'
 let buscar = ''
+/** Apartados plegables que se han abierto. */
+const abiertos = new Set<string>()
 let paso: Paso | undefined
 let desde = 0
 let carga = ''
@@ -52,8 +46,23 @@ const peso = (bytes: number) => bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + ' GB' 
 const ocupado = () => !!datos && (datos.jugando || datos.preparando)
 
 function tema(id: string): void {
-  document.documentElement.dataset.theme = temas.some(([t]) => t === id) ? id : 'ember'
-  try { localStorage.setItem('hntr.tema', id) } catch { /* Solo dura esta sesión. */ }
+  const elegido = temas.some(([t]) => t === id) ? id : 'cristal'
+  document.documentElement.dataset.theme = elegido
+  try { localStorage.setItem('hntr.tema', elegido) } catch { /* Solo dura esta sesión. */ }
+}
+
+/** «Cristal» entra una vez para todos; después manda lo que se elija. */
+function temaInicial(): boolean {
+  let guardado = 'cristal', estrena = false
+  try {
+    estrena = localStorage.getItem('hntr.tema.cristal') !== 'visto'
+    const antes = localStorage.getItem('hntr.tema')
+    guardado = estrena ? 'cristal' : antes ?? guardado
+    localStorage.setItem('hntr.tema.cristal', 'visto')
+    estrena &&= antes !== null
+  } catch { /* Se queda el inicial. */ }
+  tema(guardado)
+  return estrena
 }
 
 let reloj = 0
@@ -72,40 +81,41 @@ async function pedir<T>(orden: string, args?: Record<string, unknown>): Promise<
 
 function montar(): void {
   el('app').innerHTML = `
-  <div class="app-frame" id="app-frame" data-home="true">
-    <div class="titlebar" data-tauri-drag-region>
+  <div class="app-frame" id="app-frame">
+    <header class="top vidrio" data-tauri-drag-region>
+      <div class="brand" data-tauri-drag-region><img class="brand-mark" src="/icon.svg" alt="" width="32" height="32" draggable="false"><b data-tauri-drag-region>HNTR</b></div>
+      <nav class="nav" role="tablist" aria-label="Páginas"><span class="slab"></span>
+        ${paginas.map(([id, texto]) => `<button class="nv" id="tab-${id}" role="tab" data-pagina="${id}" aria-controls="page-${id}">${texto}</button>`).join('')}
+      </nav>
+      <div class="grow" data-tauri-drag-region></div>
       <div class="win-controls" role="group" aria-label="Ventana">
         <button type="button" class="win-btn" data-accion="minimizar" aria-label="Minimizar">${icons.winMin}</button>
         <button type="button" class="win-btn" data-accion="maximizar" aria-label="Maximizar">${icons.winMax}</button>
         <button type="button" class="win-btn close" data-accion="cerrar" aria-label="Cerrar">${icons.winClose}</button>
       </div>
-    </div>
-    <header class="top" data-tauri-drag-region>
-      <div class="brand" data-tauri-drag-region><img class="brand-mark" src="/icon.svg" alt="" width="36" height="36" draggable="false"><b data-tauri-drag-region>HNTR</b></div>
-      <nav class="nav" role="tablist" aria-label="Páginas"><span class="slab"></span>
-        ${paginas.map(([id, texto]) => `<button class="nv" id="tab-${id}" role="tab" data-pagina="${id}" aria-controls="page-${id}">${texto}</button>`).join('')}
-      </nav>
-      <div class="grow" data-tauri-drag-region></div>
     </header>
-    <div class="notices" id="notices"><div class="notice" id="notice" role="status" hidden></div></div>
-    <main class="canvas" id="canvas" data-pages="fixed">
+    <main class="canvas" id="canvas">
       <section class="page" id="page-Play" role="tabpanel" aria-labelledby="tab-Play">
-        <div class="home" id="home"><div class="home-view" id="home-view">${scene()}
-          <div class="home-status" role="status"><strong id="home-title"></strong><span id="home-detail"></span></div>
-          <div class="launch-group"><button type="button" class="btn primary btn-launch" id="home-launch" data-accion="principal"></button><button id="home-more" hidden></button></div>
-          <div class="shader-progress" id="home-progress" hidden><div><span class="shader-pct" id="pct"></span><span id="pct-texto"></span></div>
-            <div class="progress-track" id="pista" role="progressbar" aria-label="Progreso"><div class="progress-fill" id="relleno"></div></div></div>
+        <div class="home vidrio" id="home"><div class="home-view" id="home-view">${scene()}
+          <div class="listo">
+            <div role="status"><strong id="home-title"></strong><span id="home-detail"></span></div>
+            <button type="button" class="btn primary btn-launch" id="home-launch" data-accion="principal"></button>
+            <div class="shader-progress" id="home-progress" hidden><div><span class="shader-pct" id="pct"></span><span id="pct-texto"></span></div>
+              <div class="progress-track" id="pista" role="progressbar" aria-label="Progreso"><div class="progress-fill" id="relleno"></div></div></div>
+          </div>
         </div>
         <dl class="home-facts" id="home-facts"></dl>
-        <div class="home-foot"><span class="home-hint" id="home-version"></span><span class="home-hint">F9 muestra el contador · F10 abre los ajustes en el juego</span></div></div>
+        <div class="home-foot"><span id="home-version"></span><span>En el juego: F9 contador · F10 ajustes</span></div></div>
       </section>
       <div class="after-play">
-        ${paginas.slice(1).map(([id, texto]) => `<section class="page" id="page-${id}" role="tabpanel" aria-labelledby="tab-${id}">
-          <div class="page-title" aria-hidden="true">${texto}</div><div class="pane" id="pane-${id}"></div></section>`).join('')}
-        <footer class="actionbar"><div class="foot-status"><strong id="pie-titulo"></strong><span id="pie-detalle"></span></div>
-          <div class="launch-group"><button type="button" class="btn primary btn-launch" id="pie-launch" data-accion="principal"></button></div></footer>
+        <section class="page" id="page-Settings" role="tabpanel" aria-labelledby="tab-Settings"><div class="ajustes" id="pane-Settings"></div></section>
+        ${paginas.slice(2).map(([id, texto]) => `<section class="page" id="page-${id}" role="tabpanel" aria-labelledby="tab-${id}">
+          <div class="hoja vidrio"><div class="desliza" id="desliza-${id}"><h1 aria-hidden="true">${texto}</h1><div id="pane-${id}"></div></div></div></section>`).join('')}
+        <footer class="actionbar losa"><div class="foot-status"><strong id="pie-titulo"></strong><span id="pie-detalle"></span></div>
+          <button type="button" class="btn primary btn-launch" id="pie-launch" data-accion="principal"></button></footer>
       </div>
     </main>
+    <div class="notices" id="notices"><div class="notice" id="notice" role="status" hidden></div></div>
   </div>
   <dialog class="hntr-dialogo" id="dialogo"><p id="dialogo-texto"></p><div class="runtime-actions">${boton('no', 'Cancelar', 'ghost')}${boton('si', 'Aceptar', 'primary')}</div></dialog>`
 }
@@ -140,14 +150,23 @@ function estado(): [string, string, string, boolean] {
     return ['Jugando', carga || `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`, 'Jugando', false]
   }
   if (datos.preparando) return [etapas[paso?.etapa ?? ''] ?? 'Preparando…', 'Puedes pausar y seguir más tarde.', 'Pausar', true]
-  if (!datos.listo) return ['Falta preparar el juego', datos.detalle || 'Se hace una sola vez y usa unos 65 GB.', datos.juego ? 'Preparar' : 'Elegir juego', true]
+  if (!datos.listo) return ['Solo falta un paso', datos.detalle || 'Preparamos el juego una vez. Ocupa unos 65 GB.', datos.juego ? 'Preparar juego' : 'Elegir carpeta del juego', true]
   return ['Listo para jugar', [datos.grafica, datos.vramMib ? Math.round(datos.vramMib / 1024) + ' GB' : ''].filter(Boolean).join(' · '), 'Jugar', true]
 }
 
 const valor = (id: string) => ajustes.find(a => a.id === id)
 const ver = (id: string) => { const a = valor(id); return a ? opcion(a.clave, a.valor) : '—' }
 
+/** Lo que de verdad hará el juego: FSR y XeSS recortan un ×3 guardado a ×2. */
+function generacion(): string {
+  const generador = valor('graphics.fg_backend'), m = valor('graphics.fg_multiplier')
+  if (!m || m.valor === 'off' || generador?.valor === 'off') return 'No'
+  const real = generador?.valor === 'mvfg' || m.opciones.includes(m.valor) ? m.valor : '2x'
+  return opcion('fg_multiplier', real)
+}
+
 function pintarEstado(): void {
+  document.documentElement.dataset.efectos = datos?.jugando ? 'off' : 'on'
   const [titulo, detalle, texto, activo] = estado()
   for (const [id, t] of [['home-title', titulo], ['home-detail', detalle], ['pie-titulo', titulo], ['pie-detalle', detalle]]) el(id).textContent = t
   const parar = datos?.preparando
@@ -167,10 +186,12 @@ function pintarEstado(): void {
     el('pista').setAttribute('aria-valuenow', String(pct))
   }
   el('home-version').textContent = datos ? 'HNTR ' + datos.version : ''
+  const preajuste = preajustes.find(([v]) => v === valor('meta.profile')?.valor)?.[1] ?? 'Personalizado'
+  const escalado = valor('graphics.upscaler')?.valor === 'off' ? 'No' : `${ver('graphics.upscaler')} ${ver('graphics.upscaler_mode')}`
   el('home-facts').innerHTML = [
-    ['Gráficos', `${ver('graphics.upscaler')} · ${ver('graphics.upscaler_mode')}`],
+    ['Gráficos', preajuste],
     ['Pantalla', ver('display.resolution') + (valor('display.hdr')?.valor === 'on' ? ' · HDR' : '')],
-    ['Generación', valor('graphics.fg_backend')?.valor === 'off' ? 'No' : `${ver('graphics.fg_backend')} ${ver('graphics.fg_multiplier')}`],
+    ['Escalado', generacion() === 'No' ? escalado : `${escalado} · ${generacion()}`],
     ['Contador', ver('ui.perf_overlay')],
   ].map(([t, d]) => `<div><dt>${t}</dt><dd>${esc(d)}</dd></div>`).join('')
 }
@@ -180,7 +201,8 @@ function control(a: Ajuste, nombre: string): string {
   if (a.tipo === 'interruptor') return `<span class="switch"><input type="checkbox" role="switch" ${comun}${a.valor === 'on' ? ' checked' : ''}><span class="switch-track" aria-hidden="true"></span></span>`
   if (a.tipo === 'lista' || a.tipo === 'monitor') {
     const lista: [string, string][] = a.tipo === 'monitor' ? [...(datos?.monitores ?? [])] : a.opciones.map(o => [o, opcion(a.clave, o)])
-    if (!lista.some(([v]) => v === a.valor)) lista.push([a.valor, opcion(a.clave, a.valor)])
+    // Un valor guardado que ya no se ofrece se sigue viendo; no se cambia solo.
+    if (!lista.some(([v]) => v === a.valor)) lista.push([a.valor, `${opcion(a.clave, a.valor)} (guardado)`])
     return `<div class="select-wrap"><select class="select-native" ${comun}>${lista.map(([v, t]) => `<option value="${esc(v)}"${v === a.valor ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select><span class="select-chevron">${icons.chevron}</span></div>`
   }
   if (a.tipo === 'deslizador') return `<div class="slider-control"><input type="range" class="slider-input" ${comun} min="${a.minimo}" max="${a.maximo}" step="${a.paso}" value="${esc(a.valor)}"><output class="slider-readout">${esc(a.valor)} ${a.unidad}</output></div>`
@@ -188,29 +210,69 @@ function control(a: Ajuste, nombre: string): string {
 }
 
 function fila(a: Ajuste): string {
-  const [nombre, ayuda] = [textos[a.clave]?.[0] ?? a.etiqueta, textos[a.clave]?.[1] ?? a.ayuda]
   const cambiado = a.valor !== a.defecto
   return `<div class="setting-row${cambiado ? ' is-modified' : ''}"><div class="setting-info"><div class="setting-label-row">
-    <label class="setting-label" for="aj-${esc(a.id)}">${esc(nombre)}</label></div>${ayuda ? `<p class="setting-desc">${esc(ayuda)}</p>` : ''}</div>
-    <div class="setting-control-cell">${cambiado && !ocupado() ? `<button type="button" class="btn sm icon-only ghost" data-volver="${esc(a.id)}" title="Volver al valor inicial" aria-label="Volver al valor inicial: ${esc(nombre)}">${icons.revert}</button>` : ''}${control(a, nombre)}</div></div>`
+    <label class="setting-label" for="aj-${esc(a.id)}">${esc(a.nombre)}</label>${a.etiqueta ? `<span class="chip">${esc(a.etiqueta)}</span>` : ''}${a.reinicia ? '<span class="chip reinicia" title="Si lo cambias desde el menú F10, hay que reiniciar el juego.">Pide reiniciar</span>' : ''}</div>
+    ${a.leyenda ? `<p class="setting-desc">${esc(a.leyenda)}</p>` : ''}${a.coste ? `<p class="setting-coste">${esc(a.coste)}</p>` : ''}${a.nota ? `<p class="setting-nota">${esc(a.nota)}</p>` : ''}</div>
+    <div class="setting-control-cell">${cambiado && !ocupado() ? `<button type="button" class="btn sm icon-only ghost" data-volver="${esc(a.id)}" title="Volver al valor inicial" aria-label="Volver al valor inicial: ${esc(a.nombre)}">${icons.revert}</button>` : ''}${control(a, a.nombre)}</div></div>`
 }
 
 const plano = (t: string) => t.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
 
+function tarjetas(a: Ajuste): string {
+  const bloqueo = ocupado() ? ' disabled' : ''
+  return `<h2 class="bloque">Preajuste</h2><div class="preajustes">${preajustes.filter(([v]) => a.opciones.includes(v)).map(([v, t, d]) =>
+    `<button type="button" class="preajuste" id="pre-${v}" data-preajuste="${v}" aria-pressed="${a.valor === v}"${bloqueo}><b>${t}</b><span>${d}</span></button>`).join('')}</div>
+    <p class="setting-desc">${esc(a.leyenda)}${a.valor === 'custom' ? ' Ahora: personalizado.' : ''}</p>`
+}
+
+/** Las filas de una sección, apartado por apartado. */
+function apartados(lista: Ajuste[], plegar: boolean): string {
+  const grupos = new Map<string, Ajuste[]>()
+  for (const a of lista) grupos.set(a.apartado, [...(grupos.get(a.apartado) ?? []), a])
+  return [...grupos].map(([nombre, filas]) => {
+    const preajuste = filas.find(a => a.id === 'meta.profile')
+    const resto = filas.filter(a => a !== preajuste)
+    const cuerpo = resto.length ? `<div class="grupo">${resto.map(fila).join('')}</div>` : ''
+    if (preajuste) return tarjetas(preajuste) + cuerpo
+    if (plegar && plegados.has(nombre)) return `<details data-apartado="${esc(nombre)}"${abiertos.has(nombre) ? ' open' : ''}><summary>${esc(nombre)} <small>${filas.length} ajustes</small></summary>${cuerpo}</details>`
+    return `<h2 class="bloque">${esc(nombre)}</h2>${cuerpo}`
+  }).join('')
+}
+
 function filas(): string {
+  const aviso = ocupado() ? '<p class="setting-nota">Con el juego abierto, cambia los ajustes con F10.</p>' : ''
   const q = plano(buscar.trim())
-  const lista = ajustes.filter(a => q ? plano([textos[a.clave]?.[0], a.etiqueta, a.clave].join(' ')).includes(q) : a.grupo === grupo)
-  const nota = q ? '' : grupos.find(([id]) => id === grupo)![2]
-  return `${ocupado() ? '<p class="setting-desc">Cierra el juego para cambiar los ajustes desde aquí. Dentro del juego usa F10.</p>' : ''}
-    ${nota ? `<p class="setting-desc">${nota}</p>` : ''}<div class="flat-rows">${lista.map(fila).join('') || '<p class="setting-desc">No hay ajustes con ese nombre.</p>'}</div>`
+  if (q) {
+    const lista = ajustes.filter(a => plano([a.nombre, a.etiqueta, a.leyenda, a.apartado, a.clave].join(' ')).includes(q))
+    return `<h1>Resultados</h1>${aviso}${secciones.map(([id, nombre]) => {
+      const suyos = lista.filter(a => a.grupo === id)
+      return suyos.length ? `<h2 class="seccion">${nombre}</h2>${apartados(suyos, false)}` : ''
+    }).join('') || '<p class="setting-desc">No hay ajustes con ese nombre.</p>'}`
+  }
+  const [, nombre, intro] = secciones.find(([id]) => id === seccion)!
+  return `<h1>${nombre}</h1><p class="intro">${intro}</p>${aviso}${apartados(ajustes.filter(a => a.grupo === seccion), true)}`
+}
+
+function marcarSeccion(): void {
+  for (const b of document.querySelectorAll<HTMLElement>('[data-seccion]'))
+    b.setAttribute('aria-selected', String(!buscar.trim() && b.dataset.seccion === seccion))
 }
 
 function pintarAjustes(): void {
-  el('pane-Settings').innerHTML = `<div class="tabs"><div class="tab-track" role="tablist" aria-label="Grupos de ajustes"><span class="ul"></span>
-    ${grupos.map(([id, t]) => `<button class="tab" role="tab" data-grupo="${id}" aria-selected="${!buscar && id === grupo}">${t}</button>`).join('')}</div><span class="grow"></span>
-    <div class="search-wrap"><input class="input" id="buscar" type="search" placeholder="Buscar" aria-label="Buscar ajustes" value="${esc(buscar)}"></div></div>
-    <div class="settings-content" id="filas">${filas()}</div>`
-  marcas()
+  el('pane-Settings').innerHTML = `<div class="lado vidrio">
+    <div class="search-wrap"><input class="input" id="buscar" type="search" placeholder="Buscar un ajuste" aria-label="Buscar un ajuste" value="${esc(buscar)}"></div>
+    <div class="secciones" role="tablist" aria-label="Secciones" aria-orientation="vertical">${secciones.map(([id, t]) => `<button type="button" class="seccion-btn" role="tab" data-seccion="${id}">${t}</button>`).join('')}</div></div>
+    <div class="hoja vidrio"><div class="settings-content" id="filas">${filas()}</div></div>`
+  marcarSeccion()
+}
+
+/** Vuelve a dibujar las filas sin mover la lista ni el foco. */
+function repintarFilas(foco?: string): void {
+  const caja = el('filas'), arriba = caja.scrollTop
+  caja.innerHTML = filas()
+  caja.scrollTop = arriba
+  if (foco) document.getElementById(foco)?.focus({ preventScroll: true })
 }
 
 function pintarPartidas(): void {
@@ -262,7 +324,6 @@ async function ir(id: Pagina): Promise<void> {
     el('page-' + p).classList.toggle('current', p === id)
   }
   el('canvas').dataset.screen = id
-  el('canvas').scrollTop = 0
   marcas()
   if (id === 'Saves') { copias = await pedir<Copia[]>('copias') ?? copias ?? []; pintarPartidas() }
   if (id === 'Mods') { mods = await pedir<Mod[]>('lista_mods') ?? mods ?? []; pintarMods() }
@@ -272,8 +333,7 @@ async function ir(id: Pagina): Promise<void> {
 async function guardar(id: string, nuevo: string): Promise<void> {
   const lista = await pedir<Ajuste[]>('cambiar_ajuste', { id, valor: nuevo })
   if (lista) ajustes = lista
-  el('filas').innerHTML = filas()
-  document.getElementById('aj-' + id)?.focus({ preventScroll: true })
+  repintarFilas(id === 'meta.profile' ? 'pre-' + nuevo : 'aj-' + id)
   pintarEstado()
 }
 
@@ -346,13 +406,18 @@ document.addEventListener('click', evento => {
   if (!b) return
   if (b.dataset.accion) void accion(b)
   else if (b.dataset.pagina) void ir(b.dataset.pagina as Pagina)
-  else if (b.dataset.grupo) { grupo = b.dataset.grupo; buscar = ''; pintarAjustes() }
+  else if (b.dataset.seccion) {
+    seccion = b.dataset.seccion
+    buscar = el<HTMLInputElement>('buscar').value = ''
+    marcarSeccion(); el('filas').innerHTML = filas(); el('filas').scrollTop = 0
+  }
+  else if (b.dataset.preajuste) void guardar('meta.profile', b.dataset.preajuste)
   else if (b.dataset.tema) { tema(b.dataset.tema); pintarSistema() }
   else if (b.dataset.volver) void guardar(b.dataset.volver, valor(b.dataset.volver)!.defecto)
 })
 document.addEventListener('input', evento => {
   const campo = evento.target as HTMLInputElement
-  if (campo.id === 'buscar') { buscar = campo.value; el('filas').innerHTML = filas() }
+  if (campo.id === 'buscar') { buscar = campo.value; marcarSeccion(); el('filas').innerHTML = filas(); el('filas').scrollTop = 0 }
   if (campo.type === 'range') campo.nextElementSibling!.textContent = `${campo.value} ${valor(campo.dataset.ajuste!)?.unidad ?? ''}`
 })
 document.addEventListener('change', evento => {
@@ -360,6 +425,11 @@ document.addEventListener('change', evento => {
   if (campo.dataset.ajuste) void guardar(campo.dataset.ajuste, campo.type === 'checkbox' ? (campo.checked ? 'on' : 'off') : campo.value.trim())
   if (campo.dataset.mod) void pedir('alternar_mod', { id: campo.dataset.mod }).then(() => ir('Mods'))
 })
+document.addEventListener('toggle', evento => {
+  const caja = evento.target as HTMLDetailsElement
+  const nombre = caja.dataset?.apartado
+  if (nombre) caja.open ? abiertos.add(nombre) : abiertos.delete(nombre)
+}, true)
 window.addEventListener('resize', marcas)
 
 window.setInterval(async () => {
@@ -373,14 +443,13 @@ window.setInterval(async () => {
 }, 1000)
 
 async function empezar(): Promise<void> {
-  let guardado = 'ember'
-  try { guardado = localStorage.getItem('hntr.tema') ?? guardado } catch { /* Se queda el inicial. */ }
-  tema(guardado)
+  const estrena = temaInicial()
   montar()
   pintar()
   void ir('Play')
   void document.fonts.ready.then(marcas)
   await recargar()
+  if (estrena) aviso('HNTR estrena el aspecto «Cristal». Puedes volver a «Atardecer» en Sistema.')
   await listen<string>('no-cerrar', e => aviso(e.payload, true))
   await listen<Paso>('preparar', e => { paso = e.payload; pintarEstado() })
   await listen<string | null>('preparado', async e => {
@@ -392,10 +461,10 @@ async function empezar(): Promise<void> {
     await recargar()
     const { codigo, error } = e.payload
     if (error) aviso('El juego no se pudo abrir: ' + error, true)
-    else if (codigo) aviso(`El juego se cerró con un error (${codigo}). Mira el registro en Sistema.`, true)
+    else if (codigo) aviso(`El juego se cerró de forma inesperada (${codigo}). El detalle está en Sistema › Último registro.`, true)
   })
   // Por si algo cambió mientras se conectaban los avisos.
   await recargar()
 }
 
-empezar().catch(error => aviso('HNTR no pudo conectar con su motor: ' + String(error), true))
+empezar().catch(error => aviso('HNTR no ha podido arrancar. Reinicia la aplicación. ' + String(error), true))

@@ -1,87 +1,4 @@
-// Los ajustes sin texto en locales/es.json: [nombre, ayuda].
-export const textos: Record<string, [string, string?]> = {
-  profile: ['Ajuste rápido de gráficos', 'Cambia varios ajustes a la vez. Después puedes retocar cada uno.'],
-  upscaler: ['Escalador', 'Dibuja a menor resolución y reconstruye la imagen para ganar FPS.'],
-  upscaler_mode: ['Calidad del escalador', 'Calidad da más nitidez; Rendimiento, más FPS.'],
-  fg_camera: ['Cámara de la generación de cuadros'],
-  fg_backend: ['Generación de cuadros', 'Añade cuadros intermedios para que el movimiento se vea más fluido.'],
-  fg_multiplier: ['Multiplicador de cuadros', 'Cuántos cuadros ves por cada cuadro real. ×2 añade uno.'],
-  latency_mode: ['Modo de latencia'],
-  anti_lag_2: ['AMD Anti-Lag 2', 'Menos retraso entre el mando y la pantalla. Solo en gráficas AMD.'],
-  sharpening: ['Nitidez'],
-  texture_bias: ['Detalle de texturas a distancia'],
-  rt_ultra: ['Trazado de rayos Ultra', 'Más calidad en los rayos a cambio de trabajo de la gráfica.'],
-  depth_of_field: ['Profundidad de campo'],
-  vignette: ['Viñeta'],
-  aim_vignette: ['Viñeta al apuntar'],
-  heatwave: ['Ondas de calor'],
-  view_distance: ['Distancia de visión'],
-  soft_shadows: ['Sombras suaves'],
-  aniso_16: ['Filtro anisotrópico 16×'],
-  hair_tile_shadows: ['Sombras del pelo'],
-  tree_tessellation: ['Teselado de árboles'],
-  volumetrics_quality: ['Calidad de niebla y luz volumétrica'],
-  card_budget: ['Límite de memoria de vídeo', 'En MB. 0 es automático.'],
-  stream_budget: ['Memoria para cargar texturas', 'En MB. 0 es automático.'],
-  window_mode: ['Modo de ventana'],
-  frame_pacing: ['Ritmo de cuadros'],
-  vsync: ['VSync', 'Sincroniza con el monitor para evitar cortes en la imagen.'],
-  no_tearing: ['Evitar cortes de imagen'],
-  background_fps: ['FPS en segundo plano'],
-  frame_rate: ['Límite de FPS', '0 es sin límite.'],
-  hdr: ['HDR', 'Necesita HDR activado en Windows. Si lo cambias, vuelve a preparar los shaders.'],
-  hdr_auto: ['Detectar HDR automáticamente'],
-  hdr_tonemap: ['Mapa de tonos HDR'],
-  hdr_peak_nits: ['Brillo máximo HDR', '0 usa el dato del monitor.'],
-  hdr_paper_white: ['Blanco de referencia HDR'],
-  hdr_brightness: ['Brillo HDR'],
-  kbm_enabled: ['Teclado y ratón'],
-  keyboard_driving: ['Conducción con teclado'],
-  mixed_input: ['Mando y teclado a la vez'],
-  prompts: ['Iconos de los botones'],
-  preset: ['Distribución de teclado y ratón'],
-  pad_first_person: ['Atajo de primera persona en el mando'],
-  first_person: ['Primera persona'],
-  ds_haptics: ['Vibración háptica del DualSense'],
-  ds_ps5_feel: ['Tacto de PS5 en el DualSense'],
-  ds_haptics_gain: ['Fuerza háptica del DualSense'],
-  ds_triggers: ['Gatillos adaptativos'],
-  ds_trigger_strength: ['Fuerza de los gatillos'],
-  ds_trigger_rumble: ['Vibración de los gatillos'],
-  ds_speaker: ['Altavoz del DualSense'],
-  ds_speaker_gain: ['Volumen del altavoz del DualSense'],
-  ds_police_radio: ['Radio policial en el DualSense'],
-  ds_lightbar: ['Barra de luz del DualSense'],
-  ds_touchpad_map: ['Mapa con el panel táctil'],
-  perf_overlay: ['Contador de FPS (F9)', 'Simple muestra los FPS; Completo añade tiempos, procesador y memoria.'],
-  overlay_style: ['Estilo del menú F10'],
-  panel_corner: ['Posición del contador'],
-  shader_toast: ['Aviso de shaders'],
-  reduce_motion: ['Reducir animaciones'],
-  boot_hint: ['Recordar los atajos al empezar'],
-  pad_chord: ['Abrir el menú con el mando'],
-  enabled: ['Logros'],
-  rt_gi_ultra: ['Iluminación global Ultra con rayos', 'Gasta mucha gráfica y memoria de vídeo.'],
-  ray_regeneration: ['FSR Ray Regeneration (AMD, experimental)', 'La IA de AMD filtra los reflejos. Baja los FPS (en ciudad, de 41 a 34) y algún reflejo en cristal puede verse mal. Necesita una RX 9000 y la DLL de AMD.'],
-  frame_warp_with_fg: ['Frame Warp con generación de cuadros'],
-  first_person_fov: ['Campo de visión en primera persona', '0 usa el del juego.'],
-  weather_fix: ['Corrección del clima'],
-  rain_fix: ['Corrección de la lluvia'],
-  water_disturber_order: ['Orden de las ondas del agua'],
-  legacy_audio_clamp: ['Búfer de sonido antiguo', 'Actívalo solo si el sonido se corta.'],
-  console: ['Perfil base', 'De qué consola salen los valores que no cambies.'],
-  monitor: ['Monitor', 'La pantalla donde se abre el juego.'],
-  movies: ['Vídeos de inicio'],
-  low_memory: ['Modo de poca memoria'],
-  prewarm_tier: ['Preparación de shaders al abrir', 'Inteligente prepara los que más usas.'],
-  compile_speed: ['Hilos para compilar shaders'],
-  vram_limit: ['Tope de memoria de vídeo (%)'],
-  shader_replace: ['Shaders de reemplazo'],
-  ui_half: ['Resolución de la interfaz del juego'],
-  ultimate_edition: ['Ultimate Edition', 'Actívalo solo si la compraste.'],
-  vice_city_pack: ['Vice City Pack', 'Actívalo solo si lo compraste.'],
-}
-
+// Palabras de los valores. Nombres y leyendas de cada opción: src-tauri/src/textos.rs.
 const palabras: Record<string, string> = {
   default: 'Del juego', off: 'No', on: 'Sí', auto: 'Automático', low: 'Bajo', medium: 'Medio', high: 'Alto', ultra: 'Ultra',
   native: 'Nativo', 'ultra-quality': 'Ultra calidad', quality: 'Calidad', balanced: 'Equilibrado', perf: 'Rendimiento',
@@ -98,12 +15,33 @@ const palabras: Record<string, string> = {
 
 export function opcion(clave: string, valor: string): string {
   if (clave === 'perf_overlay') return { off: 'No', mini: 'Simple', medium: 'Completo' }[valor] ?? valor
+  if (clave === 'view_distance') return valor === '1' ? 'Del juego (×1)' : '×' + valor.replace('.', ',')
+  if (clave === 'sharpening') return `${Math.round(Number(valor) * 100)} %`
+  if (clave === 'fg_multiplier' && valor === '3x') return '×3 (experimental)'
   if (clave === 'fg_multiplier') return valor.replace(/^(\d+)x$/, '×$1')
   return palabras[valor] ?? valor.replace(/^(\d+)x(\d+)$/, '$1 × $2').replace(/_/g, ' ')
 }
 
-export const grupos: [string, string, string][] = [
-  ['graficos', 'Gráficos', ''], ['pantalla', 'Pantalla', ''], ['controles', 'Controles', ''], ['contador', 'Contador y menú', ''],
-  ['arranque', 'Arranque', ''], ['experimental', 'Experimental', 'En pruebas: pueden bajar los FPS o dar fallos.'],
-  ['avanzado', 'Avanzado', 'Valores internos del juego. «Del juego» deja el del perfil base.'],
+export const secciones: [string, string, string][] = [
+  ['pantalla', 'Pantalla', 'Dónde y cómo se ve el juego.'],
+  ['graficos', 'Gráficos', 'Elige un preajuste y retoca lo que quieras.'],
+  ['escalado', 'Escalado y fotogramas', 'Más fluidez sin bajar la resolución de tu pantalla.'],
+  ['rayos', 'Iluminación y rayos', 'Luz, reflejos y sombras. Es lo que más pide a la gráfica.'],
+  ['latencia', 'Latencia', 'Que el juego responda antes a tus manos.'],
+  ['interfaz', 'Interfaz', 'Contador, menú del juego y avisos.'],
+  ['controles', 'Controles', 'Teclado, ratón y mando.'],
+  ['contenido', 'Contenido y arranque', 'Qué se carga y cómo empieza.'],
+  ['avanzado', 'Avanzado', 'Para expertos. «Del juego» no cambia nada.'],
+]
+
+/** Apartados que empiezan cerrados. */
+export const plegados = new Set(['DualSense', 'Ajustes internos del juego'])
+
+/** Los preajustes de `meta.profile`: [valor, nombre, qué trae]. Ninguno promete FPS. */
+export const preajustes: [string, string, string][] = [
+  ['series_x', 'Consola', 'Series X. FSR Calidad con ×2.'],
+  ['ps5_pro', 'PS5 Pro', 'FSR Equilibrado, ×2 y reflejos nítidos.'],
+  ['series_s', 'Series S', 'Más ligero: FSR Equilibrado con ×2.'],
+  ['low_spec_8gb', 'Tarjeta de 8 GB', 'Cuida la memoria de vídeo.'],
+  ['high_end_pc', 'Máxima calidad', 'Casi todo en Ultra. Sin medir: puede bajar de 35 FPS.'],
 ]

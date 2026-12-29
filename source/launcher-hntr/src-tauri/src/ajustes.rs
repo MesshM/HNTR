@@ -2,33 +2,29 @@
 use anyhow::{Context, Result, ensure};
 use larp_settings::lmb_config::LmbConfig;
 use larp_settings_core::{
-    registry::{BlockKind, Kind, RAW_BLOCK_REGISTRY, REGISTRY, RawBlockDef, SettingDef, SettingId, Tab},
+    registry::{BlockKind, Kind, RAW_BLOCK_REGISTRY, REGISTRY, RawBlockDef, SettingDef, SettingId, When},
     toml::{LmbValue, parse_tolerant_bool},
 };
 use serde::Serialize;
-use std::{collections::HashMap, sync::LazyLock};
+
+use crate::{secciones, textos};
+use std::collections::HashMap;
 
 const BLOQUE: &str = "raw_block";
-
-/// Los textos en español que ya usa el menú del juego.
-static TEXTOS: LazyLock<HashMap<String, String>> = LazyLock::new(|| {
-    let json: serde_json::Value =
-        serde_json::from_str(include_str!("../../../locales/es.json")).expect("locales/es.json");
-    json["messages"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
-        .collect()
-});
 
 #[derive(Debug, Serialize)]
 pub struct Ajuste {
     pub id: String,
     pub clave: &'static str,
     pub grupo: &'static str,
-    pub etiqueta: String,
-    pub ayuda: String,
+    pub apartado: &'static str,
+    pub reinicia: bool,
+    /// Aviso cuando otra opción hace que esta no cuente.
+    pub nota: &'static str,
+    pub nombre: &'static str,
+    pub etiqueta: &'static str,
+    pub leyenda: &'static str,
+    pub coste: &'static str,
     pub tipo: &'static str,
     pub opciones: Vec<String>,
     pub minimo: i64,
@@ -39,14 +35,30 @@ pub struct Ajuste {
     pub defecto: String,
 }
 
-fn traducido(clave: &str, parte: &str, si_no: &str) -> String {
-    TEXTOS.get(&format!("setting.{clave}.{parte}")).cloned().unwrap_or_else(|| si_no.into())
+/// Sin actualizador propio no hay nada que elegir ahí. La nitidez de sombras del sol no
+/// se ofrece y `lod_scale` va dentro de «Distancia de dibujado». Lo que ya esté guardado se conserva.
+fn oculto(def: &SettingDef) -> bool {
+    def.section == "updates" || matches!(def.id, SettingId::SunShadowSharpness | SettingId::LodScale)
 }
 
-/// Sin actualizador propio no hay nada que elegir ahí.
-fn oculto(def: &SettingDef) -> bool {
-    def.section == "updates"
+/// Campos del juego que no se ha visto que lea nadie.
+const SIN_LECTOR: [&str; 4] = ["desired_fps", "graphics_quality_preset", "texture_quality", "sharpen_intensity"];
+
+/// `view_distance` y `lod_scale` mueven el mismo valor del juego: una sola lista para los dos.
+const DISTANCIAS: [&str; 8] = ["0.25", "0.5", "0.75", "1", "1.25", "1.5", "2", "4"];
+
+/// Lo que el motor hace de verdad con cada generador: FSR y XeSS se quedan en ×2 en estas
+/// gráficas y MVFG se ofrece hasta ×3 (experimental). Nunca ×4 o más.
+fn multiplicadores(generador: &str) -> &'static [&'static str] {
+    match generador {
+        "off" => &["off"],
+        "mvfg" => &["off", "2x", "3x"],
+        _ => &["off", "2x"],
+    }
 }
+
+/// El trazado de rayos solo ofrece los filtros que no dejan los reflejos sin limpiar.
+const FILTROS_RT: [&str; 3] = ["off", "crisp", "max"];
 
 /// El registro nombra perfiles que la biblioteca no sabe aplicar o que son otro con distinto nombre.
 fn sin_uso(def: &SettingDef, opcion: &str) -> bool {
@@ -54,18 +66,6 @@ fn sin_uso(def: &SettingDef, opcion: &str) -> bool {
     def.id == SettingId::GraphicsPreset
         && (cfg.apply_profile(opcion).is_err()
             || cfg.document().get(def.section, def.key).and_then(LmbValue::scalar_text).as_deref() != Some(opcion))
-}
-
-fn grupo(def: &SettingDef) -> &'static str {
-    match def.tab {
-        _ if def.id == SettingId::RayRegeneration => "experimental",
-        Tab::Graphics => "graficos",
-        Tab::DisplayHdr => "pantalla",
-        Tab::Controls => "controles",
-        Tab::OverlayHud => "contador",
-        Tab::Experimental => "experimental",
-        Tab::PreLaunch => "arranque",
-    }
 }
 
 fn normal(texto: String, bool: bool) -> String {
@@ -81,9 +81,15 @@ fn de_registro(cfg: &larp_settings_core::toml::LmbDoc, def: &'static SettingDef)
     let mut a = Ajuste {
         id: format!("{}.{}", def.section, def.key),
         clave: def.key,
-        grupo: grupo(def),
-        etiqueta: traducido(def.key, "label", def.label),
-        ayuda: traducido(def.key, "about", ""),
+        grupo: "",
+        apartado: "",
+        reinicia: def.when == When::Restart,
+        nota: "",
+        // Un ajuste sin texto propio sale con el nombre del motor; hay una prueba que lo impide.
+        nombre: def.label,
+        etiqueta: "",
+        leyenda: "",
+        coste: "",
         tipo: "texto",
         opciones: vec![],
         minimo: 0,
@@ -124,9 +130,14 @@ fn de_bloque(cfg: &larp_settings_core::toml::LmbDoc, def: &'static RawBlockDef) 
     Ajuste {
         id: format!("{BLOQUE}.{}", def.key),
         clave: def.key,
-        grupo: "avanzado",
-        etiqueta: traducido(def.key, "label", def.label),
-        ayuda: traducido(def.key, "about", ""),
+        grupo: "",
+        apartado: "",
+        reinicia: def.when == When::Restart,
+        nota: "",
+        nombre: def.label,
+        etiqueta: "",
+        leyenda: "",
+        coste: "",
         tipo: "lista",
         opciones: std::iter::once("default".into()).chain(def.choices.iter().map(|c| c.text.into())).collect(),
         minimo: 0,
@@ -138,14 +149,97 @@ fn de_bloque(cfg: &larp_settings_core::toml::LmbDoc, def: &'static RawBlockDef) 
     }
 }
 
+/// Retoca lo que depende de otros ajustes: qué se ofrece y qué valor manda.
+fn ajustar(a: &mut Ajuste, doc: &larp_settings_core::toml::LmbDoc) {
+    if let Some(t) = textos::de(&a.id) {
+        (a.nombre, a.etiqueta, a.leyenda, a.coste) = (t.nombre, t.etiqueta, t.leyenda, t.coste);
+    }
+    (_, a.grupo, a.apartado) = secciones::lugar(&a.id);
+    let guardado = |clave: &str| doc.get("graphics", clave).and_then(LmbValue::scalar_text);
+    match a.clave {
+        "rt_ultra" => a.opciones = FILTROS_RT.map(String::from).to_vec(),
+        "fg_multiplier" => {
+            let generador = guardado("fg_backend").unwrap_or_else(|| "auto".into());
+            a.opciones = multiplicadores(&generador).iter().map(|v| v.to_string()).collect();
+        }
+        "view_distance" => {
+            a.opciones = DISTANCIAS.map(String::from).to_vec();
+            if let Some(objetos) = guardado("lod_scale").and_then(|v| v.parse::<f64>().ok())
+                && objetos > 0.0
+            {
+                a.valor = objetos.to_string();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Qué otra opción manda sobre esta, según lo que hay guardado.
+fn nota(id: &str, valor: &str, de: &HashMap<String, String>) -> &'static str {
+    let v = |id: &str| de.get(id).map_or("", String::as_str);
+    let si = |id: &str| v(id) == "on";
+    let escala = v("graphics.upscaler") != "off";
+    let genera = v("graphics.fg_multiplier") != "off" && v("graphics.fg_backend") != "off";
+    match id {
+        "graphics.upscaler_mode" | "graphics.sharpening" if !escala => "Solo cuenta con el escalado activado.",
+        "graphics.taa" | "graphics.scaling_mode" if escala => "Con el escalado activado no se usa.",
+        "graphics.fg_multiplier" if valor != "off" && !escala => "La generación necesita el escalado activado.",
+        "graphics.fg_multiplier" if valor != "off" && v("graphics.fg_backend") == "off" => {
+            "El generador está en «No»: no se generan fotogramas."
+        }
+        "graphics.fg_multiplier" if v("graphics.fg_backend") != "mvfg" && !["off", "2x"].contains(&valor) => {
+            "Con este generador se queda en ×2."
+        }
+        "graphics.fg_camera" if !genera => "Solo cuenta con la generación activada.",
+        "graphics.standalone_rtao" if !["fsr", "xess"].contains(&v("graphics.upscaler")) => "Necesita FSR o XeSS.",
+        "graphics.latency_mode" if valor != "off" && genera && !si("graphics.frame_warp_with_fg") => {
+            "Con generación de fotogramas, activa también «Frame Warp con generación»."
+        }
+        "graphics.frame_warp_with_fg" if v("graphics.latency_mode") == "off" => "Solo cuenta con Frame Warp activado.",
+        "graphics.ray_regeneration" | "graphics.path_tracing" if si("graphics.ray_regeneration") && si("graphics.path_tracing") => {
+            "Path tracing y Reflejos con IA no se pueden usar a la vez: apaga uno."
+        }
+        "display.hdr_tonemap" | "display.hdr_peak_nits" | "display.hdr_paper_white" | "display.hdr_brightness"
+            if !si("display.hdr") && !si("display.hdr_auto") =>
+        {
+            "Solo cuenta con HDR activado."
+        }
+        "display.vsync" | "display.frame_rate" if v("display.frame_pacing") == "auto_vrr" => {
+            "El modo VRR automático lo controla."
+        }
+        "graphics.motion_blur_scale" | "graphics.motion_blur_limit" if !si("graphics.motion_blur") => {
+            "Solo cuenta con el desenfoque activado."
+        }
+        "graphics.aim_vignette" if !si("graphics.vignette") => "No se ve con «Bordes oscuros» apagado.",
+        "controls.ds_haptics_gain" if !si("controls.ds_haptics") => "Solo cuenta con la vibración detallada activada.",
+        "controls.ds_trigger_strength" | "controls.ds_trigger_rumble" if !si("controls.ds_triggers") => {
+            "Solo cuenta con los gatillos con resistencia activados."
+        }
+        "controls.ds_speaker_gain" | "controls.ds_police_radio" if !si("controls.ds_speaker") => {
+            "Solo cuenta con el altavoz del mando activado."
+        }
+        _ => "",
+    }
+}
+
 pub fn lista(cfg: &LmbConfig) -> Vec<Ajuste> {
     let doc = cfg.document();
-    REGISTRY
+    let mut lista: Vec<Ajuste> = REGISTRY
         .iter()
         .filter(|def| !oculto(def))
         .map(|def| de_registro(&doc, def))
-        .chain(RAW_BLOCK_REGISTRY.iter().map(|def| de_bloque(&doc, def)))
-        .collect()
+        .chain(RAW_BLOCK_REGISTRY.iter().filter(|def| !SIN_LECTOR.contains(&def.key)).map(|def| de_bloque(&doc, def)))
+        .map(|mut a| {
+            ajustar(&mut a, &doc);
+            a
+        })
+        .collect();
+    let valores: HashMap<String, String> = lista.iter().map(|a| (a.id.clone(), a.valor.clone())).collect();
+    for a in &mut lista {
+        a.nota = nota(&a.id, &a.valor, &valores);
+    }
+    lista.sort_by_cached_key(|a| secciones::lugar(&a.id).0);
+    lista
 }
 
 pub fn cambiar(cfg: &mut LmbConfig, id: &str, valor: &str) -> Result<()> {
@@ -168,6 +262,20 @@ pub fn cambiar(cfg: &mut LmbConfig, id: &str, valor: &str) -> Result<()> {
         .iter()
         .find(|d| d.section == seccion && d.key == clave && !oculto(d))
         .context("Ajuste desconocido")?;
+    if def.id == SettingId::ViewDistance {
+        // Lo que no cabe en `view_distance` se guarda como detalle de objetos, que manda sobre él.
+        ensure!(DISTANCIAS.contains(&valor), "Valor no admitido: {valor}");
+        cfg.edit_document(|doc| {
+            let cabe = def.accepts(valor);
+            doc.set(seccion, clave, if cabe { valor } else { def.default });
+            if cabe {
+                doc.remove(seccion, "lod_scale");
+            } else {
+                doc.set(seccion, "lod_scale", valor);
+            }
+        });
+        return Ok(());
+    }
     ensure!(def.accepts(valor), "Valor no admitido: {valor}");
     match def.id {
         SettingId::GraphicsPreset => return cfg.apply_profile(valor),
@@ -228,6 +336,98 @@ mod tests {
         assert_eq!(valor(&cfg, "display.vsync"), "off");
         cambiar(&mut cfg, "display.frame_pacing", "manual").unwrap();
         assert_eq!(valor(&cfg, "display.vsync"), "on");
+    }
+
+    fn ajuste(cfg: &LmbConfig, id: &str) -> Ajuste {
+        lista(cfg).into_iter().find(|a| a.id == id).unwrap()
+    }
+
+    #[test]
+    fn el_multiplicador_solo_ofrece_lo_que_da_el_generador() {
+        let casos: [(&str, &[&str]); 5] = [
+            ("auto", &["off", "2x"]),
+            ("fsr", &["off", "2x"]),
+            ("xess", &["off", "2x"]),
+            ("mvfg", &["off", "2x", "3x"]),
+            ("off", &["off"]),
+        ];
+        for (generador, esperado) in casos {
+            let mut cfg = LmbConfig::default();
+            cambiar(&mut cfg, "graphics.fg_backend", generador).unwrap();
+            assert_eq!(ajuste(&cfg, "graphics.fg_multiplier").opciones, esperado, "{generador}");
+        }
+    }
+
+    #[test]
+    fn un_valor_guardado_que_ya_no_se_ofrece_se_conserva() {
+        let texto = "[graphics]\nfg_multiplier = \"4x\"\nrt_ultra = \"rr\"\nsun_shadow_sharpness = \"200\"\n";
+        let mut cfg = LmbConfig::parse(texto).unwrap();
+        assert_eq!(ajuste(&cfg, "graphics.fg_multiplier").valor, "4x");
+        assert_eq!(ajuste(&cfg, "graphics.rt_ultra").valor, "rr");
+        // Cambiar otra cosa no lo toca.
+        cambiar(&mut cfg, "display.vsync", "on").unwrap();
+        let cfg = LmbConfig::parse(&cfg.serialize()).unwrap();
+        for (clave, valor) in [("fg_multiplier", "4x"), ("rt_ultra", "rr"), ("sun_shadow_sharpness", "200")] {
+            assert_eq!(cfg.document().get("graphics", clave).and_then(LmbValue::scalar_text).as_deref(), Some(valor), "{clave}");
+        }
+    }
+
+    #[test]
+    fn la_distancia_de_dibujado_es_un_solo_control() {
+        let mut cfg = LmbConfig::default();
+        let ids: Vec<_> = lista(&cfg).into_iter().map(|a| a.id).collect();
+        assert!(!ids.iter().any(|id| id == "graphics.lod_scale"));
+        for valor in DISTANCIAS {
+            cambiar(&mut cfg, "graphics.view_distance", valor).unwrap();
+            assert_eq!(ajuste(&cfg, "graphics.view_distance").valor, valor);
+        }
+        // Un detalle de objetos guardado antes manda y se ve en el mismo control.
+        let cfg = LmbConfig::parse("[graphics]\nview_distance = \"1.5\"\nlod_scale = \"4\"\n").unwrap();
+        assert_eq!(ajuste(&cfg, "graphics.view_distance").valor, "4");
+    }
+
+    #[test]
+    fn lo_que_nadie_lee_no_se_ofrece() {
+        let cfg = LmbConfig::default();
+        for a in lista(&cfg) {
+            assert!(!SIN_LECTOR.contains(&a.clave) && a.clave != "sun_shadow_sharpness", "{}", a.id);
+        }
+    }
+
+    #[test]
+    fn cada_ajuste_visible_tiene_nombre_y_leyenda_en_espanol() {
+        let sin_texto: Vec<_> = lista(&LmbConfig::default())
+            .into_iter()
+            .filter(|a| textos::de(&a.id).is_none_or(|t| t.nombre.is_empty() || t.etiqueta.is_empty() || t.leyenda.is_empty()))
+            .map(|a| a.id)
+            .collect();
+        assert!(sin_texto.is_empty(), "{sin_texto:#?}");
+        let mut vistos = std::collections::HashSet::new();
+        let repetidos: Vec<_> = textos::TEXTOS.iter().filter(|t| !vistos.insert(t.id)).map(|t| t.id).collect();
+        assert!(repetidos.is_empty(), "{repetidos:?}");
+    }
+
+    #[test]
+    fn cada_ajuste_tiene_seccion() {
+        let sueltos: Vec<_> = lista(&LmbConfig::default())
+            .into_iter()
+            .filter(|a| a.apartado == "Otros")
+            .map(|a| a.id)
+            .collect();
+        assert!(sueltos.is_empty(), "{sueltos:?}");
+        let mut vistos = std::collections::HashSet::new();
+        let repetidos: Vec<_> = secciones::SECCIONES.iter().flat_map(|s| s.2).filter(|id| !vistos.insert(**id)).collect();
+        assert!(repetidos.is_empty(), "{repetidos:?}");
+    }
+
+    #[test]
+    fn avisa_de_lo_que_depende_de_otra_opcion() {
+        let mut cfg = LmbConfig::default();
+        assert_eq!(ajuste(&cfg, "graphics.upscaler_mode").nota, "");
+        cambiar(&mut cfg, "graphics.upscaler", "off").unwrap();
+        assert!(!ajuste(&cfg, "graphics.upscaler_mode").nota.is_empty());
+        cambiar(&mut cfg, "graphics.fg_multiplier", "2x").unwrap();
+        assert!(!ajuste(&cfg, "graphics.fg_multiplier").nota.is_empty());
     }
 
     #[test]

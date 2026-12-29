@@ -4,6 +4,8 @@
 
 mod ajustes;
 mod preparar;
+mod secciones;
+mod textos;
 
 use anyhow::{Context, Result, ensure};
 use larp_launcher::{discover, launch, mods, native_setup, saves, store};
@@ -386,10 +388,10 @@ fn main() -> Result<()> {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("HNTR")
                 .decorations(false)
-                .inner_size(1040.0, 700.0)
+                .inner_size(1180.0, 760.0)
                 .min_inner_size(820.0, 560.0)
                 .center()
-                .background_color(tauri::window::Color(0x2a, 0x0f, 0x45, 0xff))
+                .background_color(tauri::window::Color(0xe9, 0xdd, 0xef, 0xff))
                 .data_directory(ventana.clone())
                 .build()?;
             Ok(())
