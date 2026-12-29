@@ -21,6 +21,8 @@ pub struct Ajuste {
     pub reinicia: bool,
     /// Aviso cuando otra opción hace que esta no cuente.
     pub nota: &'static str,
+    /// Lo decide otro ajuste: se ve pero no se cambia.
+    pub bloqueado: bool,
     pub nombre: &'static str,
     pub etiqueta: &'static str,
     pub leyenda: &'static str,
@@ -36,9 +38,10 @@ pub struct Ajuste {
 }
 
 /// Sin actualizador propio no hay nada que elegir ahí. La nitidez de sombras del sol no
-/// se ofrece y `lod_scale` va dentro de «Distancia de dibujado». Lo que ya esté guardado se conserva.
+/// se ofrece; `lod_scale` va dentro de «Distancia de dibujado». Lo que ya esté guardado se conserva.
 fn oculto(def: &SettingDef) -> bool {
-    def.section == "updates" || matches!(def.id, SettingId::SunShadowSharpness | SettingId::LodScale)
+    // `rt_gi_ultra` va dentro de «Luz rebotada»: su «Ultra» enciende las dos cosas.
+    def.section == "updates" || matches!(def.id, SettingId::SunShadowSharpness | SettingId::LodScale | SettingId::RtGiUltra)
 }
 
 /// Campos del juego que no se ha visto que lea nadie.
@@ -59,6 +62,21 @@ fn multiplicadores(generador: &str) -> &'static [&'static str] {
 
 /// El trazado de rayos solo ofrece los filtros que no dejan los reflejos sin limpiar.
 const FILTROS_RT: [&str; 3] = ["off", "crisp", "max"];
+
+/// Con un escalón de «Calidad del trazado de rayos» el motor pone estos por su cuenta.
+const CON_ESCALON: [&str; 7] = [
+    "raw_block.global_illumination_quality",
+    "graphics.reflection_quality",
+    "raw_block.bvh_quality",
+    "raw_block.rt_directional_shadows",
+    "raw_block.rt_local_shadows",
+    "graphics.rt_ultra",
+    "graphics.rt_distant_full",
+];
+
+fn lo_decide_el_escalon(escalon: &str, id: &str) -> bool {
+    escalon != "custom" && CON_ESCALON.contains(&id)
+}
 
 /// El registro nombra perfiles que la biblioteca no sabe aplicar o que son otro con distinto nombre.
 fn sin_uso(def: &SettingDef, opcion: &str) -> bool {
@@ -85,6 +103,7 @@ fn de_registro(cfg: &larp_settings_core::toml::LmbDoc, def: &'static SettingDef)
         apartado: "",
         reinicia: def.when == When::Restart,
         nota: "",
+        bloqueado: false,
         // Un ajuste sin texto propio sale con el nombre del motor; hay una prueba que lo impide.
         nombre: def.label,
         etiqueta: "",
@@ -134,6 +153,7 @@ fn de_bloque(cfg: &larp_settings_core::toml::LmbDoc, def: &'static RawBlockDef) 
         apartado: "",
         reinicia: def.when == When::Restart,
         nota: "",
+        bloqueado: false,
         nombre: def.label,
         etiqueta: "",
         leyenda: "",
@@ -157,6 +177,9 @@ fn ajustar(a: &mut Ajuste, doc: &larp_settings_core::toml::LmbDoc) {
     (_, a.grupo, a.apartado) = secciones::lugar(&a.id);
     let guardado = |clave: &str| doc.get("graphics", clave).and_then(LmbValue::scalar_text);
     match a.clave {
+        "global_illumination_quality" if guardado("rt_gi_ultra").and_then(|v| parse_tolerant_bool(&v)) == Some(true) => {
+            a.valor = "ultra".into();
+        }
         "rt_ultra" => a.opciones = FILTROS_RT.map(String::from).to_vec(),
         "fg_multiplier" => {
             let generador = guardado("fg_backend").unwrap_or_else(|| "auto".into());
@@ -210,6 +233,9 @@ fn nota(id: &str, valor: &str, de: &HashMap<String, String>) -> &'static str {
         "graphics.motion_blur_scale" | "graphics.motion_blur_limit" if !si("graphics.motion_blur") => {
             "Solo cuenta con el desenfoque activado."
         }
+        "graphics.near_shadows" if valor != "original" && ["low", "medium"].contains(&v("graphics.directional_shadow_quality")) => {
+            "Solo se nota con «Sombras del sol» en Alto o Ultra."
+        }
         "graphics.aim_vignette" if !si("graphics.vignette") => "No se ve con «Bordes oscuros» apagado.",
         "controls.ds_haptics_gain" if !si("controls.ds_haptics") => "Solo cuenta con la vibración detallada activada.",
         "controls.ds_trigger_strength" | "controls.ds_trigger_rumble" if !si("controls.ds_triggers") => {
@@ -235,8 +261,13 @@ pub fn lista(cfg: &LmbConfig) -> Vec<Ajuste> {
         })
         .collect();
     let valores: HashMap<String, String> = lista.iter().map(|a| (a.id.clone(), a.valor.clone())).collect();
+    let escalon = valores.get("graphics.rt_quality").map_or("custom", String::as_str);
     for a in &mut lista {
         a.nota = nota(&a.id, &a.valor, &valores);
+        a.bloqueado = lo_decide_el_escalon(escalon, &a.id);
+        if a.bloqueado {
+            a.nota = "Lo decide «Calidad del trazado de rayos». Ponla en «Personalizada» para cambiarlo.";
+        }
     }
     lista.sort_by_cached_key(|a| secciones::lugar(&a.id).0);
     lista
@@ -254,6 +285,13 @@ pub fn cambiar(cfg: &mut LmbConfig, id: &str, valor: &str) -> Result<()> {
                 doc.set(BLOQUE, clave, LmbValue::Bool(parse_tolerant_bool(valor).unwrap_or_default()));
             } else {
                 doc.set(BLOQUE, clave, valor);
+            }
+            if clave == "global_illumination_quality" {
+                if valor == "ultra" {
+                    doc.set("graphics", "rt_gi_ultra", LmbValue::Bool(true));
+                } else if doc.get("graphics", "rt_gi_ultra").is_some() {
+                    doc.set("graphics", "rt_gi_ultra", LmbValue::Bool(false));
+                }
             }
         });
         return Ok(());
@@ -291,7 +329,18 @@ pub fn cambiar(cfg: &mut LmbConfig, id: &str, valor: &str) -> Result<()> {
         SettingId::ControlPreset if valor != "custom" => cfg.apply_controls_preset(valor),
         _ => {}
     }
-    cfg.edit_document(|doc| doc.set(seccion, clave, valor));
+    cfg.edit_document(|doc| {
+        doc.set(seccion, clave, valor);
+        // Path tracing y Ray Regeneration no van juntos: encender uno apaga el otro.
+        let otro = match clave {
+            "path_tracing" => "ray_regeneration",
+            "ray_regeneration" => "path_tracing",
+            _ => return,
+        };
+        if parse_tolerant_bool(valor) == Some(true) && doc.get("graphics", otro).is_some() {
+            doc.set("graphics", otro, LmbValue::Bool(false));
+        }
+    });
     Ok(())
 }
 
@@ -428,6 +477,39 @@ mod tests {
         assert!(!ajuste(&cfg, "graphics.upscaler_mode").nota.is_empty());
         cambiar(&mut cfg, "graphics.fg_multiplier", "2x").unwrap();
         assert!(!ajuste(&cfg, "graphics.fg_multiplier").nota.is_empty());
+    }
+
+    #[test]
+    fn las_claves_de_la_1_2_0_tienen_texto_y_sitio() {
+        for id in [
+            "graphics.screen_res_textures", "graphics.near_shadows", "graphics.tree_distance", "graphics.tree_fade",
+            "graphics.rt_quality", "graphics.path_tracing", "display.menu_fps_limit", "diag.gpu_crash_details", "diag.safe_mode",
+        ] {
+            assert!(textos::de(id).is_some_and(|t| !t.nombre.is_empty() && !t.leyenda.is_empty()), "{id}");
+            assert_ne!(secciones::lugar(id).2, "Otros", "{id}");
+        }
+    }
+
+    #[test]
+    fn luz_rebotada_ultra_enciende_y_apaga_las_dos_cosas() {
+        let gi = "raw_block.global_illumination_quality";
+        let extra = |cfg: &LmbConfig| cfg.document().get("graphics", "rt_gi_ultra").and_then(LmbValue::scalar_text);
+        let mut cfg = LmbConfig::default();
+        cambiar(&mut cfg, gi, "ultra").unwrap();
+        assert_eq!(extra(&cfg).as_deref(), Some("true"));
+        cambiar(&mut cfg, gi, "high").unwrap();
+        assert_eq!(extra(&cfg).as_deref(), Some("false"));
+        assert_eq!(ajuste(&cfg, gi).valor, "high");
+        assert!(!lista(&cfg).iter().any(|a| a.id == "graphics.rt_gi_ultra"));
+        let cfg = LmbConfig::parse("[graphics]\nrt_gi_ultra = true\n").unwrap();
+        assert_eq!(ajuste(&cfg, gi).valor, "ultra");
+    }
+
+    #[test]
+    fn un_escalon_de_rayos_bloquea_los_ajustes_sueltos() {
+        assert!(lo_decide_el_escalon("ultra", "graphics.reflection_quality"));
+        assert!(!lo_decide_el_escalon("custom", "graphics.reflection_quality"));
+        assert!(!lo_decide_el_escalon("ultra", "graphics.upscaler"));
     }
 
     #[test]

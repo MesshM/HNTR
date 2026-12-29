@@ -17,7 +17,7 @@ pub static SECCIONES: &[(&str, &str, &[&str])] = &[
     ("escalado", "Generación de fotogramas", &["graphics.fg_backend", "graphics.fg_multiplier", "graphics.fg_camera", "graphics.ui_half"]),
     ("rayos", "Iluminación", &["raw_block.lighting_quality", "raw_block.global_illumination_quality", "graphics.reflection_quality"]),
     ("rayos", "Trazado de rayos", &["graphics.rt_quality", "raw_block.rt_directional_shadows", "raw_block.rt_local_shadows", "raw_block.bvh_quality", "graphics.rt_ultra"]),
-    ("rayos", "Experimental", &["graphics.ray_regeneration", "graphics.path_tracing", "graphics.rt_gi_ultra", "graphics.standalone_rtao", "graphics.rt_distant_full"]),
+    ("rayos", "Experimental", &["graphics.ray_regeneration", "graphics.standalone_rtao", "graphics.rt_distant_full"]),
     ("latencia", "Respuesta", &["graphics.anti_lag_2", "graphics.latency_mode", "graphics.frame_warp_with_fg"]),
     ("interfaz", "Contador de FPS", &["ui.perf_overlay", "ui.panel_corner"]),
     ("interfaz", "Menú y avisos", &["ui.overlay_style", "ui.pad_chord", "ui.boot_hint", "ui.shader_toast", "ui.reduce_motion", "achievements.enabled"]),

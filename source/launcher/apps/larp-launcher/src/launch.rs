@@ -1010,6 +1010,21 @@ pub fn play_with_options(
     profile: Option<&str>,
     force_v3: bool,
 ) -> Result<i32> {
+    play_inner(root, facts, profile, force_v3, &[])
+}
+
+/// Como [`play`], con variables para esta partida y ninguna más.
+pub fn play_with_vars(root: &Path, facts: Option<&str>, extra: &[(&str, &str)]) -> Result<i32> {
+    play_inner(root, facts, None, false, extra)
+}
+
+fn play_inner(
+    root: &Path,
+    facts: Option<&str>,
+    profile: Option<&str>,
+    force_v3: bool,
+    extra: &[(&str, &str)],
+) -> Result<i32> {
     let _textures = if discover::launch_target(root) == LaunchTarget::NativeDirect {
         Some(
             native_setup::texture_bake_lock(&resolved_root(root)?)
@@ -1047,6 +1062,8 @@ pub fn play_with_options(
         #[cfg(windows)]
         _mutex,
     } = plan;
+    let mut vars = vars;
+    vars.extend(extra.iter().map(|&(key, value)| (key.to_owned(), value.to_owned())));
     let root = base.as_path();
     let _slot = claim_cache_slot(root, slot)?;
 
