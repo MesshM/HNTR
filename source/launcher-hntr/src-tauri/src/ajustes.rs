@@ -60,9 +60,6 @@ fn multiplicadores(generador: &str) -> &'static [&'static str] {
     }
 }
 
-/// El trazado de rayos solo ofrece los filtros que no dejan los reflejos sin limpiar.
-const FILTROS_RT: [&str; 3] = ["off", "crisp", "max"];
-
 /// Con un escalón de «Calidad del trazado de rayos» el motor pone estos por su cuenta.
 const CON_ESCALON: [&str; 7] = [
     "raw_block.global_illumination_quality",
@@ -180,7 +177,8 @@ fn ajustar(a: &mut Ajuste, doc: &larp_settings_core::toml::LmbDoc) {
         "global_illumination_quality" if guardado("rt_gi_ultra").and_then(|v| parse_tolerant_bool(&v)) == Some(true) => {
             a.valor = "ultra".into();
         }
-        "rt_ultra" => a.opciones = FILTROS_RT.map(String::from).to_vec(),
+        // Los valores de antes se usan como `crisp`; en el archivo se quedan como están.
+        "rt_ultra" if ["raw", "rr", "auto"].contains(&a.valor.as_str()) => a.valor = "crisp".into(),
         "fg_multiplier" => {
             let generador = guardado("fg_backend").unwrap_or_else(|| "auto".into());
             a.opciones = multiplicadores(&generador).iter().map(|v| v.to_string()).collect();
@@ -212,6 +210,9 @@ fn nota(id: &str, valor: &str, de: &HashMap<String, String>) -> &'static str {
         }
         "graphics.fg_multiplier" if v("graphics.fg_backend") != "mvfg" && !["off", "2x"].contains(&valor) => {
             "Con este generador se queda en ×2."
+        }
+        "graphics.fg_multiplier" if valor == "3x" && si("display.vsync") => {
+            "Con sincronía vertical en un monitor de 60 Hz o menos se queda en ×2."
         }
         "graphics.fg_camera" if !genera => "Solo cuenta con la generación activada.",
         "graphics.standalone_rtao" if !["fsr", "xess"].contains(&v("graphics.upscaler")) => "Necesita FSR o XeSS.",
@@ -266,7 +267,7 @@ pub fn lista(cfg: &LmbConfig) -> Vec<Ajuste> {
         a.nota = nota(&a.id, &a.valor, &valores);
         a.bloqueado = lo_decide_el_escalon(escalon, &a.id);
         if a.bloqueado {
-            a.nota = "Lo decide «Calidad del trazado de rayos». Ponla en «Personalizada» para cambiarlo.";
+            a.nota = "Lo decide «Calidad del trazado de rayos»: el valor de aquí no se usa. Ponla en «Personalizada» para cambiarlo.";
         }
     }
     lista.sort_by_cached_key(|a| secciones::lugar(&a.id).0);
@@ -412,7 +413,7 @@ mod tests {
         let texto = "[graphics]\nfg_multiplier = \"4x\"\nrt_ultra = \"rr\"\nsun_shadow_sharpness = \"200\"\n";
         let mut cfg = LmbConfig::parse(texto).unwrap();
         assert_eq!(ajuste(&cfg, "graphics.fg_multiplier").valor, "4x");
-        assert_eq!(ajuste(&cfg, "graphics.rt_ultra").valor, "rr");
+        assert_eq!(ajuste(&cfg, "graphics.rt_ultra").valor, "crisp");
         // Cambiar otra cosa no lo toca.
         cambiar(&mut cfg, "display.vsync", "on").unwrap();
         let cfg = LmbConfig::parse(&cfg.serialize()).unwrap();
@@ -480,17 +481,6 @@ mod tests {
     }
 
     #[test]
-    fn las_claves_de_la_1_2_0_tienen_texto_y_sitio() {
-        for id in [
-            "graphics.screen_res_textures", "graphics.near_shadows", "graphics.tree_distance", "graphics.tree_fade",
-            "graphics.rt_quality", "graphics.path_tracing", "display.menu_fps_limit", "diag.gpu_crash_details", "diag.safe_mode",
-        ] {
-            assert!(textos::de(id).is_some_and(|t| !t.nombre.is_empty() && !t.leyenda.is_empty()), "{id}");
-            assert_ne!(secciones::lugar(id).2, "Otros", "{id}");
-        }
-    }
-
-    #[test]
     fn luz_rebotada_ultra_enciende_y_apaga_las_dos_cosas() {
         let gi = "raw_block.global_illumination_quality";
         let extra = |cfg: &LmbConfig| cfg.document().get("graphics", "rt_gi_ultra").and_then(LmbValue::scalar_text);
@@ -506,10 +496,54 @@ mod tests {
     }
 
     #[test]
-    fn un_escalon_de_rayos_bloquea_los_ajustes_sueltos() {
-        assert!(lo_decide_el_escalon("ultra", "graphics.reflection_quality"));
-        assert!(!lo_decide_el_escalon("custom", "graphics.reflection_quality"));
-        assert!(!lo_decide_el_escalon("ultra", "graphics.upscaler"));
+    fn toda_clave_de_las_secciones_existe_en_el_registro_del_lanzador() {
+        // Sin excepciones: lo que el registro no conoce no saldría, y en silencio.
+        let conocidas: std::collections::HashSet<String> = REGISTRY
+            .iter()
+            .map(|d| format!("{}.{}", d.section, d.key))
+            .chain(RAW_BLOCK_REGISTRY.iter().map(|d| format!("{BLOQUE}.{}", d.key)))
+            .collect();
+        let faltan: Vec<_> = secciones::SECCIONES.iter().flat_map(|s| s.2).filter(|id| !conocidas.contains(**id)).collect();
+        assert!(faltan.is_empty(), "{faltan:?}");
+    }
+
+    #[test]
+    fn las_opciones_de_la_1_2_0_se_ven() {
+        let ids: Vec<_> = lista(&LmbConfig::default()).into_iter().map(|a| a.id).collect();
+        for id in [
+            "graphics.screen_res_textures", "graphics.near_shadows", "graphics.tree_distance",
+            "graphics.rt_quality", "display.menu_fps_limit", "diag.gpu_crash_details", "diag.safe_mode",
+        ] {
+            assert!(ids.iter().any(|x| x == id), "{id}");
+        }
+    }
+
+    #[test]
+    fn un_escalon_de_rayos_bloquea_los_ajustes_que_manda() {
+        let mandados = [
+            "raw_block.global_illumination_quality", "graphics.reflection_quality", "raw_block.bvh_quality",
+            "raw_block.rt_directional_shadows", "raw_block.rt_local_shadows", "graphics.rt_ultra",
+        ];
+        let mut cfg = LmbConfig::default();
+        for (escalon, bloqueado) in [("custom", false), ("performance", true), ("ultra", true)] {
+            cambiar(&mut cfg, "graphics.rt_quality", escalon).unwrap();
+            for id in mandados {
+                assert_eq!(ajuste(&cfg, id).bloqueado, bloqueado, "{escalon} {id}");
+            }
+            assert!(!ajuste(&cfg, "graphics.upscaler").bloqueado);
+        }
+    }
+
+    #[test]
+    fn el_diagnostico_sobrevive_a_un_cambio_hecho_por_fuera() {
+        let antes = LmbConfig::default();
+        let mut mio = antes.clone();
+        cambiar(&mut mio, "diag.gpu_crash_details", "on").unwrap();
+        let mut disco = antes.clone();
+        cambiar(&mut disco, "display.vsync", "on").unwrap();
+        mio.rebase_document(&antes, &disco);
+        assert_eq!(ajuste(&mio, "diag.gpu_crash_details").valor, "on");
+        assert_eq!(ajuste(&mio, "display.vsync").valor, "on");
     }
 
     #[test]

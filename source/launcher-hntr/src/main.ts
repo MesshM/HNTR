@@ -161,7 +161,8 @@ const ver = (id: string) => { const a = valor(id); return a ? opcion(a.clave, a.
 /** Lo que de verdad hará el juego: FSR y XeSS recortan un ×3 guardado a ×2. */
 function generacion(): string {
   const generador = valor('graphics.fg_backend'), m = valor('graphics.fg_multiplier')
-  if (!m || m.valor === 'off' || generador?.valor === 'off') return 'No'
+  // Sin escalado el motor no genera fotogramas.
+  if (!m || m.valor === 'off' || generador?.valor === 'off' || valor('graphics.upscaler')?.valor === 'off') return 'No'
   const real = generador?.valor === 'mvfg' || m.opciones.includes(m.valor) ? m.valor : '2x'
   return opcion('fg_multiplier', real)
 }
@@ -226,7 +227,7 @@ function tarjetas(a: Ajuste): string {
   const bloqueo = ocupado() ? ' disabled' : ''
   return `<h2 class="bloque">Preajuste</h2><div class="preajustes">${preajustes.filter(([v]) => a.opciones.includes(v)).map(([v, t, d]) =>
     `<button type="button" class="preajuste" id="pre-${v}" data-preajuste="${v}" aria-pressed="${a.valor === v}"${bloqueo}><b>${t}</b><span>${d}</span></button>`).join('')}</div>
-    <p class="setting-desc">${esc(a.leyenda)}${a.valor === 'custom' ? ' Ahora: personalizado.' : ''}</p>`
+    <p class="setting-desc">${esc(a.leyenda)}</p>`
 }
 
 /** Las filas de una sección, apartado por apartado. */

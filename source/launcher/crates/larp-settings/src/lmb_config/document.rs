@@ -22,6 +22,7 @@ const SECTIONS: &[&str] = &[
     "achievements",
     "overrides",
     "raw_block",
+    "diag",
 ];
 
 fn remove_override_spellings(doc: &mut LmbDoc, section: &str, key: &str) {

@@ -54,7 +54,6 @@ textos! {
     "graphics.aniso_16" => "Suelos y paredes nítidos", "16×", "Las texturas se mantienen claras también vistas de lado.";
     "graphics.view_distance" => "Distancia de dibujado", "Horizonte", "Retrasa el cambio a modelos simples. Más distancia: menos saltos a la vista y más carga para el equipo.";
     "graphics.tree_distance" => "Distancia de árboles", "Vegetación", "Los árboles mantienen su modelo detallado hasta más lejos y cambian menos a la vista. Pide más a la gráfica.";
-    "graphics.tree_fade" => "Fundido de árboles", "Vegetación", "Alarga la transición entre el modelo detallado y el simple para que parpadee menos. En pruebas.";
     "graphics.tree_tessellation" => "Relieve de árboles", "Detalle", "Troncos y ramas con más volumen.";
     "graphics.directional_shadow_quality" => "Sombras del sol", "Calidad", "Más definición en las sombras al aire libre.";
     "graphics.near_shadows" => "Sombras cercanas", "Definición", "«Alta» afina las sombras junto al personaje y amplía la zona nítida. Usa más memoria de vídeo.";
@@ -89,11 +88,9 @@ textos! {
     "raw_block.rt_directional_shadows" => "Sombras del sol con rayos", "Trazado", "Calcula las sombras del sol con trazado de rayos.";
     "raw_block.rt_local_shadows" => "Sombras de luces con rayos", "Trazado", "Calcula las sombras de farolas y focos con trazado de rayos.";
     "raw_block.bvh_quality" => "Detalle de la escena para rayos", "Avanzado", "Cuánta geometría ven los rayos.";
-    "graphics.rt_quality" => "Calidad del trazado de rayos", "Trazado", "Un solo mando para la luz y los reflejos calculados con rayos. «Rendimiento» es lo más ligero; «Personalizada» respeta tus ajustes sueltos.", "Medido en una sola pasada: «Ultra» quita cerca de un 15 % de FPS y «Equilibrado» casi nada. «Calidad» no está medida.";
+    "graphics.rt_quality" => "Calidad del trazado de rayos", "Trazado", "Un solo mando para la luz y los reflejos calculados con rayos. «Rendimiento» es lo más ligero; «Personalizada» respeta tus ajustes sueltos.", "«Equilibrado» casi no cambió los FPS en una pasada. «Calidad» y «Ultra» están sin medir tal como quedan.";
     "graphics.rt_ultra" => "Limpieza de reflejos", "Imagen", "«Nítido» y «Máximo» reducen el ruido y la estela de los reflejos con rayos.";
     "graphics.ray_regeneration" => "Reflejos con IA", "AMD", "La IA de AMD (FSR Ray Regeneration) limpia los reflejos. Algún cristal puede verse mal. Necesita una RX 9000 y la DLL de AMD.", "Medido en ciudad: de 42 a 34 FPS reales.";
-    "graphics.standalone_rtao" => "Sombra de contacto con rayos", "Experimental", "Oscurece rincones y bajos de los coches. Funciona con FSR o XeSS.";
-    "graphics.rt_distant_full" => "Sombras lejanas completas", "Experimental", "Calcula con rayos cada píxel de las sombras lejanas. Pide más a la gráfica.";
 
     // Latencia
     "graphics.anti_lag_2" => "AMD Anti-Lag 2", "Respuesta", "Reduce el retraso entre el mando y la pantalla. Solo en gráficas AMD.", "Cuesta cerca de un 1 % de FPS; la mejora de retraso no se ha medido.";
