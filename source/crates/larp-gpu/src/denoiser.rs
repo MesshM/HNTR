@@ -486,6 +486,9 @@ pub(crate) struct Denoiser {
     textures: Textures,
     running: Mutex<Running>,
     side: f32,
+    /// Let go only after [`Drop::drop`] has destroyed the context: with no
+    /// share of it left, the runtime has nothing of this one.
+    there: Arc<()>,
 }
 // SAFETY: D3D12 objects are free-threaded; the runtime's handle is under its lock.
 unsafe impl Send for Denoiser {}
@@ -678,6 +681,7 @@ impl Denoiser {
             textures,
             running: Mutex::new(Running { context, frame: 0, last: None, _made_from: made_from }),
             side: RIGHT_HANDED,
+            there: Arc::new(()),
         };
         denoiser.set(DISOCCLUSION_THRESHOLD, SAME_SURFACE)?;
         Ok(denoiser)
@@ -853,6 +857,21 @@ pub(crate) fn warm(size: [u32; 2]) {
     let _ = made_for(size);
 }
 
+/// How long a new denoiser waits for the one before it to go.
+const MOST_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Waits until what `there` was a share of is destroyed, `most` at most.
+fn gone(there: &std::sync::Weak<()>, most: std::time::Duration) -> bool {
+    let started = std::time::Instant::now();
+    while there.strong_count() > 0 {
+        if started.elapsed() >= most {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    true
+}
+
 /// The denoiser for `size`; while none is made one is being made aside, and the title denoises.
 fn made_for(size: [u32; 2]) -> Option<Arc<Denoiser>> {
     if !denoising() || ffx::device_removed() {
@@ -865,10 +884,20 @@ fn made_for(size: [u32; 2]) -> Option<Arc<Denoiser>> {
         _ => {}
     }
     let device = crate::host::host()?.device.clone();
+    let mut before = None;
     if let Making::Made(old) = std::mem::replace(&mut *making, Making::Being) {
+        before = Some(Arc::downgrade(&old.there));
         crate::host::retire(old);
     }
     let spawned = std::thread::Builder::new().name("larp-ray-regeneration".into()).spawn(move || {
+        // The old one is destroyed on the thread that sees its last list
+        // finish. Not while this one is made: two calls into the runtime at
+        // once are not promised to be safe, and the card would hold both.
+        if let Some(there) = before
+            && !gone(&there, MOST_WAIT)
+        {
+            tracing::warn!("ray regeneration: the denoiser of the earlier size is still in use; the new one is made beside it");
+        }
         // The resolve before it and the history's clearing are made here too.
         crate::rrdecode::frontdoor::prewarm_pipelines(&device);
         let made = if crate::rrdecode::frontdoor::pipelines_made() {

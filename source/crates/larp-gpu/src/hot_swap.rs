@@ -548,6 +548,8 @@ fn apply_request(req: &HotSwapRequest) -> u64 {
     if let Some(scale) = req.upscaler_scale {
         upscaling::ask_scale(f64::from(scale));
     }
+    // A request is whole: nothing else is to come.
+    upscaling::take_at_once();
     if let Some(fg) = req.fg {
         crate::framegen::ask(fg);
     }

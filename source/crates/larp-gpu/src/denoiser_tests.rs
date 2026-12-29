@@ -403,3 +403,17 @@ fn amd_s_debug_view_on_the_card() {
         std::fs::write(std::path::Path::new(&out).join(format!("{name}.raw")), texels).unwrap();
     }
 }
+
+#[test]
+fn a_new_denoiser_waits_for_the_one_before_it_and_not_forever() {
+    use std::time::Duration;
+    let there = Arc::new(());
+    let seen = Arc::downgrade(&there);
+    assert!(!gone(&seen, Duration::from_millis(5)));
+    let holder = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        drop(there);
+    });
+    assert!(gone(&seen, Duration::from_secs(10)));
+    holder.join().unwrap();
+}

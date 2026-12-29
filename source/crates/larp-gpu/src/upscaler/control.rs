@@ -32,7 +32,7 @@ mod wanted_tests {
         crate::cardmem::isolated_gpu_test_env(
             concat!(module_path!(), "::a_run_started_with_the_upscaler_off_answers_nothing_until_one_is_picked"),
             None,
-            &[("LARP_UPSCALER", Some("off"))],
+            &[("LARP_UPSCALER", Some("off")), ("LARP_UPSCALER_SETTLE_MS", Some("0"))],
             || {
                 let request = Box::leak(Box::new(0u8));
                 super::reset_hooked(std::ptr::from_mut(request) as usize);
@@ -291,12 +291,77 @@ pub(crate) fn asked_for() -> u64 {
     u64::from(scale) | u64::from(upscaler) << UPSCALER_SHIFT
 }
 
+/// When the settings last changed what is asked ([`crate::host::now_us`],
+/// never 0); 0: nothing to wait for.
+static CHANGED_AT: AtomicU64 = AtomicU64::new(0);
+
+/// How long a change waits for another before it asks for the title's frame
+/// reset, in microseconds (`LARP_UPSCALER_SETTLE_MS`, 1000; `0` asks at
+/// once). Each reset makes the upscaler, Ray Regeneration's denoiser and
+/// frame generation again: going through three qualities to the fourth made
+/// them three times for nothing.
+fn settle_us() -> u64 {
+    static SETTLE: OnceLock<u64> = OnceLock::new();
+    *SETTLE.get_or_init(|| parse_settle(std::env::var("LARP_UPSCALER_SETTLE_MS").ok().as_deref()))
+}
+
+fn parse_settle(raw: Option<&str>) -> u64 {
+    raw.and_then(|ms| ms.trim().parse::<u64>().ok()).filter(|ms| *ms <= 10_000).unwrap_or(1_000) * 1_000
+}
+
+/// Whether a change made at `changed` has had no other for `settle`.
+fn settled(changed: u64, now: u64, settle: u64) -> bool {
+    changed == 0 || now.saturating_sub(changed) >= settle
+}
+
+fn note_change(changed: bool) {
+    if changed {
+        CHANGED_AT.store(crate::host::now_us().max(1), Relaxed);
+    }
+}
+
+/// What is asked now is not waited for ([`settle_us`]).
+pub(crate) fn take_at_once() {
+    CHANGED_AT.store(0, Relaxed);
+}
+
+#[cfg(test)]
+mod settle_tests {
+    use super::{parse_settle, settled};
+
+    #[test]
+    fn changes_in_a_row_ask_for_one_reset_a_second_after_the_last() {
+        const SETTLE: u64 = 1_000_000;
+        // Four picks, 300 ms apart, and a render thread that looks every 25 ms.
+        let picks = [1, 300_001, 600_001, 900_001];
+        let resets: Vec<u64> = (0..120u64)
+            .map(|frame| frame * 25_000)
+            .filter(|&now| {
+                let last = picks.iter().rev().find(|&&at| at <= now).copied().unwrap_or(1);
+                settled(last, now, SETTLE)
+            })
+            .collect();
+        assert_eq!(resets.first(), Some(&1_925_000));
+        assert!(settled(0, 0, SETTLE), "the start waits for nothing");
+        assert!(settled(5, 5, 0), "0 asks at once");
+    }
+
+    #[test]
+    fn the_wait_is_a_second_unless_told_otherwise() {
+        for raw in [None, Some(""), Some("soon"), Some("60000")] {
+            assert_eq!(parse_settle(raw), 1_000_000, "{raw:?}");
+        }
+        assert_eq!(parse_settle(Some("0")), 0);
+        assert_eq!(parse_settle(Some(" 250 ")), 250_000);
+    }
+}
+
 /// Asks for an upscaler: [`OWN`], [`FSR`], [`DITTO`] or [`XESS`]; `None` (or any other
 /// number) for the default. From any thread, taken at the title's frame
 /// reset (module comment).
 pub fn ask_upscaler(which: Option<u32>) {
     let which = which.filter(|w| matches!(*w, OWN | FSR | DITTO | XESS)).unwrap_or(DEFAULT);
-    ASKED_UPSCALER.store(which, Relaxed);
+    note_change(ASKED_UPSCALER.swap(which, Relaxed) != which);
 }
 
 static PT_RESET_PENDING: AtomicBool = AtomicBool::new(false);
@@ -318,7 +383,7 @@ pub fn missing(upscaler: u32, why: &str) {
 /// reset.
 pub fn ask_scale(scale: f64) {
     let bits = (scale as f32).to_bits();
-    ASKED_SCALE.store(bits, Relaxed);
+    note_change(ASKED_SCALE.swap(bits, Relaxed) != bits);
 }
 
 /// The effective render scale, including the lighting cap.
@@ -505,14 +570,19 @@ pub(crate) fn taken() -> u64 {
 /// what the title was answered with, its request for the frame reset is
 /// raised, here and on this thread so that the frame's end finds it at its
 /// first test (module comment), and at every frame until the reset has
-/// taken it.
+/// taken it. Changes in a row are waited out first ([`settle_us`]).
 pub fn render_frame_begins(token: u64) {
     crate::rr_sun::frame_posted(token);
     let request = RESET_REQUEST.load(Relaxed);
     let taken = TAKEN.load(Relaxed);
     let boot_pending = BOOT_RESET_PENDING.load(Relaxed);
     let pt_pending = PT_RESET_PENDING.load(Ordering::Acquire);
-    if request != 0 && ((taken != NOT_TAKEN && taken != asked_for()) || boot_pending || pt_pending) {
+    let changed = || {
+        taken != NOT_TAKEN
+            && taken != asked_for()
+            && settled(CHANGED_AT.load(Relaxed), crate::host::now_us(), settle_us())
+    };
+    if request != 0 && (boot_pending || pt_pending || changed()) {
         // SAFETY: the title's global in its mapped image, a byte its own
         // code sets to 1 (`frame_reset_request`) and reads on its update
         // and render threads.
@@ -1047,7 +1117,7 @@ mod tests {
         crate::cardmem::isolated_gpu_test_env(
             concat!(module_path!(), "::toggling_frame_generation_with_the_upscaler_off_resets_the_frame_into_dlaa_and_back"),
             None,
-            &[("LARP_UPSCALER", Some("off")), ("LARP_FRAME_GENERATION", None), ("LARP_XESS_FG", None)],
+            &[("LARP_UPSCALER", Some("off")), ("LARP_FRAME_GENERATION", None), ("LARP_XESS_FG", None), ("LARP_UPSCALER_SETTLE_MS", Some("0"))],
             || {
                 let request = Box::leak(Box::new(0u8));
                 super::reset_hooked(std::ptr::from_mut(request) as usize);
