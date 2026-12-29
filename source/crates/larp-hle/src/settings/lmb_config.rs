@@ -2008,6 +2008,9 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     if let Some(bg_fps) = doc.get_i64("display", "background_fps").filter(|fps| *fps >= 0) {
         push(larp_gpu::frame::UNFOCUSED_FPS_VAR, bg_fps.to_string());
     }
+    if let Some(menu_fps) = doc.get_i64("display", "menu_fps_limit").filter(|fps| (1..=1000).contains(fps)) {
+        push(larp_gpu::frame::MENU_FPS_VAR, menu_fps.to_string());
+    }
     if let Some(stretch) = doc.get_bool("display", "stretch") {
         if stretch {
             push("LARP_STRETCH", "1".to_owned());
@@ -2689,6 +2692,18 @@ vignette = true
         };
         assert!(asked("[graphics]\nray_regeneration = true\n") && asked("[graphics]\nray_regeneration = \"on\"\n"));
         assert!(!asked("") && !asked("[graphics]\nray_regeneration = false\n"));
+    }
+
+    #[test]
+    fn startup_plan_caps_the_menus_only_when_a_rate_is_saved() {
+        let asked = |text: &str| {
+            let plan = build_startup_plan(&LmbDocument::parse(text), false);
+            plan.menu_vars.iter().find(|(key, _)| *key == "LARP_MENU_FPS").map(|(_, value)| value.clone())
+        };
+        assert_eq!(asked("[display]\nmenu_fps_limit = 60\n").as_deref(), Some("60"));
+        for off in ["", "[display]\nmenu_fps_limit = 0\n", "[display]\nmenu_fps_limit = -5\n"] {
+            assert_eq!(asked(off), None, "{off:?}");
+        }
     }
 
     #[test]

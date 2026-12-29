@@ -97,6 +97,8 @@ static PREWARM_LIVE: AtomicBool = AtomicBool::new(false);
 static PREWARM_MISSES: AtomicU64 = AtomicU64::new(0);
 static PREWARM_PRESENTED: AtomicU64 = AtomicU64::new(0);
 static LOADING_SCREEN: AtomicBool = AtomicBool::new(true);
+/// The title shows its pause menu, or the map in it.
+static PAUSE_MENU: AtomicBool = AtomicBool::new(false);
 
 // Isolate the counters written by Present from the input-poll flags.
 #[repr(align(64))]
@@ -218,7 +220,12 @@ pub(crate) fn prewarm_counts() -> (bool, u32, u32) {
 
 pub fn note_screen(pause: GamePauseState) {
     LOADING_SCREEN.store(matches!(pause, GamePauseState::Loading | GamePauseState::Frontend), Relaxed);
+    PAUSE_MENU.store(pause == GamePauseState::NativePauseMenu, Relaxed);
     crate::qa_remote::set_pause_state(pause);
+}
+
+pub(crate) fn on_pause_menu() -> bool {
+    PAUSE_MENU.load(Relaxed)
 }
 
 pub(crate) fn on_loading_screen() -> bool {
