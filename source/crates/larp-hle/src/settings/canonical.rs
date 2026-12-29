@@ -1,4 +1,5 @@
 use larp_settings_core::registry::{Kind, RAW_BLOCK_REGISTRY, REGISTRY};
+use larp_settings_core::rt_quality;
 use larp_settings_core::toml::{self as core, LmbDoc, migrate_in_place};
 
 use super::lmb_config::{LmbDocument, LmbValue, game_setting_location};
@@ -33,7 +34,7 @@ enum Group {
 pub(super) fn load(text: &str) -> LmbDocument {
     let mut base = LmbDoc::parse(text);
     migrate_in_place(&mut base);
-    let filled = with_registry_defaults(&base);
+    let filled = with_registry_defaults(&rt_quality::effective(&base));
     let mut view = LmbDocument::parse(&filled.to_toml());
     add_engine_keys(&filled, &mut view);
     let mut doc = view.clone();
@@ -64,6 +65,7 @@ fn with_registry_defaults(base: &LmbDoc) -> LmbDoc {
 }
 
 pub(super) fn save(doc: &LmbDocument) -> String {
+    let loaded = doc.canonical().is_some();
     let (mut base, view) = match doc.canonical() {
         Some(canonical) => (canonical.base.clone(), canonical.view.clone()),
         None => (LmbDoc::new(), LmbDocument::new()),
@@ -72,10 +74,19 @@ pub(super) fn save(doc: &LmbDocument) -> String {
     for (section, key, value) in doc.changed_since(&view) {
         match group_of(&section, &key) {
             Some(group) => {
-                if !groups.contains(&group) {
+                if loaded
+                    && let Group::Game(game) = group
+                    && let Some((section, canonical)) = game_source(game)
+                    && rt_quality::OWNED.contains(&(section, canonical))
+                {
+                    let value = doc.get(GAME, game).map(to_core);
+                    rt_quality::set(&mut base, section, canonical, value);
+                    base.remove(GAME, game);
+                } else if !groups.contains(&group) {
                     groups.push(group);
                 }
             }
+            None if loaded => rt_quality::set(&mut base, &section, &key, value.as_ref().map(to_core)),
             None => put(&mut base, &section, &key, value.as_ref()),
         }
     }
@@ -291,6 +302,29 @@ jump = { key = "space", hold = false }
         let saved = save(&load(CANONICAL));
         assert_eq!(LmbDoc::parse(&saved), LmbDoc::parse(&LmbDoc::parse(CANONICAL).to_toml()));
         assert!(saved.contains("jump = {"), "{saved}");
+    }
+
+    #[test]
+    fn a_ray_tracing_tier_reaches_the_engine_and_never_the_file() {
+        const SAVED: &str = "[graphics]\nrt_quality = \"ultra\"\nreflection_quality = \"low\"\n\n[raw_block]\nglobal_illumination_quality = \"medium\"\n";
+        let mut view = load(SAVED);
+        assert_eq!(view.get_str(GAME, "reflection_quality").as_deref(), Some("ultra"));
+        assert_eq!(view.get_str(GAME, "global_illumination_quality").as_deref(), Some("ultra"));
+        assert_eq!(view.get_str(GRAPHICS, "rt_ultra").as_deref(), Some("crisp"));
+        assert_eq!(view.get_bool(GRAPHICS, "rt_gi_ultra"), Some(true));
+        assert_eq!(LmbDoc::parse(&save(&view)), LmbDoc::parse(SAVED));
+
+        set_game_setting(&mut view, "motion_blur", "on");
+        let saved = LmbDoc::parse(&save(&view));
+        assert_eq!(text(&saved, GRAPHICS, "rt_quality").as_deref(), Some("ultra"));
+        assert_eq!(text(&saved, GRAPHICS, "reflection_quality").as_deref(), Some("low"));
+
+        set_game_setting(&mut view, "reflection_quality", "medium");
+        let saved = LmbDoc::parse(&save(&view));
+        assert_eq!(text(&saved, GRAPHICS, "rt_quality").as_deref(), Some("custom"));
+        assert_eq!(text(&saved, GRAPHICS, "reflection_quality").as_deref(), Some("medium"));
+        assert_eq!(text(&saved, "raw_block", "global_illumination_quality").as_deref(), Some("ultra"), "the rest of the tier stays");
+        assert_eq!(saved.section(GAME).count(), 0);
     }
 
     #[test]

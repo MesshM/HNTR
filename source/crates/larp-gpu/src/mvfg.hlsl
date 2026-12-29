@@ -36,6 +36,8 @@ cbuffer Constants : register(b0)
 #define F_NOCORE 64u
 #define F_NOBOTH 128u
 #define F_MVFLIP 256u  // the title's vectors point the other way
+#define F_HIDDEN 512u  // off by default: what neither frame shows comes from the frame that is farther there
+#define F_NEARER 1024u // off by default: what both frames show comes from the one nearer in time alone
 #define F_NOFRINGE 0x80000000u
 
 Texture2D<float4> frameA : register(t0);
@@ -419,8 +421,18 @@ bool near_edge(bool inA_, int2 q, float zP)
     const float shA = visA ? (1.0 - t) * softA * max(fA, 0.02) : 0.0;
     const float shB = visB ? t * max(fB, 0.02) : 0.0;
     // neither usable: if only one of the two samples is inside the frame, take that one
-    const float wNone = inA != inB ? (inA ? 1.0 : 0.0) : 1.0 - t;
-    const float wA = (shA + shB) > 0.0 ? shA / (shA + shB) : wNone;
+    float wNone = inA != inB ? (inA ? 1.0 : 0.0) : 1.0 - t;
+    // Both inside: one of them shows whatever covers the place, and the blend is a see-through second copy of it
+    // beside itself. The farther of the two is not the cover (ps5-mvfg v0.9's rule).
+    if ((flags & F_HIDDEN) != 0u && inA && inB)
+        wNone = rzA(int2(qA / scA)) <= rzB(int2(qB / sc)) ? 1.0 : 0.0;
+    float wA = (shA + shB) > 0.0 ? shA / (shA + shB) : wNone;
+    // Both show it: where their samples differ (shading the vectors do not describe, a surface that grows) the blend
+    // is a double image and loses detail, so the nearer in time alone (ps5-mvfg v0.9's rule); blended still where a
+    // sample fades out at the frame's edge, or A's own motion disagrees.
+    const bool nearer = (flags & F_NEARER) != 0u && visA && visB;
+    if (nearer)
+        wA = lerp(wA, t < 0.5 ? 1.0 : 0.0, min(min(fA, fB), softA));
     float4 o = cA * wA + cB * (1.0 - wA);
     const float4 a0 = fetch(frameA, p), b0 = fetch(frameB, p);
     const float3 dd = abs(a0.rgb - b0.rgb);
@@ -433,7 +445,7 @@ bool near_edge(bool inA_, int2 q, float zP)
     {
         bool want = false;
         float kdis = 1.0;
-        if (visA && visB && wA > 0.05 && wA < 0.95 && (flags & (F_NOCORE | F_NOBOTH)) == 0u)
+        if (visA && visB && (nearer || (wA > 0.05 && wA < 0.95)) && (flags & (F_NOCORE | F_NOBOTH)) == 0u)
         {
             const float3 dw3 = abs(cA.rgb - cB.rgb);
             kdis = saturate((max(dw3.r, max(dw3.g, dw3.b)) - 10.0) / 10.0);
@@ -464,7 +476,7 @@ bool near_edge(bool inA_, int2 q, float zP)
             const float3 d0 = abs(A0 - B0);
             const float kst = kdis * (1.0 - saturate((max(d0.r, max(d0.g, d0.b)) - 6.0) / 6.0));
             if (kst > 0.0 && (flags & F_NOCORE) == 0u)
-                o.rgb = lerp(o.rgb, a0.rgb * (1.0 - t) + b0.rgb * t, kst);
+                o.rgb = lerp(o.rgb, nearer ? (t < 0.5 ? a0.rgb : b0.rgb) : a0.rgb * (1.0 - t) + b0.rgb * t, kst);
             else if (kst > 0.0)
             {
                 const float3 Aw = lp5(frameA, qA), Bw = lp5(frameB, qB);

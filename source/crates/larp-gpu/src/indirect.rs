@@ -1548,6 +1548,7 @@ fn record_rect_jobs(
     #[cfg(feature = "diagnostics")]
     crate::copystat::add(crate::copystat::C::IndirectBounded, dispatches as u64);
 
+    list.note_ours(|| format!("rectangles of {} indirect draws, {dispatches} dispatches (ours)", inputs.len()));
     // SAFETY: open command list; live root signature, PSO, source/count/table/dst buffers.
     unsafe {
         let l = list.list();
@@ -1999,6 +2000,8 @@ fn clamp_into_at(
     // Loom C67B: clamp is a compute dispatch; flush_for_dispatch preserves
     // deferred graphics shading sync while ordering pending title barriers.
     crate::barriers::flush_for_dispatch(list);
+    let (kind, _, records) = spec;
+    list.note_ours(|| format!("bound of indirect kind {kind}, {records} record(s) (ours)"));
     let recorded = record_clamp_at(c, list.list(), (dst, at), budget, src, count, spec, how);
     if recorded {
         list.budget_charged();

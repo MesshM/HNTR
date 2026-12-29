@@ -197,7 +197,7 @@ fn menu_choices_with_probe(
             .map(|var| (*var).to_owned())
             .collect();
         claim_and_migrate(&lmb_path);
-        let doc = match larp_hle::settings::lmb_config::LmbDocument::load_file(&lmb_path) {
+        let mut doc = match larp_hle::settings::lmb_config::LmbDocument::load_file(&lmb_path) {
             Ok(d) => d,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 larp_hle::settings::lmb_config::LmbDocument::new()
@@ -207,6 +207,11 @@ fn menu_choices_with_probe(
                 larp_hle::settings::lmb_config::LmbDocument::new()
             }
         };
+        larp_hle::settings::lmb_config::ask_safe_mode(
+            &mut doc,
+            std::env::var(larp_hle::settings::lmb_config::SAFE_MODE_VAR).ok().as_deref(),
+        );
+        larp_hle::settings::boot::note_rt_quality(&doc.canonical_doc());
         let mut ach_cfg = larp_hle::settings::lmb_config::read_achievements_config(&doc);
         if larp_hle::achievements::apply_env_override(
             &mut ach_cfg,
@@ -220,6 +225,9 @@ fn menu_choices_with_probe(
         let mut plan = larp_hle::settings::lmb_config::build_startup_plan(&doc, bench && !enforce_pipeline);
         if clean_launch {
             plan.overrides.retain(|(var, _)| !crate::mods::clean_launch_owns(var));
+        }
+        if !plan.safe_mode.is_empty() {
+            println!("settings       stable mode: the settings below replace the saved ones for this run and are not saved");
         }
         // The launcher can already have exported an explicit override. Preserve
         // its ownership when the environment resolver correctly skips a duplicate.

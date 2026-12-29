@@ -528,19 +528,46 @@ fn set_loading_cap(loading: bool, configured_cap: impl FnOnce() -> Duration) {
     }
 }
 
+/// The variable that caps the frame rate in the title's pause menu and map.
+pub const MENU_FPS_VAR: &str = "LARP_MENU_FPS";
+
+/// Parses `LARP_MENU_FPS`: a rate in `1..=1000`, or no cap.
+fn parse_menu_cap(raw: Option<&str>) -> Duration {
+    match raw.and_then(|s| s.trim().parse::<u32>().ok()) {
+        Some(fps @ 1..=1000) => Duration::from_micros(fps_to_interval_us(fps)),
+        _ => Duration::ZERO,
+    }
+}
+
+/// The cap of the screen shown, of the loading screens' and the pause
+/// menu's (its map too). Play has none, and neither have cutscenes: the
+/// title tells them as play.
+fn screen_cap((loading, menu): (bool, bool), [loading_cap, menu_cap]: [Duration; 2]) -> Duration {
+    match (loading, menu) {
+        (true, _) => loading_cap,
+        (_, true) => menu_cap,
+        _ => Duration::ZERO,
+    }
+}
+
 fn follow_loading_screen() {
     // Frame tests drive the cap independently of the overlay's global state.
     if !cfg!(test) {
         use crate::overlay::ingame;
-        static CAP: OnceLock<Duration> = OnceLock::new();
-        set_loading_cap(ingame::on_loading_screen(), || {
-            *CAP.get_or_init(|| {
+        static CAPS: OnceLock<[Duration; 2]> = OnceLock::new();
+        let screen = (ingame::on_loading_screen(), ingame::on_pause_menu());
+        set_loading_cap(screen.0 || screen.1, || {
+            let caps = *CAPS.get_or_init(|| {
                 if ingame::bench_mode(std::env::vars()) {
-                    Duration::ZERO
-                } else {
-                    parse_loading_cap(std::env::var("LARP_LOADING_FPS").ok().as_deref())
+                    return [Duration::ZERO; 2];
                 }
-            })
+                let menu = parse_menu_cap(std::env::var(MENU_FPS_VAR).ok().as_deref());
+                if !menu.is_zero() {
+                    tracing::info!(interval = ?menu, "frame interval: the pause menu and the map are capped (LARP_MENU_FPS)");
+                }
+                [parse_loading_cap(std::env::var("LARP_LOADING_FPS").ok().as_deref()), menu]
+            });
+            screen_cap(screen, caps)
         });
     }
 }
@@ -1191,6 +1218,22 @@ pub(crate) mod tests {
         assert_eq!(parse_loading_cap(Some(" 120 ")), Duration::from_micros(8_333));
         assert_eq!(parse_loading_cap(Some("1")), Duration::from_secs(1));
         assert_eq!(parse_loading_cap(Some("1000")), Duration::from_millis(1));
+    }
+
+    #[test]
+    fn the_menu_cap_is_off_unless_set_and_only_for_the_pause_menu() {
+        for raw in [None, Some(""), Some("0"), Some("off"), Some("1001")] {
+            assert_eq!(parse_menu_cap(raw), Duration::ZERO, "{raw:?}");
+        }
+        let sixty = Duration::from_micros(16_667);
+        assert_eq!(parse_menu_cap(Some(" 60 ")), sixty);
+        let caps = [Duration::from_micros(8_333), sixty];
+        assert_eq!(screen_cap((false, false), caps), Duration::ZERO, "play and cutscenes");
+        assert_eq!(screen_cap((false, true), caps), sixty);
+        assert_eq!(screen_cap((true, true), caps), caps[0]);
+        assert_eq!(screen_cap((false, true), [sixty, Duration::ZERO]), Duration::ZERO);
+        // Waited out with no spin, like the loading screens'.
+        assert!(sleeps_without_spin(false, false, sixty));
     }
 
     #[test]

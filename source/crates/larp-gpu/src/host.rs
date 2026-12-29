@@ -1853,6 +1853,15 @@ pub(crate) fn retired_waiting() -> usize {
 static TRAIL: Mutex<std::collections::VecDeque<(u64, u32, String)>> = Mutex::new(std::collections::VecDeque::new());
 /// The entries kept.
 const TRAIL_MOST: usize = 96;
+/// The report says the entries of this long before the removal, in
+/// microseconds: those of the start, minutes old, told nothing.
+const TRAIL_SAID_US: u64 = 10_000_000;
+
+/// The entries of `trail` the report says at `now`.
+fn trail_said(trail: &std::collections::VecDeque<(u64, u32, String)>, now: u64) -> impl Iterator<Item = &(u64, u32, String)> {
+    let first = trail.partition_point(|(at, ..)| now.saturating_sub(*at) > TRAIL_SAID_US);
+    trail.range(first..)
+}
 
 /// Microseconds since the first call.
 pub(crate) fn now_us() -> u64 {
@@ -1949,8 +1958,14 @@ pub(crate) fn removal_context() -> String {
         text.push_str("; the trail of things done was held by another thread");
         return text;
     };
-    let _ = write!(text, "; the last {} things done, newest last:", trail.len());
-    for (at, thread, what) in trail.iter() {
+    let said = trail_said(&trail, now);
+    let _ = write!(
+        text,
+        "; the things done in the last {} s, newest last ({} older ones are left out):",
+        TRAIL_SAID_US / 1_000_000,
+        trail.len() - trail_said(&trail, now).count()
+    );
+    for (at, thread, what) in said {
         let _ = write!(text, "\n  {:.1} ms before, thread {thread}: {what}", ms(*at));
     }
     text
@@ -1992,6 +2007,17 @@ mod removal_report_lock_tests {
     }
 
     #[test]
+    fn only_the_last_seconds_of_the_trail_are_said() {
+        let at = |s: u64| (s * 1_000_000, 1, format!("at {s}"));
+        let trail = std::collections::VecDeque::from([at(1), at(2), at(1_770), at(1_775)]);
+        let said = |now: u64| super::trail_said(&trail, now * 1_000_000).map(|e| e.2.as_str()).collect::<Vec<_>>();
+        assert_eq!(said(1_777), ["at 1770", "at 1775"]);
+        assert_eq!(said(1_781), ["at 1775"]);
+        assert!(said(2_000).is_empty());
+        assert_eq!(said(2).len(), 4);
+    }
+
+    #[test]
     fn removal_context_never_waits_for_the_trail() {
         let held = super::TRAIL.lock().unwrap_or_else(|e| e.into_inner());
         let text = removal_context();
@@ -2011,6 +2037,9 @@ pub(crate) fn log_removal_context() {
         return;
     }
     tracing::error!("device removal: {}", removal_context());
+    if dred_on() {
+        tracing::error!("device removal: the graphics card before it: {}", crate::cardstate::before_failure());
+    }
     let line = match LINE.try_lock() {
         Ok(line) => line,
         Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
@@ -2549,6 +2578,43 @@ pub(crate) fn disable_thread_power_throttling() {
 #[cfg(not(windows))]
 pub(crate) fn disable_thread_power_throttling() {}
 
+/// Why Windows removed the host device, as the first failure found it
+/// (an `HRESULT`); 0 while it lives.
+static REMOVAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// The code of the removal that ended the run, for the process's exit code.
+pub fn removal_code() -> Option<u32> {
+    Some(REMOVAL.load(Ordering::Acquire) as u32).filter(|&code| code != 0)
+}
+
+/// The name of a removal's reason: Windows says its text in the user's
+/// language.
+fn removal_name(code: windows::core::HRESULT) -> &'static str {
+    match code.0 as u32 {
+        0x887A_0005 => "DXGI_ERROR_DEVICE_REMOVED",
+        0x887A_0006 => "DXGI_ERROR_DEVICE_HUNG",
+        0x887A_0007 => "DXGI_ERROR_DEVICE_RESET",
+        0x887A_0020 => "DXGI_ERROR_DRIVER_INTERNAL_ERROR",
+        0x887A_0001 => "DXGI_ERROR_INVALID_CALL",
+        0x8007_000E => "E_OUTOFMEMORY",
+        _ => "another reason",
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn removal_reasons_have_their_dxgi_names() {
+    for (code, name) in [
+        (DXGI_ERROR_DEVICE_REMOVED, "DXGI_ERROR_DEVICE_REMOVED"),
+        (DXGI_ERROR_DEVICE_HUNG, "DXGI_ERROR_DEVICE_HUNG"),
+        (windows::Win32::Graphics::Dxgi::DXGI_ERROR_DEVICE_RESET, "DXGI_ERROR_DEVICE_RESET"),
+        (windows::Win32::Graphics::Dxgi::DXGI_ERROR_DRIVER_INTERNAL_ERROR, "DXGI_ERROR_DRIVER_INTERNAL_ERROR"),
+        (windows::Win32::Foundation::E_FAIL, "another reason"),
+    ] {
+        assert_eq!(removal_name(code), name);
+    }
+}
+
 /// Ends the run on a host GPU failure: what failed, the removal reason and
 /// the debug layer's first error, if any (`LARP_D3D12_DEBUG=1` names
 /// the command, on a D3D12 that has the layer).
@@ -2557,7 +2623,8 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
     if let Some(host) = host() {
         // SAFETY: a plain query.
         if let Err(e) = unsafe { host.device.GetDeviceRemovedReason() } {
-            text.push_str(&format!("; device removed: {e}"));
+            let _ = REMOVAL.compare_exchange(0, e.code().0, Ordering::AcqRel, Ordering::Acquire);
+            text.push_str(&format!("; device removed: {} ({e})", removal_name(e.code())));
             // A copy/upload/view thread can discover the removal before a
             // submitting thread does. Collect DRED here too, or that first
             // failure loses the fault address and command-list breadcrumbs.
@@ -2663,6 +2730,9 @@ fn host_init() -> Option<&'static Host> {
     #[cfg(feature = "runtime-shader-compiler")]
     crate::untile_sw4kb::warm(host);
     crate::cardmem::trim::start();
+    if dred_on() && !cfg!(test) {
+        crate::cardstate::start();
+    }
     Some(host)
 }
 
@@ -19976,6 +20046,15 @@ impl HostList {
         }
     }
 
+    /// Notes a command of the layer's own, in every build, with
+    /// device-removed data on.
+    pub(crate) fn note_ours(&self, what: impl FnOnce() -> String) {
+        #[cfg(feature = "diagnostics")]
+        self.note_op(what);
+        #[cfg(not(feature = "diagnostics"))]
+        self.note_program(what);
+    }
+
     /// A marker command with `what` as its text, and the text kept in the
     /// order recorded: the runtime's history of a list has the marker
     /// commands and not their texts, so the k-th marker is the k-th note.
@@ -26577,6 +26656,12 @@ impl Host {
         Some(dedicated)
     }
 
+    /// The PCI device identifier of the active adapter.
+    pub(crate) fn device_id(&self) -> Option<u32> {
+        // SAFETY: plain DXGI descriptor query on a live adapter.
+        Some(unsafe { self.adapter.as_ref()?.GetDesc1() }.ok()?.DeviceId)
+    }
+
     /// The card's memory as the system accounts it to this process, in
     /// bytes: the budget and the use of the card's own memory, then of the
     /// PC's memory shared with the card (where the system moves what does
@@ -27242,14 +27327,30 @@ fn in_flight(history: &[D3D12_AUTO_BREADCRUMB_OP], markers: &[(u32, String)], do
             continue;
         }
         shown += 1;
-        let marker = i
-            .checked_sub(1)
-            .filter(|&m| history[m] == D3D12_AUTO_BREADCRUMB_OP_SETMARKER)
-            .and_then(|m| markers.iter().find(|(at, _)| *at as usize == m))
-            .map_or("no marker", |(_, s)| s.as_str());
+        // One marker can stand for several commands (the draws of a batch,
+        // the passes of a clamp): those after the first say which.
+        let marker = match markers.iter().rev().find(|(at, _)| (*at as usize) < i) {
+            Some((at, s)) if *at as usize + 1 == i => s.clone(),
+            Some((at, s)) => format!("no marker of its own, after {at}: {s}"),
+            None => "no marker".to_owned(),
+        };
         text.push_str(&format!("; command {i} (op {}): {marker}", op.0));
     }
     text
+}
+
+#[cfg(test)]
+#[test]
+fn a_command_without_a_marker_names_the_last_one_before_it() {
+    let marker = D3D12_AUTO_BREADCRUMB_OP_SETMARKER;
+    let indirect = D3D12_AUTO_BREADCRUMB_OP_EXECUTEINDIRECT;
+    let barrier = D3D12_AUTO_BREADCRUMB_OP_RESOURCEBARRIER;
+    let history = [indirect, barrier, marker, indirect, indirect, barrier, indirect];
+    let markers = [(2, "mesh batch 2".to_owned())];
+    let text = in_flight(&history, &markers, 4);
+    assert!(text.contains("; command 3 (op 3): mesh batch 2;"), "{text}");
+    assert!(text.ends_with("; command 4 (op 3): no marker of its own, after 2: mesh batch 2"), "{text}");
+    assert!(in_flight(&history, &markers, 0).ends_with("; command 0 (op 3): no marker"));
 }
 
 pub(crate) fn transition(

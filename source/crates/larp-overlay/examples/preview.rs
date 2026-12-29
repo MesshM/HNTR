@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::Path;
 
-use larp_overlay::perf::{Cpu, FrameGeneration, Full, Lows, Pipelines};
+use larp_overlay::perf::{Cpu, FrameGeneration, Full, Gpu, Lows, Pipelines};
 use larp_overlay::{PerfView, Picture, Pool, Theme, Vram};
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -24,6 +24,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         frames_ms: frames(),
         render: Some(([1712, 960], [2560, 1440])),
         lows: Some(Lows { one_percent_ms: 34.5, tenth_percent_ms: 41.7, longest_ms: 48.2 }),
+        gpu: Some(Gpu { percent: Some(97.0), clock_mhz: Some(3130), watts: Some(165.0), celsius: Some(58.0) }),
         ..Default::default()
     };
     let save = |name: &str, view: &PerfView| png(&folder.join(name), &view.draw_with_opacity(&theme, SCALE, OPACITY));
@@ -58,7 +59,6 @@ fn full() -> Full {
     .map(|(name, size)| Pool { name: name.into(), bytes: mb(size) })
     .collect();
     Full {
-        gpu_percent: Some(97.0),
         copied_mb: Some(18.4),
         cpu: Some(Cpu { own: 76.0, pc: 83.0, busiest_thread: Some(55.0) }),
         ram: mb(11469),

@@ -639,8 +639,11 @@ pub(crate) fn resolve_key(raw: &str) -> ResolvedKey {
         return ResolvedKey::Preset;
     }
     if let Some((section, key)) = trimmed.split_once('.') {
-        if section.eq_ignore_ascii_case("diag") {
-            return DiagKey::from_key(trimmed).map_or(ResolvedKey::Unknown, ResolvedKey::Diag);
+        // The other `[diag]` keys are settings of the file, below.
+        if section.eq_ignore_ascii_case("diag")
+            && let Some(diag) = DiagKey::from_key(trimmed)
+        {
+            return ResolvedKey::Diag(diag);
         }
         if section.eq_ignore_ascii_case("raw_block") {
             return RAW_BLOCK_REGISTRY
@@ -1351,12 +1354,7 @@ fn persist_canonical_entry(
         return Err("no active lmb.toml".to_owned());
     };
     let _ = lmb_config::flush_lmb_writes_sync();
-    lmb_config::update_canonical_atomic(&lmb_path, |doc| match value {
-        Some(v) => doc.set(section, key, v),
-        None => {
-            doc.remove(section, key);
-        }
-    })
+    lmb_config::update_canonical_atomic(&lmb_path, |doc| larp_settings_core::rt_quality::set(doc, section, key, value))
     .map_err(|e| format!("failed to persist {section}.{key}: {e}"))?;
     if let Some(s) = state {
         s.store.canon_doc = std::cell::OnceCell::new();
@@ -2966,10 +2964,10 @@ bad_line_without_equals
         let live_count = REGISTRY.iter().filter(|d| d.when == CoreWhen::Live).count();
         let reset_count = REGISTRY.iter().filter(|d| d.when == CoreWhen::FrameReset).count();
         let restart_count = REGISTRY.iter().filter(|d| d.when == CoreWhen::Restart).count();
-        assert_eq!(REGISTRY.len(), 99);
+        assert_eq!(REGISTRY.len(), 106);
         assert_eq!(live_count, 61);
         assert_eq!(reset_count, 16);
-        assert_eq!(restart_count, 22);
+        assert_eq!(restart_count, 29);
 
         for def in REGISTRY {
             let full = format!("{}.{}", def.section, def.key);

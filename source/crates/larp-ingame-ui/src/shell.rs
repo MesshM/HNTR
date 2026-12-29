@@ -2972,8 +2972,8 @@ mod tests {
             ),
             (
                 SettingId::RtQuality,
-                5,
-                [(Arrow::Left, 4), (Arrow::Right, 5), (Arrow::Right, 5)],
+                2,
+                [(Arrow::Left, 1), (Arrow::Right, 2), (Arrow::Right, 2)],
             ),
         ];
         for spec in [SPEC, SPEC_4K] {

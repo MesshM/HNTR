@@ -339,7 +339,7 @@ pub fn resolve(doc: &LmbDoc, caps: SystemCaps, overridden: BTreeSet<String>) -> 
         effective: Some(effective.clone()),
         caps,
         overridden,
-        raw: raw_stamps(doc),
+        raw: raw_stamps(&larp_settings_core::rt_quality::effective(doc)),
     });
     (intent, effective)
 }
@@ -353,6 +353,17 @@ fn env_value(env: &[(String, String)], name: &str) -> Option<String> {
 
 fn pipeline_intent(doc: &LmbDoc, env: &[(String, String)]) -> PipelineIntent {
     resolve_pipeline_intent(doc, |name| env_value(env, name))
+}
+
+/// Says which ray tracing tier this session runs, or which half of a hand-edited choice wins.
+pub fn note_rt_quality(saved: &larp_settings_core::toml::LmbDoc) {
+    use larp_settings_core::rt_quality;
+    if let Some(tier) = rt_quality::tier(saved) {
+        println!("settings       trazado de rayos: {}", tier.name());
+        tracing::info!(escalon = tier.name(), "trazado de rayos: el escalón fija los ajustes sueltos");
+    } else if let Some(why) = rt_quality::contradiction(saved) {
+        tracing::warn!("trazado de rayos: {why}");
+    }
 }
 
 /// Records that the startup set `var` to what the pipeline resolved.
@@ -528,8 +539,8 @@ mod tests {
         for (text, want) in [
             ("fg_backend = \"fsr\"\nfg_multiplier = \"2x\"", [Some("fsr"), Some("2x"), Some("0")]),
             ("fg_backend = \"mvfg\"\nfg_multiplier = \"3x\"", [Some("mvfg"), Some("3x"), Some("0")]),
-            ("frame_generator = \"mvfg\"\nframe_generation = \"6x\"", [Some("mvfg"), Some("6x"), Some("0")]),
-            ("upscaler = \"xess\"\nfg_backend = \"xess\"\nfg_multiplier = \"6x\"", [Some("xess"), Some("4x"), Some("4")]),
+            ("frame_generator = \"mvfg\"\nframe_generation = \"6x\"", [Some("mvfg"), Some("3x"), Some("0")]),
+            ("upscaler = \"xess\"\nfg_backend = \"xess\"\nfg_multiplier = \"6x\"", [Some("xess"), Some("3x"), Some("3")]),
             ("fg_backend = \"dlss_streamline\"\nfg_multiplier = \"2x\"", [Some("fsr"), Some("2x"), Some("0")]),
             ("fg_backend = \"fsr\"\nfg_multiplier = \"off\"", [None, Some("off"), Some("0")]),
         ] {

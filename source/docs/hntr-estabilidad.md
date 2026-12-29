@@ -29,6 +29,24 @@ Una guarda de guiones evita el cierre, pero no asegura que la misión se pueda t
 - `LARP_CRASH_EXIT_S` (15): si el aviso de cierre del juego se queda colgado, el proceso termina a los 15 segundos. `0` lo deja como antes.
 - `LARP_CRASH_MINIDUMP`: guarda `crash.dmp` junto a `crashes.log`, uno solo y de 24 MB como mucho. Contiene la lista de hilos, sus registros, las direcciones de la pila y los nombres de los módulos sin su carpeta. No guarda la memoria del juego ni variables del sistema, y no se envía a ningún sitio. Se queda en tu PC, pero puede contener datos de tu equipo: revísalo antes de compartirlo.
 
+## Cierres de la gráfica y overclock
+
+HNTR no arregla un overclock inestable. Dice qué falló y evita picos innecesarios. Todo va en `lmb.toml`, se aplica al reiniciar el juego y está sin probar en el juego.
+
+| Clave | De fábrica | Qué hace |
+|---|---|---|
+| `[diag] gpu_crash_details` | `false` | El registro de un cierre dice en qué orden se paró cada lista, la dirección que falló, si la gráfica tenía valores de fábrica y su uso, reloj, vatios y temperatura de los últimos 10 s. Coste sin medir |
+| `[display] menu_fps_limit` | `0` | Tope de FPS en la pausa y el mapa; se propone 60. El juego en marcha y las cinemáticas no cambian |
+| `[diag] safe_mode` | `false` | Modo estable: lo anterior con tope de 60 en menús, 40 FPS reales como mucho, rangos indirectos comprobados (`LARP_REJECT_INDIRECT_RANGES`), y Ray Regeneration y path tracing apagados. No cambia los ajustes guardados. `LARP_SAFE_MODE=1` lo pide para una sola partida |
+
+Siempre activo:
+
+- El proceso sale con el motivo real de Windows (`0x887A0006` si la gráfica se colgó) y el registro lo nombra: `DXGI_ERROR_DEVICE_HUNG`.
+- `logs\crashed-session` guarda el último cierre, y `crashed-session-2` a `-5` los cuatro anteriores.
+- Cambiar varias veces seguidas la calidad de FSR rehace el cuadro una sola vez, un segundo después del último cambio (`LARP_UPSCALER_SETTLE_MS`; `0` lo quita).
+
+HNTR solo lee el estado de la gráfica. No cambia nada de Adrenalin ni del registro de Windows.
+
 ## Memoria, partidas e hilos
 
 | Qué hace | Interruptor | En el registro |

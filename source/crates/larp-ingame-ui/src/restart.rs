@@ -106,7 +106,7 @@ mod tests {
         let boot = Settings::defaults();
         let r = RestartTracker::new(boot);
         let mut now = boot;
-        now.set(SettingId::RtQuality, value::RT_AUTO);
+        now.set(SettingId::RtQuality, value::RT_MAX);
         let p = r.pending(&now);
         assert_eq!(p.count(), 1);
         assert!(p.contains(SettingId::RtQuality));
@@ -141,7 +141,7 @@ mod tests {
     fn later_is_remembered_per_value_set() {
         let boot = Settings::defaults();
         let mut r = RestartTracker::new(boot);
-        let a = boot.with(SettingId::RtQuality, value::RT_AUTO);
+        let a = boot.with(SettingId::RtQuality, value::RT_MAX);
         let pa = r.pending(&a);
         assert!(r.banner_visible(pa, &a));
         r.later(pa, &a);

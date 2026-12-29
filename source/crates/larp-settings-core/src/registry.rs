@@ -218,7 +218,8 @@ registry! {
         Sharpening, "graphics", "sharpening", "Sharpening", Live, Quality, floats(&[0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]), "0", Engine("LARP_SHARPENING");
         TextureDetail, "graphics", "texture_detail", "Texture detail", Live, Quality, choices!("full", "1 level down", "2 levels down"), "full", Engine("LARP_TEXTURE_DETAIL");
         TextureBias, "graphics", "texture_bias", "Texture LOD bias", Live, Quality, choices!("auto", "0", "0.25", "0.5", "0.75", "1", "1.25", "1.5", "2"), "auto", Engine("LARP_TEXTURE_BIAS");
-        RtUltra, "graphics", "rt_ultra", "Ray tracing quality", FrameReset, Quality, choices!("off", "auto", "crisp", "max", "raw", "rr"), "off", Engine("LARP_RT_ULTRA");
+        RtQuality, "graphics", "rt_quality", "Ray tracing quality", Restart, Quality, choices!("custom", "performance", "balanced", "quality", "ultra"), "custom", Engine("rt_quality");
+        RtUltra, "graphics", "rt_ultra", "Ray tracing finish", FrameReset, Quality, choices!("off", "crisp", "max"), "off", Engine("LARP_RT_ULTRA");
         MotionBlur, "graphics", "motion_blur", "Motion blur", FrameReset, UserPersonal, Kind::Bool, "on", block(0x56C, BlockKind::Bool);
         DepthOfField, "graphics", "depth_of_field", "Depth of field", Live, UserPersonal, Kind::Bool, "on", Engine("LARP_DOF");
         Vignette, "graphics", "vignette", "Screen vignette", Live, UserPersonal, Kind::Bool, "on", Engine("LARP_VIGNETTE");
@@ -310,6 +311,12 @@ registry! {
         CompileSpeed, "graphics", "compile_speed", "Compile threads", Live, UserPersonal, choices!("auto", "max", "high", "low"), "auto", Backend::LauncherOnly;
         VramLimit, "graphics", "vram_limit", "VRAM cap", Live, Quality, choices!("off", "50", "55", "60", "65", "70", "75", "80", "85", "90", "95"), "off", Engine("LARP_CARD_BUDGET_PERCENT");
         RayRegeneration, "graphics", "ray_regeneration", "AMD FSR Ray Regeneration", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_RAY_REGENERATION");
+        MenuFpsLimit, "display", "menu_fps_limit", "Pause menu and map FPS", Restart, UserPersonal, int(0, 240, 1, "fps"), "0", Engine("LARP_MENU_FPS");
+        GpuCrashDetails, "diag", "gpu_crash_details", "Graphics crash details", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_D3D12_DRED");
+        SafeMode, "diag", "safe_mode", "Stable mode", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_SAFE_MODE");
+        ScreenResTextures, "graphics", "screen_res_textures", "Screen-resolution textures", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_SCREEN_RES_TEXTURES");
+        NearShadows, "graphics", "near_shadows", "Near sun shadows", Restart, UserPersonal, choices!("original", "high"), "original", Engine("LARP_NEAR_SHADOWS");
+        TreeDistance, "graphics", "tree_distance", "Tree detail distance", Restart, UserPersonal, choices!("1x", "1.5x", "2x"), "1x", Engine("LARP_TREE_DISTANCE");
         ShaderReplace, "graphics", "shader_replace", "Shader replacements", Restart, UserPersonal, choices!("auto", "on", "off"), "auto", Backend::LauncherOnly;
         UiHalf, "graphics", "ui_half", "HUD and UI resolution", Restart, Quality, choices!("default", "off"), "default", Backend::LauncherOnly;
         UltimateEdition, "addons", "ultimate_edition", "Ultimate Edition (owned)", Restart, UserPersonal, Kind::Bool, "off", Backend::LauncherOnly;

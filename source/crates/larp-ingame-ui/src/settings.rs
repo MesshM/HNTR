@@ -85,6 +85,7 @@ impl Tab {
 pub enum SettingId {
     Upscaler,
     UpscaleQuality,
+    RtTier,
     RtQuality,
     StandaloneRtao,
     RtDistantFull,
@@ -276,12 +277,13 @@ pub enum SettingId {
     MotionBlurScale,
 }
 
-pub const SETTING_COUNT: usize = 191;
+pub const SETTING_COUNT: usize = 192;
 
 impl SettingId {
     pub const ALL: [SettingId; SETTING_COUNT] = [
         SettingId::Upscaler,
         SettingId::UpscaleQuality,
+        SettingId::RtTier,
         SettingId::RtQuality,
         SettingId::StandaloneRtao,
         SettingId::RtDistantFull,
@@ -577,7 +579,6 @@ pub mod value {
     pub const RT_STOCK: u16 = 0;
     pub const RT_CRISP: u16 = 1;
     pub const RT_MAX: u16 = 2;
-    pub const RT_AUTO: u16 = 3;
     pub const PT_OFF: u16 = 0;
     pub const PT_LITE: u16 = 1;
     pub const PT_FULL: u16 = 2;
@@ -709,13 +710,27 @@ pub const CATALOG: [SettingSpec; SETTING_COUNT] = [
         ],
     },
     SettingSpec {
-        id: SettingId::RtQuality,
+        id: SettingId::RtTier,
         label: "Ray Tracing Quality",
+        home: Tab::Graphics,
+        advanced: false,
+        when: When::Start,
+        control: Control::Choice,
+        options: &["Custom", "Performance", "Balanced", "Quality", "Ultra"],
+        default: 0,
+        blurb: [
+            "Sets every ray tracing setting together, after a restart.",
+            "Ultra is costly: about 15% fewer FPS. Custom changes nothing.",
+        ],
+    },
+    SettingSpec {
+        id: SettingId::RtQuality,
+        label: "Ray Tracing Finish",
         home: Tab::Graphics,
         advanced: false,
         when: When::Reset,
         control: Control::Choice,
-        options: &["Default (stock)", "Crisp", "Max", "Auto", "Raw", "RR"],
+        options: &["Default (stock)", "Crisp", "Max"],
         default: 0,
         blurb: [
             "Fine-tunes how ray-traced lighting is cleaned up each frame.",

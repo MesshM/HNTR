@@ -14,7 +14,7 @@ use std::thread::Thread;
 use std::time::{Duration, Instant};
 
 use larp_overlay::meter::{FrameRing, History, frame_generation};
-use larp_overlay::perf::{Full, Pipelines};
+use larp_overlay::perf::{Full, Gpu, Pipelines};
 use larp_overlay::{PerfView, Pool, Vram};
 
 /// La versión de HNTR que enseña el contador; igual que la del lanzador.
@@ -286,12 +286,14 @@ fn work() {
     let mut history: Option<(u32, History)> = None;
     let mut painter = super::corner::Painter::default();
     let mut drawn = None;
+    let mut card = crate::adlx::Sampler::default();
     loop {
         let state = state();
         let size = size_in(state);
         if size == Size::Off {
             (history, drawn) = (None, None);
             painter = super::corner::Painter::default();
+            card = crate::adlx::Sampler::default();
             super::corner::hide();
             super::corner::free();
             std::thread::park();
@@ -307,7 +309,7 @@ fn work() {
             && (fresh || drawn != Some((state, target)))
         {
             let paint = std::panic::AssertUnwindSafe(|| {
-                let view = view(frames, size);
+                let view = view(frames, size, gpu(card.at(Instant::now(), crate::adlx::read)));
                 painter.paint(&view, target)
             });
             match std::panic::catch_unwind(paint) {
@@ -323,7 +325,24 @@ fn work() {
     }
 }
 
-fn view(frames: &History, size: Size) -> PerfView {
+/// The card's figures: the driver's, or with `LARP_CARD_CLOCK` and no driver
+/// that answers, the share by the layer's own count.
+fn gpu(read: Option<crate::adlx::Reading>) -> Option<Gpu> {
+    let read = read.unwrap_or_default();
+    let gpu = Gpu {
+        percent: read.usage.or_else(|| figure(&BUSY)),
+        clock_mhz: read.clock_mhz,
+        watts: read.watts,
+        celsius: read.celsius,
+    };
+    (gpu != Gpu::default()).then_some(gpu)
+}
+
+fn figure(bits: &AtomicU32) -> Option<f32> {
+    Some(f32::from_bits(bits.load(Ordering::Relaxed))).filter(|v| v.is_finite())
+}
+
+fn view(frames: &History, size: Size, gpu: Option<Gpu>) -> PerfView {
     let rate = frames.rate();
     PerfView {
         version: HNTR_VERSION.into(),
@@ -335,16 +354,15 @@ fn view(frames: &History, size: Size) -> PerfView {
             .and_then(|(r, g)| frame_generation(g.name, r.presents * f64::from(g.each_present), r.fps)),
         render: crate::upscaling::shown_sizes(),
         lows: frames.lows(),
+        gpu,
         full: (size == Size::Full).then(|| Box::new(full())),
     }
 }
 
 fn full() -> Full {
-    let figure = |bits: &AtomicU32| Some(f32::from_bits(bits.load(Ordering::Relaxed))).filter(|v| v.is_finite());
     let groups = crate::host::host().and_then(|h| h.video_memory_groups());
     let [made, loaded, making, waiting] = crate::pipeline::host_counts();
     Full {
-        gpu_percent: figure(&BUSY),
         copied_mb: figure(&COPIED),
         cpu: system::cpu_percent(),
         ram: crate::host::private_resident(),
@@ -419,6 +437,15 @@ mod tests {
         assert!(!shader_toast());
         set_shader_toast(true);
         assert!(shader_toast());
+    }
+
+    #[test]
+    fn the_card_has_no_row_without_a_figure() {
+        use crate::adlx::Reading;
+        assert_eq!(gpu(None), None);
+        assert_eq!(gpu(Some(Reading::default())), None);
+        let read = Reading { usage: Some(97.0), clock_mhz: Some(3130), watts: None, celsius: None };
+        assert_eq!(gpu(Some(read)), Some(Gpu { percent: Some(97.0), clock_mhz: Some(3130), ..Gpu::default() }));
     }
 
     #[test]

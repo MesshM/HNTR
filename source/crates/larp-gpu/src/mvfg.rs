@@ -62,13 +62,44 @@ const PASSES: usize = 8;
 const F_DEPTH_INVERTED: u32 = 1;
 const F_HDR: u32 = 2;
 const F_SHOW_B: u32 = 4;
+/// Rules off unless `LARP_MVFG_ON` names them.
+pub(crate) const F_HIDDEN: u32 = 512;
+pub(crate) const F_NEARER: u32 = 1024;
+
+#[cfg(test)]
+thread_local! {
+    /// The switches of this thread's generations, in place of the environment's.
+    pub(crate) static RULES: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// The rules `LARP_MVFG_ON` turns on, names separated by commas: `hidden` (what neither frame shows is taken
+/// from the one that is farther there, not from both) and `nearer` (what both show, from the one nearer in time).
+fn turned_on(list: &str) -> u32 {
+    list.split(',').fold(0, |flags, name| {
+        flags
+            | match name.trim() {
+                "hidden" => F_HIDDEN,
+                "nearer" => F_NEARER,
+                _ => 0,
+            }
+    })
+}
 
 /// The rules turned off for comparing, as the shader's flag bits: `LARP_MVFG_OFF`, names separated by commas
-/// (nogap, noedge, noshade, nocore, noboth, nofringe), and `mvflip` for vectors that point the other way.
+/// (nogap, noedge, noshade, nocore, noboth, nofringe), and `mvflip` for vectors that point the other way; and
+/// the ones [`turned_on`].
 fn switches() -> u32 {
+    #[cfg(test)]
+    if let Some(rules) = RULES.get() {
+        return rules;
+    }
     static FLAGS: OnceLock<u32> = OnceLock::new();
     *FLAGS.get_or_init(|| {
-        let Ok(list) = std::env::var("LARP_MVFG_OFF") else { return 0 };
+        let on = std::env::var("LARP_MVFG_ON").map_or(0, |list| turned_on(&list));
+        if on != 0 {
+            tracing::info!(flags = format_args!("{on:#x}"), "MVFG frame generation: rules on by LARP_MVFG_ON");
+        }
+        let Ok(list) = std::env::var("LARP_MVFG_OFF") else { return on };
         let mut flags = 0;
         for name in list.split(',').map(str::trim) {
             flags |= match name {
@@ -85,7 +116,7 @@ fn switches() -> u32 {
         if flags != 0 {
             tracing::info!(flags = format_args!("{flags:#x}"), "MVFG frame generation: rules off by LARP_MVFG_OFF={list}");
         }
-        flags
+        flags | on
     })
 }
 
@@ -769,6 +800,20 @@ mod tests {
             let code = crate::host::compile(&source, windows::core::s!("main"), windows::core::s!("cs_5_1"))
                 .unwrap_or_else(|e| panic!("mvfg pass {pass} failed to compile: {e}"));
             assert!(!code.is_empty(), "mvfg pass {pass} compiled to empty bytecode");
+        }
+    }
+
+    #[test]
+    fn the_rules_against_ghosting_are_off_unless_named() {
+        assert_eq!(turned_on(""), 0);
+        assert_eq!(turned_on("nogap, other"), 0);
+        assert_eq!(turned_on(" hidden,nearer "), F_HIDDEN | F_NEARER);
+        // No bit is another rule's or the shader's own.
+        let taken = F_DEPTH_INVERTED | F_HDR | F_SHOW_B | 8 | 16 | 32 | 64 | 128 | 256 | 0x8000_0000;
+        assert_eq!(taken & (F_HIDDEN | F_NEARER), 0);
+        assert_eq!(F_HIDDEN & F_NEARER, 0);
+        for line in [format!("#define F_HIDDEN {F_HIDDEN}u"), format!("#define F_NEARER {F_NEARER}u")] {
+            assert!(SOURCE.contains(&line), "{line}");
         }
     }
 

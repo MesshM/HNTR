@@ -315,11 +315,122 @@ fn stream_band_scale(output_mips: bool, ratio: f32, bias: f32, bypassed: bool) -
     }
 }
 
+/// Who decides whether textures stream for the output resolution.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum StreamFor {
+    /// `LARP_STREAM_OUTPUT_MIPS`, as it is written and whatever the card's memory.
+    Forced(bool),
+    /// `graphics.screen_res_textures`, while the card has room.
+    WhileRoom,
+    /// The title's own render resolution.
+    Title,
+}
+
+fn stream_for(variable: Option<&str>, setting: Option<&str>) -> StreamFor {
+    match variable.filter(|v| !v.trim().is_empty()) {
+        Some(_) => StreamFor::Forced(parse_stream_output_mips(variable)),
+        None if parse_stream_output_mips(setting) => StreamFor::WhileRoom,
+        None => StreamFor::Title,
+    }
+}
+
+/// Holds `graphics.screen_res_textures` to the card's memory. It goes back to the title's own
+/// streaming before the use reaches the target, and on again only after the use has stayed well
+/// below it for a while. Each return waits twice as long as the one before, and the last allowed
+/// step back holds for the session, so the picture never swings between the two.
+#[derive(Debug, Default)]
+struct OutputTextures {
+    on: bool,
+    steps_back: u32,
+    /// Seconds at which the use was first seen low enough to go on again.
+    low_since: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum OutputTexturesMove {
+    On,
+    Back,
+    BackForGood,
+}
+
+impl OutputTextures {
+    const FIRST_WAIT: f64 = 30.0;
+    const STEPS_BACK_MOST: u32 = 3;
+
+    fn look(&mut self, figures: Option<crate::cardmem::Figures>, now: f64) -> Option<OutputTexturesMove> {
+        // No figures (a look in progress, or none yet) changes nothing: starts as the title does.
+        let figures = figures.filter(|f| f.budget != 0)?;
+        if self.on {
+            if !figures.near_target() {
+                return None;
+            }
+            self.on = false;
+            self.low_since = None;
+            self.steps_back += 1;
+            return Some(if self.steps_back >= Self::STEPS_BACK_MOST {
+                OutputTexturesMove::BackForGood
+            } else {
+                OutputTexturesMove::Back
+            });
+        }
+        if self.steps_back >= Self::STEPS_BACK_MOST {
+            return None;
+        }
+        if figures.used > figures.budget / 4 * 3 || figures.near_target() {
+            self.low_since = None;
+            return None;
+        }
+        let since = *self.low_since.get_or_insert(now);
+        let wait = match self.steps_back {
+            0 => 0.0,
+            n => Self::FIRST_WAIT * f64::from(1u32 << (n - 1)),
+        };
+        if now - since < wait {
+            return None;
+        }
+        self.on = true;
+        self.low_since = None;
+        Some(OutputTexturesMove::On)
+    }
+}
+
+fn output_textures_now() -> bool {
+    static STATE: Mutex<OutputTextures> = Mutex::new(OutputTextures { on: false, steps_back: 0, low_since: None });
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let now = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64();
+    let figures = crate::cardmem::figures_readonly(false);
+    let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(moved) = state.look(figures, now) {
+        let [used_mb, budget_mb] = figures.map_or([0; 2], |f| [f.used >> 20, f.budget >> 20]);
+        match moved {
+            OutputTexturesMove::On => {
+                tracing::info!(used_mb, budget_mb, "screen_res_textures: textures stream for the output resolution");
+            }
+            OutputTexturesMove::Back => tracing::warn!(
+                used_mb, budget_mb,
+                "screen_res_textures: video memory is running out; textures stream for the render resolution for now"
+            ),
+            OutputTexturesMove::BackForGood => tracing::warn!(
+                used_mb, budget_mb,
+                "screen_res_textures: video memory ran out again; textures stream for the render resolution until the game restarts"
+            ),
+        }
+    }
+    state.on
+}
+
 pub fn stream_scale(bias: f32, bypassed: bool) -> f32 {
-    static OUTPUT_MIPS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static ASKED: std::sync::OnceLock<StreamFor> = std::sync::OnceLock::new();
     static LAST: AtomicU32 = AtomicU32::new(u32::MAX);
-    let output_mips =
-        *OUTPUT_MIPS.get_or_init(|| parse_stream_output_mips(std::env::var("LARP_STREAM_OUTPUT_MIPS").ok().as_deref()));
+    let asked = *ASKED.get_or_init(|| {
+        let var = |name: &str| std::env::var(name).ok();
+        stream_for(var("LARP_STREAM_OUTPUT_MIPS").as_deref(), var("LARP_SCREEN_RES_TEXTURES").as_deref())
+    });
+    let output_mips = match asked {
+        StreamFor::Forced(on) => on,
+        StreamFor::WhileRoom => output_textures_now(),
+        StreamFor::Title => false,
+    };
     let ratio = f32::from_bits(STREAM_RATIO.load(Ordering::Relaxed));
     let scale = stream_band_scale(output_mips, ratio, bias, bypassed);
     if LAST.swap(scale.to_bits(), Ordering::Relaxed) != scale.to_bits() {
@@ -748,6 +859,55 @@ mod tests {
         }
         for off in [None, Some(""), Some("0"), Some("off"), Some("2")] {
             assert!(!super::parse_stream_output_mips(off), "{off:?}");
+        }
+    }
+
+    #[test]
+    fn the_variable_decides_over_the_setting_and_neither_leaves_the_title_s_streaming() {
+        use super::{StreamFor, stream_for};
+        assert_eq!(stream_for(None, None), StreamFor::Title);
+        assert_eq!(stream_for(None, Some("0")), StreamFor::Title);
+        assert_eq!(stream_for(None, Some("1")), StreamFor::WhileRoom);
+        assert_eq!(stream_for(Some(" "), Some("1")), StreamFor::WhileRoom);
+        for setting in [None, Some("1")] {
+            assert_eq!(stream_for(Some("1"), setting), StreamFor::Forced(true));
+            assert_eq!(stream_for(Some("0"), setting), StreamFor::Forced(false));
+        }
+    }
+
+    #[test]
+    fn output_textures_step_back_before_memory_runs_out_and_never_swing() {
+        use super::{OutputTextures, OutputTexturesMove::*};
+        let card = |used_gb: f64| {
+            let budget = 16u64 << 30;
+            Some(crate::cardmem::Figures { budget, system: budget, used: (used_gb * (1u64 << 30) as f64) as u64, non_local: [0; 2] })
+        };
+        let mut state = OutputTextures::default();
+        assert_eq!((state.look(None, 0.0), state.on), (None, false), "unknown memory starts as the title does");
+        assert_eq!(state.look(card(9.9), 1.0), Some(On), "room from the start: no wait");
+        assert_eq!((state.look(None, 2.0), state.on), (None, true), "a look in progress changes nothing");
+        assert_eq!((state.look(card(13.9), 3.0), state.on), (None, true));
+        assert_eq!(state.look(card(14.0), 4.0), Some(Back), "a reserve short of the target");
+        assert_eq!(state.look(card(13.0), 5.0), None, "below the target, but not by enough");
+        assert_eq!(state.look(card(12.0), 100.0), None);
+        assert_eq!(state.look(card(12.1), 129.0), None, "the wait starts again");
+        assert_eq!(state.look(card(12.0), 130.0), None);
+        assert_eq!(state.look(card(12.0), 159.9), None);
+        assert_eq!(state.look(card(12.0), 160.0), Some(On));
+        assert_eq!(state.look(card(15.0), 161.0), Some(Back));
+        assert_eq!(state.look(card(9.0), 200.0), None);
+        assert_eq!(state.look(card(9.0), 259.9), None, "twice the wait");
+        assert_eq!(state.look(card(9.0), 260.0), Some(On));
+        assert_eq!(state.look(card(15.0), 261.0), Some(BackForGood));
+        assert_eq!((state.look(card(1.0), 1e6), state.on), (None, false));
+    }
+
+    #[test]
+    fn output_textures_never_start_on_a_card_already_full() {
+        let mut state = super::OutputTextures::default();
+        for (budget_mb, used_mb) in [(16_384u64, 12_400u64), (4_096, 3_100), (0, 0)] {
+            let f = crate::cardmem::Figures { budget: budget_mb << 20, system: budget_mb << 20, used: used_mb << 20, non_local: [0; 2] };
+            assert_eq!((state.look(Some(f), 0.0), state.on), (None, false), "{used_mb} of {budget_mb}");
         }
     }
 

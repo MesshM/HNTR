@@ -29,6 +29,8 @@ pub mod uma_harvest;
 pub mod framewaits;
 pub mod framewarp;
 pub mod antilag;
+mod adlx;
+mod cardstate;
 mod allocators;
 mod askwhy;
 mod texheap;
@@ -97,6 +99,8 @@ pub mod denoiser;
 pub mod fsr;
 #[cfg(test)]
 mod ffx_card;
+#[cfg(test)]
+mod fg_bench;
 mod fsrfg;
 pub mod xess;
 pub mod xefg;
@@ -230,7 +234,7 @@ pub mod wcdemand;
 #[cfg(feature = "diagnostics")]
 mod writers;
 
-pub use host::{alt_enter, bench_score_window_source, explicit_sync_interval, gameplay_ready, gameplay_t0_instant, gameplay_t0_qpc, menu_accept_window, world_entered, on_alt_enter, on_every_report, on_failure, on_frame_present, on_frame_thread, on_pgo_reset, on_report, record_bench_input_activity, set_borderless, set_no_tearing, set_sync_interval, set_vsync};
+pub use host::{alt_enter, bench_score_window_source, explicit_sync_interval, gameplay_ready, gameplay_t0_instant, gameplay_t0_qpc, menu_accept_window, world_entered, on_alt_enter, on_every_report, on_failure, on_frame_present, on_frame_thread, on_pgo_reset, on_report, removal_code, record_bench_input_activity, set_borderless, set_no_tearing, set_sync_interval, set_vsync};
 pub use output_mode::{set_default_present_cap, set_present_size};
 pub use hostmem::title_wc_heap;
 pub use rt::begin_rt_reset_memory_census;

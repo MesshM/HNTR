@@ -31,8 +31,11 @@ fn host_gpu_failed(what: &str) -> ! {
     crate::settings::boot::release_lock();
     larp_loader::log_crash(&format!("larp: host GPU failure: {what}"));
     const DXGI_ERROR_DEVICE_REMOVED: u32 = 0x887A_0005;
+    // The reason Windows gave, where the device was lost: a hung card is not
+    // an unplugged one.
+    let code = larp_gpu::removal_code().unwrap_or(DXGI_ERROR_DEVICE_REMOVED);
     // SAFETY: ends our own process.
-    unsafe { TerminateProcess(GetCurrentProcess(), DXGI_ERROR_DEVICE_REMOVED) };
+    unsafe { TerminateProcess(GetCurrentProcess(), code) };
     unreachable!("the process has ended")
 }
 
