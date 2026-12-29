@@ -10,14 +10,16 @@ const palabras: Record<string, string> = {
   xbox: 'Xbox', playstation: 'PlayStation', steam: 'Steam', keys: 'Teclas', classic: 'Clásico', vodka: 'VODKA', modern: 'Moderno',
   square_dpad_down: 'Cuadrado + abajo', stick_clicks: 'L3 + R3', steam_grip: 'Agarre de Steam', 'top-left': 'Arriba izquierda',
   'top-center': 'Arriba centro', 'top-right': 'Arriba derecha', 'bottom-left': 'Abajo izquierda', 'bottom-right': 'Abajo derecha',
-  all: 'Sí', full: 'Completa', smart: 'Inteligente', essential: 'Esencial', fast: 'Rápida', max: 'Máximo', frame_warp: 'Frame Warp',
+  all: 'Sí', full: 'Completa', smart: 'Inteligente', essential: 'Esencial', fast: 'Rápida', max: 'Máximo', frame_warp: 'Frame Warp', original: 'Original',
 }
 
 export function opcion(clave: string, valor: string): string {
   if (clave === 'perf_overlay') return { off: 'No', mini: 'Simple', medium: 'Completo' }[valor] ?? valor
+  if (clave === 'rt_quality' && valor === 'custom') return 'Personalizada'
+  if (clave === 'near_shadows' && valor === 'high') return 'Alta'
+  if (clave === 'tree_distance') return valor === '1x' ? 'Original' : '×' + valor.replace('x', '').replace('.', ',')
   if (clave === 'view_distance') return valor === '1' ? 'Del juego (×1)' : '×' + valor.replace('.', ',')
   if (clave === 'sharpening') return `${Math.round(Number(valor) * 100)} %`
-  if (clave === 'fg_multiplier' && valor === '3x') return '×3 (experimental)'
   if (clave === 'fg_multiplier') return valor.replace(/^(\d+)x$/, '×$1')
   return palabras[valor] ?? valor.replace(/^(\d+)x(\d+)$/, '$1 × $2').replace(/_/g, ' ')
 }
@@ -44,4 +46,5 @@ export const preajustes: [string, string, string][] = [
   ['series_s', 'Series S', 'Más ligero: FSR Equilibrado con ×2.'],
   ['low_spec_8gb', 'Tarjeta de 8 GB', 'Cuida la memoria de vídeo.'],
   ['high_end_pc', 'Máxima calidad', 'Casi todo en Ultra. Sin medir: puede bajar de 35 FPS.'],
+  ['custom', 'Personalizado', 'Tus ajustes, sin preajuste.'],
 ]

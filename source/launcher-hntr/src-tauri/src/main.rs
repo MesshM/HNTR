@@ -8,7 +8,8 @@ mod secciones;
 mod textos;
 
 use anyhow::{Context, Result, ensure};
-use larp_launcher::{discover, launch, mods, native_setup, saves, store};
+use larp_launcher::{discover, frontier::effective_pipeline, launch, mods, native_setup, saves, store};
+use larp_settings::lmb_config::LmbConfig;
 use serde::Serialize;
 use std::{
     fs,
@@ -77,6 +78,21 @@ struct Inicio {
     jugando: bool,
     preparando: bool,
     version: &'static str,
+    cierre_grafica: bool,
+}
+
+/// Códigos de Windows con los que el juego sale cuando falla la gráfica (colgada, retirada o reiniciada).
+fn es_fallo_de_grafica(codigo: i64) -> bool {
+    matches!(codigo as u32, 0x887A_0005..=0x887A_0007 | 0x887A_0020)
+}
+
+/// La última partida, según el recibo que deja el arranque.
+fn cierre_de_grafica(root: &Path) -> bool {
+    fs::read(root.join("logs").join("session.json"))
+        .ok()
+        .and_then(|datos| serde_json::from_slice::<serde_json::Value>(&datos).ok())
+        .and_then(|recibo| recibo["exit_code"].as_i64())
+        .is_some_and(es_fallo_de_grafica)
 }
 
 #[tauri::command(async)]
@@ -109,14 +125,20 @@ fn inicio(app: State<'_, App>) -> Inicio {
         jugando: app.jugando.load(Ordering::SeqCst),
         preparando: app.preparando.load(Ordering::SeqCst),
         version: env!("CARGO_PKG_VERSION"),
+        cierre_grafica: cierre_de_grafica(&app.root),
         raiz: app.root.clone(),
     }
+}
+
+/// Los ajustes, con lo que el motor hará de verdad en este equipo.
+fn ajustes_de(app: &App, cfg: &LmbConfig) -> Vec<ajustes::Ajuste> {
+    ajustes::lista_con(cfg, &effective_pipeline(&app.root, cfg, &app.hardware()))
 }
 
 #[tauri::command(async)]
 fn leer_ajustes(app: State<'_, App>) -> Salida<Vec<ajustes::Ajuste>> {
     let _guard = app.guardar.lock().unwrap();
-    Ok(ajustes::lista(&store::load_lmb(&app.root).map_err(texto)?))
+    Ok(ajustes_de(&app, &store::load_lmb(&app.root).map_err(texto)?))
 }
 
 #[tauri::command(async)]
@@ -128,7 +150,7 @@ fn cambiar_ajuste(app: State<'_, App>, id: String, valor: String) -> Salida<Vec<
         let (mut cfg, _) = larp_launcher::migrate::migrate_if_needed(&app.root)?;
         ajustes::cambiar(&mut cfg, &id, &valor)?;
         store::save_lmb(&app.root, &cfg, &format!("HNTR: {id}"))?;
-        Ok(ajustes::lista(&store::load_lmb(&app.root)?))
+        Ok(ajustes_de(&app, &store::load_lmb(&app.root)?))
     })()
     .map_err(texto)
 }
@@ -141,7 +163,7 @@ struct Fin {
 }
 
 #[tauri::command(async)]
-fn jugar(handle: AppHandle, app: State<'_, App>) -> Salida<()> {
+fn jugar(handle: AppHandle, app: State<'_, App>, estable: bool) -> Salida<()> {
     app.libre().map_err(texto)?;
     let hechos = serde_json::to_string(&app.hardware()).map_err(|e| e.to_string())?;
     if app.jugando.swap(true, Ordering::SeqCst) {
@@ -150,7 +172,9 @@ fn jugar(handle: AppHandle, app: State<'_, App>) -> Salida<()> {
     std::thread::spawn(move || {
         let app = handle.state::<App>();
         let inicio = Instant::now();
-        let fin = std::panic::catch_unwind(|| launch::play(&app.root, Some(&hechos)))
+        // El modo estable se pide solo para esta partida; no se guarda nada.
+        let extra: &[(&str, &str)] = if estable { &[("LARP_SAFE_MODE", "1")] } else { &[] };
+        let fin = std::panic::catch_unwind(|| launch::play_with_vars(&app.root, Some(&hechos), extra))
             .unwrap_or_else(|_| Err(anyhow::anyhow!("El lanzador falló al abrir el juego.")));
         if let Err(error) = &fin {
             let _ = launch::log_failure(&app.root, &format!("{error:#}"));
@@ -398,4 +422,20 @@ fn main() -> Result<()> {
         })
         .run(tauri::generate_context!())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconoce_un_cierre_de_la_grafica() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!cierre_de_grafica(dir.path()));
+        fs::create_dir_all(dir.path().join("logs")).unwrap();
+        for (codigo, esperado) in [(0x887A_0006_u32 as i32, true), (0x887A_0005_u32 as i32, true), (0, false), (1, false)] {
+            fs::write(dir.path().join("logs/session.json"), format!(r#"{{"exit_code":{codigo}}}"#)).unwrap();
+            assert_eq!(cierre_de_grafica(dir.path()), esperado, "{codigo}");
+        }
+    }
 }

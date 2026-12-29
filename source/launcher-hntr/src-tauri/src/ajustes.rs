@@ -2,6 +2,7 @@
 use anyhow::{Context, Result, ensure};
 use larp_settings::lmb_config::LmbConfig;
 use larp_settings_core::{
+    pipeline::{self, EffectivePipeline, FG_MOST, FgBackend, FgMultiplier, MVFG_OFFERED, PipelineIntent, SystemCaps, fg_most},
     registry::{BlockKind, Kind, RAW_BLOCK_REGISTRY, REGISTRY, RawBlockDef, SettingDef, SettingId, When},
     toml::{LmbValue, parse_tolerant_bool},
 };
@@ -21,6 +22,10 @@ pub struct Ajuste {
     pub reinicia: bool,
     /// Aviso cuando otra opción hace que esta no cuente.
     pub nota: &'static str,
+    /// Lo decide otro ajuste: se ve pero no se cambia.
+    pub bloqueado: bool,
+    /// Solo en el multiplicador: lo que de verdad aplica el motor («off» o «2x»).
+    pub efectivo: &'static str,
     pub nombre: &'static str,
     pub etiqueta: &'static str,
     pub leyenda: &'static str,
@@ -36,9 +41,10 @@ pub struct Ajuste {
 }
 
 /// Sin actualizador propio no hay nada que elegir ahí. La nitidez de sombras del sol no
-/// se ofrece y `lod_scale` va dentro de «Distancia de dibujado». Lo que ya esté guardado se conserva.
+/// se ofrece; `lod_scale` va dentro de «Distancia de dibujado». Lo que ya esté guardado se conserva.
 fn oculto(def: &SettingDef) -> bool {
-    def.section == "updates" || matches!(def.id, SettingId::SunShadowSharpness | SettingId::LodScale)
+    // `rt_gi_ultra` va dentro de «Luz rebotada»: su «Ultra» enciende las dos cosas.
+    def.section == "updates" || matches!(def.id, SettingId::SunShadowSharpness | SettingId::LodScale | SettingId::RtGiUltra)
 }
 
 /// Campos del juego que no se ha visto que lea nadie.
@@ -47,25 +53,34 @@ const SIN_LECTOR: [&str; 4] = ["desired_fps", "graphics_quality_preset", "textur
 /// `view_distance` y `lod_scale` mueven el mismo valor del juego: una sola lista para los dos.
 const DISTANCIAS: [&str; 8] = ["0.25", "0.5", "0.75", "1", "1.25", "1.5", "2", "4"];
 
-/// Lo que el motor hace de verdad con cada generador: FSR y XeSS se quedan en ×2 en estas
-/// gráficas y MVFG se ofrece hasta ×3 (experimental). Nunca ×4 o más.
-fn multiplicadores(generador: &str) -> &'static [&'static str] {
-    match generador {
-        "off" => &["off"],
-        "mvfg" => &["off", "2x", "3x"],
-        _ => &["off", "2x"],
-    }
+/// Con un escalón de «Calidad del trazado de rayos» el motor pone estos por su cuenta.
+const CON_ESCALON: [&str; 7] = [
+    "raw_block.global_illumination_quality",
+    "graphics.reflection_quality",
+    "raw_block.bvh_quality",
+    "raw_block.rt_directional_shadows",
+    "raw_block.rt_local_shadows",
+    "graphics.rt_ultra",
+    "graphics.rt_distant_full",
+];
+
+fn lo_decide_el_escalon(escalon: &str, id: &str) -> bool {
+    escalon != "custom" && CON_ESCALON.contains(&id)
 }
 
-/// El trazado de rayos solo ofrece los filtros que no dejan los reflejos sin limpiar.
-const FILTROS_RT: [&str; 3] = ["off", "crisp", "max"];
-
-/// El registro nombra perfiles que la biblioteca no sabe aplicar o que son otro con distinto nombre.
+/// El registro nombra perfiles que la biblioteca no sabe aplicar o que son otro con distinto
+/// nombre, y generadores y multiplicadores que esta versión no ofrece.
 fn sin_uso(def: &SettingDef, opcion: &str) -> bool {
-    let mut cfg = LmbConfig::default();
-    def.id == SettingId::GraphicsPreset
-        && (cfg.apply_profile(opcion).is_err()
-            || cfg.document().get(def.section, def.key).and_then(LmbValue::scalar_text).as_deref() != Some(opcion))
+    match def.id {
+        SettingId::GraphicsPreset => {
+            let mut cfg = LmbConfig::default();
+            cfg.apply_profile(opcion).is_err()
+                || cfg.document().get(def.section, def.key).and_then(LmbValue::scalar_text).as_deref() != Some(opcion)
+        }
+        SettingId::FgBackend => !MVFG_OFFERED && FgBackend::parse(opcion) == Some(FgBackend::Mvfg),
+        SettingId::FgMultiplier => FgMultiplier::from_token(opcion).is_some_and(|m| m.factor() > FG_MOST.factor()),
+        _ => false,
+    }
 }
 
 fn normal(texto: String, bool: bool) -> String {
@@ -85,6 +100,8 @@ fn de_registro(cfg: &larp_settings_core::toml::LmbDoc, def: &'static SettingDef)
         apartado: "",
         reinicia: def.when == When::Restart,
         nota: "",
+        bloqueado: false,
+        efectivo: "",
         // Un ajuste sin texto propio sale con el nombre del motor; hay una prueba que lo impide.
         nombre: def.label,
         etiqueta: "",
@@ -134,6 +151,8 @@ fn de_bloque(cfg: &larp_settings_core::toml::LmbDoc, def: &'static RawBlockDef) 
         apartado: "",
         reinicia: def.when == When::Restart,
         nota: "",
+        bloqueado: false,
+        efectivo: "",
         nombre: def.label,
         etiqueta: "",
         leyenda: "",
@@ -157,11 +176,18 @@ fn ajustar(a: &mut Ajuste, doc: &larp_settings_core::toml::LmbDoc) {
     (_, a.grupo, a.apartado) = secciones::lugar(&a.id);
     let guardado = |clave: &str| doc.get("graphics", clave).and_then(LmbValue::scalar_text);
     match a.clave {
-        "rt_ultra" => a.opciones = FILTROS_RT.map(String::from).to_vec(),
-        "fg_multiplier" => {
-            let generador = guardado("fg_backend").unwrap_or_else(|| "auto".into());
-            a.opciones = multiplicadores(&generador).iter().map(|v| v.to_string()).collect();
+        "global_illumination_quality" if guardado("rt_gi_ultra").and_then(|v| parse_tolerant_bool(&v)) == Some(true) => {
+            a.valor = "ultra".into();
         }
+        // Los valores de antes se usan como `crisp`; en el archivo se quedan como están.
+        "rt_ultra" if ["raw", "rr", "auto"].contains(&a.valor.as_str()) => a.valor = "crisp".into(),
+        "fg_multiplier" => match guardado("fg_backend").and_then(|v| FgBackend::parse(&v)) {
+            Some(FgBackend::Off) => a.opciones = vec!["off".into()],
+            otro => {
+                let most = fg_most(otro.unwrap_or(FgBackend::Auto)).0.factor();
+                a.opciones.retain(|o| FgMultiplier::from_token(o).is_some_and(|m| m.factor() <= most));
+            }
+        },
         "view_distance" => {
             a.opciones = DISTANCIAS.map(String::from).to_vec();
             if let Some(objetos) = guardado("lod_scale").and_then(|v| v.parse::<f64>().ok())
@@ -187,9 +213,11 @@ fn nota(id: &str, valor: &str, de: &HashMap<String, String>) -> &'static str {
         "graphics.fg_multiplier" if valor != "off" && v("graphics.fg_backend") == "off" => {
             "El generador está en «No»: no se generan fotogramas."
         }
-        "graphics.fg_multiplier" if v("graphics.fg_backend") != "mvfg" && !["off", "2x"].contains(&valor) => {
-            "Con este generador se queda en ×2."
+        "graphics.fg_multiplier" if valor != "off" && v("efectivo") == "off" => {
+            "Con esta configuración no se generan fotogramas."
         }
+        "graphics.fg_multiplier" if valor != "off" && valor != v("efectivo") => "En esta versión se queda en ×2.",
+        "graphics.fg_backend" if !MVFG_OFFERED && valor == "mvfg" => "MVFG no se usa en esta versión: se genera con FSR.",
         "graphics.fg_camera" if !genera => "Solo cuenta con la generación activada.",
         "graphics.standalone_rtao" if !["fsr", "xess"].contains(&v("graphics.upscaler")) => "Necesita FSR o XeSS.",
         "graphics.latency_mode" if valor != "off" && genera && !si("graphics.frame_warp_with_fg") => {
@@ -210,6 +238,9 @@ fn nota(id: &str, valor: &str, de: &HashMap<String, String>) -> &'static str {
         "graphics.motion_blur_scale" | "graphics.motion_blur_limit" if !si("graphics.motion_blur") => {
             "Solo cuenta con el desenfoque activado."
         }
+        "graphics.near_shadows" if valor != "original" && ["low", "medium"].contains(&v("graphics.directional_shadow_quality")) => {
+            "Solo se nota con «Sombras del sol» en Alto o Ultra."
+        }
         "graphics.aim_vignette" if !si("graphics.vignette") => "No se ve con «Bordes oscuros» apagado.",
         "controls.ds_haptics_gain" if !si("controls.ds_haptics") => "Solo cuenta con la vibración detallada activada.",
         "controls.ds_trigger_strength" | "controls.ds_trigger_rumble" if !si("controls.ds_triggers") => {
@@ -222,7 +253,14 @@ fn nota(id: &str, valor: &str, de: &HashMap<String, String>) -> &'static str {
     }
 }
 
+/// La lista sin saber nada del equipo.
 pub fn lista(cfg: &LmbConfig) -> Vec<Ajuste> {
+    let intento = PipelineIntent::from_lmb(&cfg.document());
+    lista_con(cfg, &pipeline::resolve_pipeline(&intento, &SystemCaps::default()))
+}
+
+/// `resuelto` es lo que el motor hará con estos ajustes en este equipo.
+pub fn lista_con(cfg: &LmbConfig, resuelto: &EffectivePipeline) -> Vec<Ajuste> {
     let doc = cfg.document();
     let mut lista: Vec<Ajuste> = REGISTRY
         .iter()
@@ -234,9 +272,18 @@ pub fn lista(cfg: &LmbConfig) -> Vec<Ajuste> {
             a
         })
         .collect();
-    let valores: HashMap<String, String> = lista.iter().map(|a| (a.id.clone(), a.valor.clone())).collect();
+    let mut valores: HashMap<String, String> = lista.iter().map(|a| (a.id.clone(), a.valor.clone())).collect();
+    valores.insert("efectivo".into(), resuelto.fg_multiplier.as_str().into());
+    let escalon = valores.get("graphics.rt_quality").map_or("custom", String::as_str);
     for a in &mut lista {
         a.nota = nota(&a.id, &a.valor, &valores);
+        if a.clave == "fg_multiplier" {
+            a.efectivo = resuelto.fg_multiplier.as_str();
+        }
+        a.bloqueado = lo_decide_el_escalon(escalon, &a.id);
+        if a.bloqueado {
+            a.nota = "Lo decide «Calidad del trazado de rayos»: el valor de aquí no se usa. Ponla en «Personalizada» para cambiarlo.";
+        }
     }
     lista.sort_by_cached_key(|a| secciones::lugar(&a.id).0);
     lista
@@ -254,6 +301,13 @@ pub fn cambiar(cfg: &mut LmbConfig, id: &str, valor: &str) -> Result<()> {
                 doc.set(BLOQUE, clave, LmbValue::Bool(parse_tolerant_bool(valor).unwrap_or_default()));
             } else {
                 doc.set(BLOQUE, clave, valor);
+            }
+            if clave == "global_illumination_quality" {
+                if valor == "ultra" {
+                    doc.set("graphics", "rt_gi_ultra", LmbValue::Bool(true));
+                } else if doc.get("graphics", "rt_gi_ultra").is_some() {
+                    doc.set("graphics", "rt_gi_ultra", LmbValue::Bool(false));
+                }
             }
         });
         return Ok(());
@@ -291,7 +345,18 @@ pub fn cambiar(cfg: &mut LmbConfig, id: &str, valor: &str) -> Result<()> {
         SettingId::ControlPreset if valor != "custom" => cfg.apply_controls_preset(valor),
         _ => {}
     }
-    cfg.edit_document(|doc| doc.set(seccion, clave, valor));
+    cfg.edit_document(|doc| {
+        doc.set(seccion, clave, valor);
+        // Path tracing y Ray Regeneration no van juntos: encender uno apaga el otro.
+        let otro = match clave {
+            "path_tracing" => "ray_regeneration",
+            "ray_regeneration" => "path_tracing",
+            _ => return,
+        };
+        if parse_tolerant_bool(valor) == Some(true) && doc.get("graphics", otro).is_some() {
+            doc.set("graphics", otro, LmbValue::Bool(false));
+        }
+    });
     Ok(())
 }
 
@@ -343,19 +408,35 @@ mod tests {
     }
 
     #[test]
-    fn el_multiplicador_solo_ofrece_lo_que_da_el_generador() {
-        let casos: [(&str, &[&str]); 5] = [
-            ("auto", &["off", "2x"]),
-            ("fsr", &["off", "2x"]),
-            ("xess", &["off", "2x"]),
-            ("mvfg", &["off", "2x", "3x"]),
-            ("off", &["off"]),
-        ];
-        for (generador, esperado) in casos {
+    fn no_hay_mas_de_x2_ni_mvfg() {
+        for (generador, esperado) in [("auto", &["off", "2x"][..]), ("fsr", &["off", "2x"]), ("xess", &["off", "2x"]), ("off", &["off"])] {
             let mut cfg = LmbConfig::default();
             cambiar(&mut cfg, "graphics.fg_backend", generador).unwrap();
             assert_eq!(ajuste(&cfg, "graphics.fg_multiplier").opciones, esperado, "{generador}");
         }
+        assert!(!ajuste(&LmbConfig::default(), "graphics.fg_backend").opciones.iter().any(|o| o == "mvfg"));
+    }
+
+    #[test]
+    fn un_mvfg_o_x3_guardado_se_lee_se_conserva_y_corre_a_x2() {
+        let mut cfg = LmbConfig::parse("[graphics]\nfg_backend = \"mvfg\"\nfg_multiplier = \"3x\"\n").unwrap();
+        let multiplicador = ajuste(&cfg, "graphics.fg_multiplier");
+        assert_eq!((multiplicador.valor.as_str(), multiplicador.efectivo), ("3x", "2x"));
+        assert!(!multiplicador.nota.is_empty());
+        assert!(!ajuste(&cfg, "graphics.fg_backend").nota.is_empty());
+        cambiar(&mut cfg, "display.vsync", "on").unwrap();
+        for (clave, valor) in [("fg_backend", "mvfg"), ("fg_multiplier", "3x")] {
+            assert_eq!(cfg.document().get("graphics", clave).and_then(LmbValue::scalar_text).as_deref(), Some(valor), "{clave}");
+        }
+    }
+
+    #[test]
+    fn inicio_no_anuncia_una_generacion_que_el_motor_no_aplica() {
+        let efectivo = |texto: &str| ajuste(&LmbConfig::parse(texto).unwrap(), "graphics.fg_multiplier").efectivo;
+        assert_eq!(efectivo("[graphics]\nfg_multiplier = \"2x\"\n"), "2x");
+        assert_eq!(efectivo("[graphics]\nupscaler = \"off\"\nfg_multiplier = \"2x\"\n"), "off");
+        assert_eq!(efectivo("[graphics]\nfg_backend = \"off\"\nfg_multiplier = \"2x\"\n"), "off");
+        assert_eq!(efectivo("[graphics]\nfg_backend = \"xess\"\nfg_multiplier = \"2x\"\n"), "off");
     }
 
     #[test]
@@ -363,7 +444,7 @@ mod tests {
         let texto = "[graphics]\nfg_multiplier = \"4x\"\nrt_ultra = \"rr\"\nsun_shadow_sharpness = \"200\"\n";
         let mut cfg = LmbConfig::parse(texto).unwrap();
         assert_eq!(ajuste(&cfg, "graphics.fg_multiplier").valor, "4x");
-        assert_eq!(ajuste(&cfg, "graphics.rt_ultra").valor, "rr");
+        assert_eq!(ajuste(&cfg, "graphics.rt_ultra").valor, "crisp");
         // Cambiar otra cosa no lo toca.
         cambiar(&mut cfg, "display.vsync", "on").unwrap();
         let cfg = LmbConfig::parse(&cfg.serialize()).unwrap();
@@ -428,6 +509,72 @@ mod tests {
         assert!(!ajuste(&cfg, "graphics.upscaler_mode").nota.is_empty());
         cambiar(&mut cfg, "graphics.fg_multiplier", "2x").unwrap();
         assert!(!ajuste(&cfg, "graphics.fg_multiplier").nota.is_empty());
+    }
+
+    #[test]
+    fn luz_rebotada_ultra_enciende_y_apaga_las_dos_cosas() {
+        let gi = "raw_block.global_illumination_quality";
+        let extra = |cfg: &LmbConfig| cfg.document().get("graphics", "rt_gi_ultra").and_then(LmbValue::scalar_text);
+        let mut cfg = LmbConfig::default();
+        cambiar(&mut cfg, gi, "ultra").unwrap();
+        assert_eq!(extra(&cfg).as_deref(), Some("true"));
+        cambiar(&mut cfg, gi, "high").unwrap();
+        assert_eq!(extra(&cfg).as_deref(), Some("false"));
+        assert_eq!(ajuste(&cfg, gi).valor, "high");
+        assert!(!lista(&cfg).iter().any(|a| a.id == "graphics.rt_gi_ultra"));
+        let cfg = LmbConfig::parse("[graphics]\nrt_gi_ultra = true\n").unwrap();
+        assert_eq!(ajuste(&cfg, gi).valor, "ultra");
+    }
+
+    #[test]
+    fn toda_clave_de_las_secciones_existe_en_el_registro_del_lanzador() {
+        // Sin excepciones: lo que el registro no conoce no saldría, y en silencio.
+        let conocidas: std::collections::HashSet<String> = REGISTRY
+            .iter()
+            .map(|d| format!("{}.{}", d.section, d.key))
+            .chain(RAW_BLOCK_REGISTRY.iter().map(|d| format!("{BLOQUE}.{}", d.key)))
+            .collect();
+        let faltan: Vec<_> = secciones::SECCIONES.iter().flat_map(|s| s.2).filter(|id| !conocidas.contains(**id)).collect();
+        assert!(faltan.is_empty(), "{faltan:?}");
+    }
+
+    #[test]
+    fn las_opciones_de_la_1_2_0_se_ven() {
+        let ids: Vec<_> = lista(&LmbConfig::default()).into_iter().map(|a| a.id).collect();
+        for id in [
+            "graphics.screen_res_textures", "graphics.near_shadows", "graphics.tree_distance",
+            "graphics.rt_quality", "display.menu_fps_limit", "diag.gpu_crash_details", "diag.safe_mode",
+        ] {
+            assert!(ids.iter().any(|x| x == id), "{id}");
+        }
+    }
+
+    #[test]
+    fn un_escalon_de_rayos_bloquea_los_ajustes_que_manda() {
+        let mandados = [
+            "raw_block.global_illumination_quality", "graphics.reflection_quality", "raw_block.bvh_quality",
+            "raw_block.rt_directional_shadows", "raw_block.rt_local_shadows", "graphics.rt_ultra",
+        ];
+        let mut cfg = LmbConfig::default();
+        for (escalon, bloqueado) in [("custom", false), ("performance", true), ("ultra", true)] {
+            cambiar(&mut cfg, "graphics.rt_quality", escalon).unwrap();
+            for id in mandados {
+                assert_eq!(ajuste(&cfg, id).bloqueado, bloqueado, "{escalon} {id}");
+            }
+            assert!(!ajuste(&cfg, "graphics.upscaler").bloqueado);
+        }
+    }
+
+    #[test]
+    fn el_diagnostico_sobrevive_a_un_cambio_hecho_por_fuera() {
+        let antes = LmbConfig::default();
+        let mut mio = antes.clone();
+        cambiar(&mut mio, "diag.gpu_crash_details", "on").unwrap();
+        let mut disco = antes.clone();
+        cambiar(&mut disco, "display.vsync", "on").unwrap();
+        mio.rebase_document(&antes, &disco);
+        assert_eq!(ajuste(&mio, "diag.gpu_crash_details").valor, "on");
+        assert_eq!(ajuste(&mio, "display.vsync").valor, "on");
     }
 
     #[test]

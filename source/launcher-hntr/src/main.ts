@@ -10,17 +10,17 @@ import './estilos/lanzador.css'
 
 interface Inicio {
   raiz: string; juego: string | null; listo: boolean; detalle: string; grafica: string | null; vramMib: number | null
-  ramMib: number; monitores: [string, string][]; jugando: boolean; preparando: boolean; version: string
+  ramMib: number; monitores: [string, string][]; jugando: boolean; preparando: boolean; version: string; cierreGrafica: boolean
 }
 interface Ajuste {
-  id: string; clave: string; grupo: string; apartado: string; reinicia: boolean; nota: string; nombre: string; etiqueta: string; leyenda: string; coste: string; tipo: string; opciones: string[]
+  id: string; clave: string; grupo: string; apartado: string; reinicia: boolean; nota: string; bloqueado: boolean; efectivo: string; nombre: string; etiqueta: string; leyenda: string; coste: string; tipo: string; opciones: string[]
   minimo: number; maximo: number; paso: number; unidad: string; valor: string; defecto: string
 }
 interface Copia { id: string; fecha: number; bytes: number }
 interface Mod { id: string; nombre: string; detalle: string; activo: boolean; fijo: boolean }
 interface Paso { etapa: string; hecho: number; total: number; bytes: number; bytesTotal: number }
 
-const paginas = [['Play', 'Jugar'], ['Settings', 'Ajustes'], ['Saves', 'Partidas'], ['Mods', 'Mods'], ['System', 'Sistema']] as const
+const paginas = [['Play', 'Inicio'], ['Settings', 'Ajustes'], ['Saves', 'Partidas'], ['Mods', 'Mods'], ['System', 'Sistema']] as const
 type Pagina = (typeof paginas)[number][0]
 const temas: [string, string][] = [['cristal', 'Cristal'], ['ember', 'Atardecer']]
 
@@ -100,6 +100,7 @@ function montar(): void {
           <div class="listo">
             <div role="status"><strong id="home-title"></strong><span id="home-detail"></span></div>
             <button type="button" class="btn primary btn-launch" id="home-launch" data-accion="principal"></button>
+            <div class="cierre" id="home-cierre" hidden><span>La última partida se cerró por un fallo de la gráfica.</span>${boton('estable', 'Abrir en modo estable', 'sm')}</div>
             <div class="shader-progress" id="home-progress" hidden><div><span class="shader-pct" id="pct"></span><span id="pct-texto"></span></div>
               <div class="progress-track" id="pista" role="progressbar" aria-label="Progreso"><div class="progress-fill" id="relleno"></div></div></div>
           </div>
@@ -157,12 +158,10 @@ function estado(): [string, string, string, boolean] {
 const valor = (id: string) => ajustes.find(a => a.id === id)
 const ver = (id: string) => { const a = valor(id); return a ? opcion(a.clave, a.valor) : '—' }
 
-/** Lo que de verdad hará el juego: FSR y XeSS recortan un ×3 guardado a ×2. */
+/** Lo que de verdad hará el juego, según el mismo resolvedor que usa el arranque. */
 function generacion(): string {
-  const generador = valor('graphics.fg_backend'), m = valor('graphics.fg_multiplier')
-  if (!m || m.valor === 'off' || generador?.valor === 'off') return 'No'
-  const real = generador?.valor === 'mvfg' || m.opciones.includes(m.valor) ? m.valor : '2x'
-  return opcion('fg_multiplier', real)
+  const real = valor('graphics.fg_multiplier')?.efectivo
+  return real && real !== 'off' ? opcion('fg_multiplier', real) : 'No'
 }
 
 function pintarEstado(): void {
@@ -175,6 +174,8 @@ function pintarEstado(): void {
     b.innerHTML = `${parar ? icons.stop : icons.play}<span>${texto}</span>`
     b.disabled = !activo
   }
+  // Solo si el motor conoce el modo estable.
+  el('home-cierre').hidden = !(datos?.cierreGrafica && datos.listo && !ocupado() && valor('diag.safe_mode'))
   const barra = !!parar && !!paso
   el('home-progress').hidden = !barra
   if (barra && paso) {
@@ -197,7 +198,7 @@ function pintarEstado(): void {
 }
 
 function control(a: Ajuste, nombre: string): string {
-  const id = 'aj-' + a.id, comun = `id="${esc(id)}" data-ajuste="${esc(a.id)}" aria-label="${esc(nombre)}"${ocupado() ? ' disabled' : ''}`
+  const id = 'aj-' + a.id, comun = `id="${esc(id)}" data-ajuste="${esc(a.id)}" aria-label="${esc(nombre)}"${ocupado() || a.bloqueado ? ' disabled' : ''}`
   if (a.tipo === 'interruptor') return `<span class="switch"><input type="checkbox" role="switch" ${comun}${a.valor === 'on' ? ' checked' : ''}><span class="switch-track" aria-hidden="true"></span></span>`
   if (a.tipo === 'lista' || a.tipo === 'monitor') {
     const lista: [string, string][] = a.tipo === 'monitor' ? [...(datos?.monitores ?? [])] : a.opciones.map(o => [o, opcion(a.clave, o)])
@@ -214,7 +215,7 @@ function fila(a: Ajuste): string {
   return `<div class="setting-row${cambiado ? ' is-modified' : ''}"><div class="setting-info"><div class="setting-label-row">
     <label class="setting-label" for="aj-${esc(a.id)}">${esc(a.nombre)}</label>${a.etiqueta ? `<span class="chip">${esc(a.etiqueta)}</span>` : ''}${a.reinicia ? '<span class="chip reinicia" title="Si lo cambias desde el menú F10, hay que reiniciar el juego.">Pide reiniciar</span>' : ''}</div>
     ${a.leyenda ? `<p class="setting-desc">${esc(a.leyenda)}</p>` : ''}${a.coste ? `<p class="setting-coste">${esc(a.coste)}</p>` : ''}${a.nota ? `<p class="setting-nota">${esc(a.nota)}</p>` : ''}</div>
-    <div class="setting-control-cell">${cambiado && !ocupado() ? `<button type="button" class="btn sm icon-only ghost" data-volver="${esc(a.id)}" title="Volver al valor inicial" aria-label="Volver al valor inicial: ${esc(a.nombre)}">${icons.revert}</button>` : ''}${control(a, a.nombre)}</div></div>`
+    <div class="setting-control-cell">${cambiado && !ocupado() && !a.bloqueado ? `<button type="button" class="btn sm icon-only ghost" data-volver="${esc(a.id)}" title="Volver al valor inicial" aria-label="Volver al valor inicial: ${esc(a.nombre)}">${icons.revert}</button>` : ''}${control(a, a.nombre)}</div></div>`
 }
 
 const plano = (t: string) => t.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
@@ -223,7 +224,7 @@ function tarjetas(a: Ajuste): string {
   const bloqueo = ocupado() ? ' disabled' : ''
   return `<h2 class="bloque">Preajuste</h2><div class="preajustes">${preajustes.filter(([v]) => a.opciones.includes(v)).map(([v, t, d]) =>
     `<button type="button" class="preajuste" id="pre-${v}" data-preajuste="${v}" aria-pressed="${a.valor === v}"${bloqueo}><b>${t}</b><span>${d}</span></button>`).join('')}</div>
-    <p class="setting-desc">${esc(a.leyenda)}${a.valor === 'custom' ? ' Ahora: personalizado.' : ''}</p>`
+    <p class="setting-desc">${esc(a.leyenda)}</p>`
 }
 
 /** Las filas de una sección, apartado por apartado. */
@@ -353,7 +354,7 @@ async function elegir(): Promise<void> {
   if (typeof dir === 'string') await preparar(dir)
 }
 
-async function principal(): Promise<void> {
+async function principal(estable = false): Promise<void> {
   if (!datos) return
   if (datos.preparando) return void pedir('cancelar_preparacion')
   if (!datos.listo) return datos.juego ? preparar(datos.juego) : elegir()
@@ -361,7 +362,7 @@ async function principal(): Promise<void> {
   desde = Date.now()
   carga = 'Abriendo el juego…'
   aviso()
-  try { await invoke('jugar') } catch (error) { await recargar(); aviso(String(error), true); return }
+  try { await invoke('jugar', { estable }) } catch (error) { await recargar(); aviso(String(error), true); return }
   pintar()
 }
 
@@ -373,6 +374,7 @@ async function accion(boton: HTMLElement): Promise<void> {
     case 'cerrar': return ventana.close()
     case 'cerrar-aviso': return aviso()
     case 'principal': return principal()
+    case 'estable': return principal(true)
     case 'elegir': return elegir()
     case 'preparar': return datos?.juego ? preparar(datos.juego) : undefined
     case 'si': case 'no': return el<HTMLDialogElement>('dialogo').close(boton.dataset.accion)

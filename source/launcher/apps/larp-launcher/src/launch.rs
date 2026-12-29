@@ -1137,6 +1137,28 @@ pub fn play_with_options(
     profile: Option<&str>,
     force_v3: bool,
 ) -> Result<i32> {
+    play_inner(root, facts, profile, force_v3, &[])
+}
+
+/// Como [`play`], con variables para esta partida y ninguna más.
+pub fn play_with_vars(root: &Path, facts: Option<&str>, extra: &[(&str, &str)]) -> Result<i32> {
+    play_inner(root, facts, None, false, extra)
+}
+
+/// Las variables de esta partida, sobre las del plan. El arranque limpia las `LARP_*`
+/// heredadas, así que lo que se pida para una partida tiene que entrar aquí.
+fn with_run_vars(mut vars: Map<String>, extra: &[(&str, &str)]) -> Map<String> {
+    vars.extend(extra.iter().map(|&(key, value)| (key.to_owned(), value.to_owned())));
+    vars
+}
+
+fn play_inner(
+    root: &Path,
+    facts: Option<&str>,
+    profile: Option<&str>,
+    force_v3: bool,
+    extra: &[(&str, &str)],
+) -> Result<i32> {
     let _textures = if discover::launch_target(root) == LaunchTarget::NativeDirect {
         Some(
             native_setup::texture_bake_lock(&resolved_root(root)?)
@@ -1174,6 +1196,7 @@ pub fn play_with_options(
         #[cfg(windows)]
         _mutex,
     } = plan;
+    let vars = with_run_vars(vars, extra);
     let root = base.as_path();
     let _slot = claim_cache_slot(root, slot)?;
 
@@ -1517,6 +1540,26 @@ mod tests {
         assert_eq!(v07[7], "--progress-file");
         assert!(v07[8].ends_with("prewarm-progress.json"));
         assert_eq!(&v07[9..], ["--card-budget", "512", "--"]);
+    }
+    #[test]
+    fn safe_mode_reaches_the_child_for_that_run_only() {
+        if std::env::var_os("LARP_TEST_SAFE_CHILD").is_some() {
+            std::process::exit(if std::env::var("LARP_SAFE_MODE").as_deref() == Ok("1") { 38 } else { 39 });
+        }
+        let plan = Map::from([("LARP_TEST_SAFE_CHILD".into(), "yes".into())]);
+        for (extra, code) in [(&[("LARP_SAFE_MODE", "1")][..], 38), (&[][..], 39)] {
+            let d = tempfile::tempdir().unwrap();
+            let mut child = spawn(
+                d.path(),
+                &std::env::current_exe().unwrap(),
+                &["--exact".into(), "launch::tests::safe_mode_reaches_the_child_for_that_run_only".into()],
+                &with_run_vars(plan.clone(), extra),
+                &Map::new(),
+                logs(d.path()).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(child.wait().unwrap(), code);
+        }
     }
     #[test]
     fn parked_child() {

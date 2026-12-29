@@ -181,6 +181,7 @@ summary small { font-weight: 500; text-transform: none; letter-spacing: 0; }
 #home-detail { color: var(--fg-muted); }
 #home-launch { min-width: 220px; padding-block: 15px; font-size: 20px; }
 .shader-progress { width: 100%; }
+.cierre { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; width: 100%; color: var(--warn); font-weight: 600; }
 .shader-pct { margin-right: 8px; font-weight: 700; }
 .progress-track { height: 6px; margin-top: 6px; overflow: hidden; border-radius: 999px; background: var(--linea); }
 .progress-fill { width: 0; height: 100%; background: var(--accent); transition: width .3s var(--suave); }

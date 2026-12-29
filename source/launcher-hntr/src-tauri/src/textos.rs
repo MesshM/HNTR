@@ -43,16 +43,20 @@ textos! {
     "display.frame_rate" => "Límite de FPS", "Estabilidad", "Un tope para un ritmo más regular y menos calor. 0 es sin límite.";
     "display.sync_interval" => "Refrescos por cuadro", "Avanzado", "Reparte cada cuadro en 1 a 4 refrescos de la pantalla. 0 lo decide el juego.";
     "display.background_fps" => "FPS al minimizar", "Ahorro", "Baja el ritmo mientras estás en otra ventana.";
+    "display.menu_fps_limit" => "Límite en pausa y mapa", "Ahorro", "Tope de FPS en la pausa y el mapa, para que la gráfica no trabaje de más. 0 es sin tope; 60 va bien.";
 
     // Gráficos
     "meta.profile" => "Preajuste", "Un clic", "Deja el conjunto listo de golpe y después puedes retocarlo. Cambia también el escalado y la generación.";
     "meta.console" => "Valores de partida", "Base", "De qué consola salen los ajustes que no toques.";
     "graphics.texture_detail" => "Ahorro de texturas", "Memoria", "Usa texturas más simples si la memoria de vídeo se llena. De cerca se ven más borrosas.";
     "graphics.texture_bias" => "Nitidez de texturas lejanas", "Distancia", "Valores bajos: más detalle y posible centelleo. Valores altos: imagen más suave.";
+    "graphics.screen_res_textures" => "Texturas para tu resolución", "Detalle", "Carga las texturas para la resolución de tu pantalla y no para la interna del escalado. Cambian menos al acercarte y ocupan más memoria de vídeo.";
     "graphics.aniso_16" => "Suelos y paredes nítidos", "16×", "Las texturas se mantienen claras también vistas de lado.";
     "graphics.view_distance" => "Distancia de dibujado", "Horizonte", "Retrasa el cambio a modelos simples. Más distancia: menos saltos a la vista y más carga para el equipo.";
+    "graphics.tree_distance" => "Distancia de árboles", "Vegetación", "Los árboles mantienen su modelo detallado hasta más lejos y cambian menos a la vista. Pide más a la gráfica.";
     "graphics.tree_tessellation" => "Relieve de árboles", "Detalle", "Troncos y ramas con más volumen.";
     "graphics.directional_shadow_quality" => "Sombras del sol", "Calidad", "Más definición en las sombras al aire libre.";
+    "graphics.near_shadows" => "Sombras cercanas", "Definición", "«Alta» afina las sombras junto al personaje y amplía la zona nítida. Usa más memoria de vídeo.";
     "graphics.local_shadow_quality" => "Sombras de farolas y focos", "Calidad", "Más definición en las sombras de las luces artificiales.";
     "graphics.soft_shadows" => "Sombras suaves", "Realismo", "Bordes que se difuminan con la distancia.";
     "graphics.hair_tile_shadows" => "Sombras del pelo", "Personajes", "El pelo se oscurece a sí mismo y gana volumen.";
@@ -72,23 +76,21 @@ textos! {
     "graphics.upscaler" => "Escalado", "Más FPS", "Dibuja menos píxeles y reconstruye la imagen. En una gráfica AMD, elige FSR.";
     "graphics.upscaler_mode" => "Modo de escalado", "Imagen o fluidez", "Calidad se ve más nítida; Equilibrado y Rendimiento dan más FPS.", "Medido frente a Calidad: Equilibrado +7 % de FPS, Rendimiento +13 %.";
     "graphics.sharpening" => "Enfoque de imagen", "Nitidez", "Realza los bordes después de escalar. Demasiado deja halos.";
-    "graphics.fg_backend" => "Generador de fotogramas", "Fluidez", "Quién crea los fotogramas intermedios. «Automático» usa FSR en AMD; MVFG es el generador propio de HNTR.";
-    "graphics.fg_multiplier" => "Fotogramas generados", "Fluidez", "El movimiento se ve más fluido, pero la respuesta sigue la de los FPS reales. Con FSR y XeSS, ×2 como máximo.", "Medido con FSR ×2: sin generar hay un 11 % más de FPS reales y la mitad en pantalla.";
+    "graphics.fg_backend" => "Generador de fotogramas", "Fluidez", "Quién crea los fotogramas intermedios. «Automático» usa FSR en AMD.";
+    "graphics.fg_multiplier" => "Fotogramas generados", "Fluidez", "×2 añade un fotograma generado a cada uno real. El movimiento se ve más fluido, pero la respuesta sigue la de los FPS reales.", "Medido con FSR ×2: sin generar hay un 11 % más de FPS reales y la mitad en pantalla.";
     "graphics.fg_camera" => "Datos de cámara", "Avanzado", "«Real» usa la cámara del juego; «Proyección», solo si ves fallos en los fotogramas generados.";
     "graphics.ui_half" => "Resolución de la interfaz", "Avanzado", "«Del juego» respeta su tamaño; «No» la dibuja completa.";
 
     // Iluminación y rayos
     "raw_block.lighting_quality" => "Luz general", "Calidad", "Nivel de detalle de la iluminación del juego.";
-    "raw_block.global_illumination_quality" => "Luz rebotada", "Trazado", "La luz que se refleja de unas superficies a otras.";
+    "raw_block.global_illumination_quality" => "Luz rebotada", "Trazado", "La luz que se refleja de unas superficies a otras. «Ultra» activa además su trazado Ultra: pide bastante más gráfica y memoria de vídeo.";
     "graphics.reflection_quality" => "Reflejos", "Calidad", "Charcos, cristales y carrocerías más fieles.";
     "raw_block.rt_directional_shadows" => "Sombras del sol con rayos", "Trazado", "Calcula las sombras del sol con trazado de rayos.";
     "raw_block.rt_local_shadows" => "Sombras de luces con rayos", "Trazado", "Calcula las sombras de farolas y focos con trazado de rayos.";
     "raw_block.bvh_quality" => "Detalle de la escena para rayos", "Avanzado", "Cuánta geometría ven los rayos.";
+    "graphics.rt_quality" => "Calidad del trazado de rayos", "Trazado", "Un solo mando para la luz y los reflejos calculados con rayos. «Rendimiento» es lo más ligero; «Personalizada» respeta tus ajustes sueltos.", "«Equilibrado» casi no cambió los FPS en una pasada. «Calidad» y «Ultra» están sin medir tal como quedan.";
     "graphics.rt_ultra" => "Limpieza de reflejos", "Imagen", "«Nítido» y «Máximo» reducen el ruido y la estela de los reflejos con rayos.";
-    "graphics.rt_gi_ultra" => "Luz rebotada Ultra", "Experimental", "Luz indirecta más rica. Pide bastante más gráfica y memoria de vídeo.";
     "graphics.ray_regeneration" => "Reflejos con IA", "AMD", "La IA de AMD (FSR Ray Regeneration) limpia los reflejos. Algún cristal puede verse mal. Necesita una RX 9000 y la DLL de AMD.", "Medido en ciudad: de 42 a 34 FPS reales.";
-    "graphics.standalone_rtao" => "Sombra de contacto con rayos", "Experimental", "Oscurece rincones y bajos de los coches. Funciona con FSR o XeSS.";
-    "graphics.rt_distant_full" => "Sombras lejanas completas", "Experimental", "Calcula con rayos cada píxel de las sombras lejanas. Pide más a la gráfica.";
 
     // Latencia
     "graphics.anti_lag_2" => "AMD Anti-Lag 2", "Respuesta", "Reduce el retraso entre el mando y la pantalla. Solo en gráficas AMD.", "Cuesta cerca de un 1 % de FPS; la mejora de retraso no se ha medido.";
@@ -143,6 +145,8 @@ textos! {
     "graphics.rain_fix" => "Arreglo de la lluvia", "Recomendado", "Recupera la lluvia en el mundo libre. Déjalo activo.";
     "graphics.water_disturber_order" => "Arreglo de las ondas del agua", "Recomendado", "Estelas y salpicaduras en el orden correcto. Déjalo activo.";
     "audio.legacy_audio_clamp" => "Sonido compatible", "Si se corta", "Actívalo solo si el sonido se corta.";
+    "diag.gpu_crash_details" => "Guardar diagnóstico de cierres", "Diagnóstico", "Anota qué hacía la gráfica para explicar un cierre. Cuánto rendimiento cuesta no se ha medido.";
+    "diag.safe_mode" => "Modo estable", "Diagnóstico", "Máximo 40 FPS reales y 60 en menús, sin Reflejos con IA. No cambia tus ajustes guardados. Úsalo si la gráfica cierra el juego.";
 
     // Ajustes internos del juego
     "raw_block.ambient_lighting_quality" => "Luz ambiental", "Interno", "Calidad de la luz que llena las zonas sin sol directo.";
