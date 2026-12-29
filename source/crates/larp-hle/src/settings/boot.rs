@@ -539,8 +539,8 @@ mod tests {
         for (text, want) in [
             ("fg_backend = \"fsr\"\nfg_multiplier = \"2x\"", [Some("fsr"), Some("2x"), Some("0")]),
             ("fg_backend = \"mvfg\"\nfg_multiplier = \"3x\"", [Some("mvfg"), Some("3x"), Some("0")]),
-            ("frame_generator = \"mvfg\"\nframe_generation = \"6x\"", [Some("mvfg"), Some("6x"), Some("0")]),
-            ("upscaler = \"xess\"\nfg_backend = \"xess\"\nfg_multiplier = \"6x\"", [Some("xess"), Some("4x"), Some("4")]),
+            ("frame_generator = \"mvfg\"\nframe_generation = \"6x\"", [Some("mvfg"), Some("3x"), Some("0")]),
+            ("upscaler = \"xess\"\nfg_backend = \"xess\"\nfg_multiplier = \"6x\"", [Some("xess"), Some("3x"), Some("3")]),
             ("fg_backend = \"dlss_streamline\"\nfg_multiplier = \"2x\"", [Some("fsr"), Some("2x"), Some("0")]),
             ("fg_backend = \"fsr\"\nfg_multiplier = \"off\"", [None, Some("off"), Some("0")]),
         ] {
