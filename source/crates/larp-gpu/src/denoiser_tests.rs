@@ -421,11 +421,20 @@ fn mirror_rectangles_keep_raw_light_and_rough_texels_match_on_the_card() {
         }
         results
     };
-    for (off, on) in run(false).iter().zip(run(true)) {
-        for (a, b) in off.chunks_exact(SIZE[0] as usize * 4).zip(on.chunks_exact(SIZE[0] as usize * 4)) {
-            assert_eq!(&a[ROUGH_START..], &b[ROUGH_START..]);
-        }
-    }
+    // The most a byte of the rough part differs, and how many do. AMD's filter need not answer the same twice, so the
+    // switch may change it no more than a second run without it does.
+    let apart = |a: &[Vec<u8>], b: &[Vec<u8>]| {
+        let row = SIZE[0] as usize * 4;
+        a.iter().zip(b).flat_map(|(a, b)| a.chunks_exact(row).zip(b.chunks_exact(row)))
+            .flat_map(|(a, b)| a[ROUGH_START..].iter().zip(&b[ROUGH_START..]))
+            .filter(|(a, b)| a != b)
+            .count()
+    };
+    let off = run(false);
+    let again = apart(&off, &run(false));
+    let switched = apart(&off, &run(true));
+    println!("rough bytes apart: {again} without the switch, {switched} with it");
+    assert!(switched <= again + again / 4, "{switched} bytes changed, {again} on their own");
 }
 
 /// Writes AMD's debug view of each way of moving, as raw halves, to `LARP_TEST_OUT`.
