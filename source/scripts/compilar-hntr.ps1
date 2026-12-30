@@ -4,11 +4,15 @@ que se borra al terminar. -Conservar la deja, para que la próxima compilación 
   pwsh -File scripts\compilar-hntr.ps1 -Destino C:\Games\HNTR [-Juego 'C:\...\game']
 Conserva partidas, ajustes, mods y texturas. DirectStorage, SDL3, D3D12Core, FSR y XeSS
 no están en el repositorio: deben estar ya en el destino.
+
+-Paquete crea ahí el .zip para publicar en vez de instalar: compila para cualquier procesador con AVX2
+y no mete nada del juego (larp.exe es el juego convertido: lo hace cada usuario con su copia).
+  pwsh -File scripts\compilar-hntr.ps1 -Destino C:\Games\HNTR -Paquete C:\Games\HNTR\build\paquete
 #>
 #Requires -Version 7.4
-param([Parameter(Mandatory)][string]$Destino, [string]$Juego, [string]$Cpu, [int]$Hilos = 12, [switch]$Conservar)
+param([Parameter(Mandatory)][string]$Destino, [string]$Juego, [string]$Cpu, [int]$Hilos = 12, [switch]$Conservar, [string]$Paquete, [string]$Fuente)
 $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
-$fuente = Split-Path $PSScriptRoot
+$fuente = if ($Fuente) { (Resolve-Path $Fuente).Path } else { Split-Path $PSScriptRoot }
 New-Item -ItemType Directory -Force $Destino | Out-Null
 $Destino = (Resolve-Path $Destino).Path; $build = Join-Path $Destino 'build\instalar'; $tools = Join-Path $Destino 'tools'
 if (Get-Process larp, HNTR -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Destino\*" }) { throw 'Cierra HNTR y el juego antes de compilar.' }
@@ -21,6 +25,7 @@ $titulo = 'game_scarlett_master.exe', 'scarlett.exe' | ForEach-Object { Join-Pat
 if (-not $titulo) { throw "No encuentro el juego en $Juego" }
 $faltan = 'dstorage.dll', 'dstoragecore.dll', 'SDL3.dll', 'D3D12\D3D12Core.dll', 'bin\fsr\amd_fidelityfx_loader_dx12.dll' | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Destino $_)) }
 if ($faltan) { throw "Faltan en ${Destino}: $($faltan -join ', '). En el README está de dónde bajarlos." }
+if ($Paquete -and -not $Cpu) { $Cpu = 'x86-64-v3' }
 # Zen 3 o Zen 4 (familia 25) se compila a medida; cualquier otro, para AVX2.
 if (-not $Cpu) { $Cpu = if ((Get-CimInstance Win32_Processor | Select-Object -First 1).Caption -match 'AMD64 Family 25 ') { 'znver3' } else { 'x86-64-v3' } }
 $marca = Join-Path $build '.compilacion-hntr'
@@ -30,6 +35,13 @@ Set-Content -LiteralPath $marca -Value $Destino -NoNewline
 
 function Compilar($Carpeta, $Salida, [string[]]$Extra, $Flags) {
     $env:CARGO_TARGET_DIR = Join-Path $build $Salida; $env:RUSTFLAGS = $Flags
+    if ($Paquete) {
+        # Por --config se suman a los de cada .cargo\config.toml. Sin rutas de este equipo en los programas.
+        $env:RUSTFLAGS = $null
+        $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$env:USERPROFILE\.cargo" }
+        $f = @($Flags -split ' ' | Where-Object { $_ }) + "--remap-path-prefix=$env:USERPROFILE=~" + "--remap-path-prefix=$build=build" + "--remap-path-prefix=$fuente=hntr" + "--remap-path-prefix=$cargoHome=cargo" + '-Clink-arg=/PDBALTPATH:%_PDB%'
+        $Extra += '--config', "target.x86_64-pc-windows-msvc.rustflags=[$(($f | ForEach-Object { "'$_'" }) -join ',')]"
+    }
     Push-Location $Carpeta
     try { cargo build --release --locked -j $Hilos @Extra } finally { Pop-Location; $env:RUSTFLAGS = $null; $env:CARGO_TARGET_DIR = $null }
 }
@@ -78,6 +90,35 @@ $env:HNTR_HAL_SHA = $null
 Push-Location "$fuente\launcher-hntr"
 try { pnpm install --frozen-lockfile; pnpm build } finally { Pop-Location }
 Compilar "$fuente\launcher-hntr\src-tauri" 'lanzador' @() ''
+
+if ($Paquete) {
+    $version = (Get-Content "$fuente\launcher-hntr\package.json" -Raw | ConvertFrom-Json).version
+    $hoja = Join-Path $build 'paquete\HNTR'
+    if (Test-Path -LiteralPath $hoja) { Remove-Item -LiteralPath $hoja -Recurse -Force }
+    New-Item -ItemType Directory -Force "$hoja\tools", "$hoja\D3D12", "$hoja\bin\fsr", $Paquete | Out-Null
+    Copy-Item $hal, $gut, "$build\convert\release\larp-convert.exe", "$build\baker\release\larp-baker.exe", "$build\motor\release\larp-shader-baker.exe", "$build\motor\release\larp_runtime.dll" "$hoja\tools"
+    Copy-Item $json "$hoja\tools"
+    Copy-Item "$build\lanzador\release\HNTR.exe", "$fuente\packaging\shader_tune_table.json", "$fuente\LICENSE", "$Destino\dstorage.dll", "$Destino\dstoragecore.dll", "$Destino\SDL3.dll" $hoja
+    Copy-Item "$Destino\D3D12\D3D12Core.dll", "$Destino\D3D12\LICENSE.txt" "$hoja\D3D12"
+    Copy-Item "$Destino\bin\fsr\amd_fidelityfx_*_dx12.dll" "$hoja\bin\fsr"
+    Copy-Item (Join-Path (Split-Path $PSScriptRoot) 'packaging\licencias') $hoja -Recurse
+    # Ni el juego ni datos de este equipo.
+    $malo = Get-ChildItem $hoja -Recurse -File | Where-Object { $_.Name -in 'larp.exe', 'larp-game-dir.txt', 'lmb.toml' -or $_.Name -like '*scarlett_master*' -or $_.Length -eq (Get-Item -LiteralPath $titulo).Length }
+    if ($malo) { throw "El paquete lleva archivos que no se pueden publicar: $($malo.Name -join ', ')" }
+    $nombre = [regex]::Escape((Split-Path $env:USERPROFILE -Leaf))
+    foreach ($a in Get-ChildItem $hoja -Recurse -File) {
+        $bytes = [IO.File]::ReadAllBytes($a.FullName)
+        foreach ($texto in [Text.Encoding]::Latin1.GetString($bytes), [Text.Encoding]::Unicode.GetString($bytes)) {
+            if ($texto -match "(?i)users[\\/]+$nombre") { throw "$($a.Name) contiene una ruta de este equipo" }
+        }
+    }
+    $zip = Join-Path (Resolve-Path $Paquete).Path "HNTR-$version-windows-x64.zip"
+    if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip }
+    Compress-Archive -Path $hoja -DestinationPath $zip -CompressionLevel Optimal
+    if (-not $Conservar) { Remove-Item -LiteralPath $build -Recurse -Force }
+    Get-FileHash $zip | ForEach-Object { "Paquete: $($_.Path)`nSHA-256: $($_.Hash)" }
+    return
+}
 
 # Se guarda lo que se va a cambiar: si algo falla, vuelve la versión anterior.
 $copia = Join-Path $build 'anterior'
