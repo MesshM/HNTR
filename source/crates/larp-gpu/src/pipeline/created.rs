@@ -870,7 +870,9 @@ pub(super) type GraphicsStates<'a> = HashMap<&'a [u8], Arc<GraphicsState>>;
 pub(crate) struct Listed<'a> {
     /// Stage and container hash, as `Shader` has them.
     pub(crate) shaders: Vec<(&'static str, String)>,
-    /// Complete serialized subobjects. Only tests collect owned records.
+    /// Synthetic recipes are also warmed in the essential tier.
+    pub(super) shot: bool,
+    /// Complete serialized subobjects. Derived recipes own their modified bytes.
     state: Option<Cow<'a, [u8]>>,
 }
 
@@ -924,7 +926,6 @@ impl<'a> Listed<'a> {
         super::make::key_of(self.shaders.iter().map(|(stage, hash)| (*stage, hash.as_str())), graphics)
     }
 
-    #[cfg(test)]
     fn key(&self) -> String {
         self.key_with(self.state.as_deref().map(Self::decode_graphics).as_ref())
     }
@@ -1003,7 +1004,7 @@ fn listed(body: &[u8]) -> Option<Listed<'_>> {
             Some(Cow::Borrowed(bytes))
         }
     };
-    Some(Listed { shaders, state })
+    Some(Listed { shaders, state, shot: false })
 }
 
 /// Visits each valid recipe in file order, returning the append boundary.
@@ -1028,18 +1029,25 @@ fn visit_listed<'a>(bytes: &'a [u8], mut visit: impl FnMut(Listed<'a>)) -> u64 {
 fn parse(bytes: &[u8]) -> (Vec<Listed<'static>>, u64) {
     let mut records = Vec::new();
     let whole = visit_listed(bytes, |record| records.push(Listed {
+        shot: record.shot,
         shaders: record.shaders,
         state: record.state.map(|state| Cow::Owned(state.into_owned())),
     }));
     (records, whole)
 }
 
+mod shot;
+
 /// Visits every saved creation, or nothing without a catalog file.
 pub(super) fn visit_list(mut visit: impl for<'a> FnMut(Listed<'a>, &mut GraphicsStates<'a>)) -> (u64, bool) {
     super::blobs::dir()
         .and_then(|dir| Catalog::visit(&dir.join(FILE), |bytes| {
             let mut states = HashMap::new();
-            visit_listed(bytes, |listed| visit(listed, &mut states));
+            if crate::perf_flags::flag_on_default_off(std::env::var_os("LARP_PREWARM_SHOT").as_deref()) {
+                shot::visit(bytes, |listed| visit(listed, &mut states));
+            } else {
+                visit_listed(bytes, |listed| visit(listed, &mut states));
+            }
         }).ok())
         .unwrap_or_default()
 }

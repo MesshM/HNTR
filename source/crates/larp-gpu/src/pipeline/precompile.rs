@@ -74,6 +74,7 @@ pub fn plan(essential: bool, limit: Option<usize>) -> Result<Plan, String> {
         let graphics = listed.intern_graphics(states);
         let key = listed.key_with(graphics.as_deref());
         if essential
+            && !listed.shot
             && !shaders
                 .iter()
                 .any(|s| s.stage == "compute" || s.cull || s.shadow)

@@ -1783,7 +1783,7 @@ fn listed() {
         let [mut queued, mut variants, mut without_shader] = [0u64; 3];
         let mut prewarm_batch: Vec<Arc<Pending>> = Vec::with_capacity(LISTED_BATCH_SIZE);
         let mut deferred_batch: Vec<Arc<Pending>> = Vec::with_capacity(LISTED_BATCH_SIZE);
-        let mut enqueue_listed = |p: Arc<Pending>| {
+        let mut enqueue_listed = |p: Arc<Pending>, shot: bool| {
             if p.warmed.load(Ordering::Relaxed)
                 || p.queue_state.load(Ordering::Relaxed) != NOT_QUEUED
                 || super::skipped_shader(&p.shaders).is_some()
@@ -1791,7 +1791,7 @@ fn listed() {
             {
                 return;
             }
-            if prewarms(&p) {
+            if (shot && prewarm_tier() != PrewarmTier::Off) || prewarms(&p) {
                 prewarm_batch.push(p);
                 if prewarm_batch.len() >= LISTED_BATCH_SIZE {
                     start_queued_batch(&prewarm_batch);
@@ -1821,10 +1821,10 @@ fn listed() {
             let p = shared(Pending::new(shaders, listed.intern_graphics(states)));
             let needs_variant = p.graphics.is_some() && with_variant.contains(p.key());
             let variant = needs_variant.then(|| shared(Pending::quad_of(&p)));
-            enqueue_listed(p);
+            enqueue_listed(p, listed.shot);
             queued += 1;
             if let Some(variant) = variant {
-                enqueue_listed(variant);
+                enqueue_listed(variant, listed.shot);
                 variants += 1;
             }
         });

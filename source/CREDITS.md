@@ -1,5 +1,9 @@
 # Credits and Build Lineage
 
+## HNTR 1.3.0
+
+- VIctory Bogdy 3.4.1 (GPL-3.0-or-later), Darner contributors listed in its `CREDITS.md` and `NOTICE.md`, including the native lineage Hustler by CoinTosser, larp by CNF and LarpCity. AMD DxcCache matching follows `native/crates/bogdy-pc/src/system/trim.rs`. First-shot mesh formats and derivation follow `apps/bogdy/src/pipeline_list.rs`.
+
 ## Upstream foundation
 
 This project is a branch from [larp-frontier](https://git.gtahub.st/cuddlyblanket/larp-frontier) from CuddlyBlanket on Forgejo (not on github, but it is GPL-3.0-or-later). It is specifically on the 0.6 branch and is trying to be compatible with the 0.6 launcher specifically from larp-frontier (`3355eda`). It includes the Xbox Series GDK loader, some host modules, a d3d12 translation layer and a shader compiler.
