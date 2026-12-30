@@ -4,6 +4,7 @@
 
 mod ajustes;
 mod preparar;
+mod rendimiento;
 mod secciones;
 mod textos;
 
@@ -30,12 +31,54 @@ pub(crate) struct App {
     pub preparando: AtomicBool,
     pub cancelar: Arc<AtomicBool>,
     guardar: Mutex<()>,
+    prueba: Mutex<Option<PathBuf>>,
 }
 
 pub(crate) type Salida<T> = std::result::Result<T, String>;
 
 pub(crate) fn texto(error: anyhow::Error) -> String {
-    format!("{error:#}")
+    let detalle = format!("{error:#}");
+    if activo("LARP_AV_NOTICE") && es_antivirus(&error, &detalle) {
+        return aviso_antivirus(&detalle);
+    }
+    detalle
+}
+
+fn es_antivirus(error: &anyhow::Error, detalle: &str) -> bool {
+    matches!(error.downcast_ref::<std::io::Error>()
+        .and_then(std::io::Error::raw_os_error), Some(225 | 226))
+        || ["0x800700E1", "0x800700E2", "os error 225", "os error 226"]
+            .iter().any(|code| detalle.contains(*code))
+}
+
+fn aviso_antivirus(archivo: &str) -> String {
+    format!("El antivirus pudo bloquear o quitar este archivo: {archivo}. Revisa la cuarentena y, si confías en los archivos, añade la carpeta de HNTR a las exclusiones del antivirus.")
+}
+
+fn falta_archivo(root: &Path) -> Option<String> {
+    if !activo("LARP_AV_NOTICE") { return None; }
+    let manifest = native_setup::NativeManifest::load(root).ok()?;
+    manifest.output_sha256.keys().find(|name| !root.join(name).is_file())
+        .map(|name| aviso_antivirus(name))
+}
+
+/// Las novedades van encendidas; con `=0` se apagan para aislar un fallo.
+fn activo(nombre: &str) -> bool {
+    std::env::var_os(nombre).as_deref() != Some("0".as_ref())
+}
+
+fn restablecer_en(root: &Path) -> Result<()> {
+    if let Some(edit) = store::preview_lmb(root, &LmbConfig::default())? {
+        store::save_with_summary(root, &[edit], Some("HNTR: Restablecer todo".into()))?;
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn restablecer(app: State<'_, App>) -> Salida<()> {
+    let _guard = app.guardar.lock().unwrap();
+    if !activo("LARP_RESET_SETTINGS") { return Err("Restablecimiento desactivado.".into()); }
+    app.libre().and_then(|_| restablecer_en(&app.root)).map_err(texto)
 }
 
 impl App {
@@ -79,6 +122,9 @@ struct Inicio {
     preparando: bool,
     version: &'static str,
     cierre_grafica: bool,
+    rendimiento: bool,
+    restablecer: bool,
+    antivirus: Option<String>,
 }
 
 /// Códigos de Windows con los que el juego sale cuando falla la gráfica (colgada, retirada o reiniciada).
@@ -112,7 +158,14 @@ fn inicio(app: State<'_, App>) -> Inicio {
         native_setup::SetupStatus::Incomplete { .. } => (false, "La preparación quedó a medias.".into()),
         native_setup::SetupStatus::NeedsRepair { reason } => (false, reason),
     };
+    let antivirus = falta_archivo(&app.root).or_else(|| {
+        (activo("LARP_AV_NOTICE") && es_antivirus(&anyhow::Error::msg(detalle.clone()), &detalle))
+            .then(|| aviso_antivirus(&detalle))
+    });
     Inicio {
+        rendimiento: activo("LARP_LAUNCHER_BENCH"),
+        restablecer: activo("LARP_RESET_SETTINGS"),
+        antivirus,
         juego: native_setup::recorded_source(&app.root),
         listo,
         detalle,
@@ -164,6 +217,7 @@ struct Fin {
 
 #[tauri::command(async)]
 fn jugar(handle: AppHandle, app: State<'_, App>, estable: bool) -> Salida<()> {
+    let _guard = app.guardar.lock().unwrap();
     app.libre().map_err(texto)?;
     let hechos = serde_json::to_string(&app.hardware()).map_err(|e| e.to_string())?;
     if app.jugando.swap(true, Ordering::SeqCst) {
@@ -184,7 +238,7 @@ fn jugar(handle: AppHandle, app: State<'_, App>, estable: bool) -> Salida<()> {
             "fin",
             Fin {
                 codigo: fin.as_ref().ok().copied(),
-                error: fin.err().map(texto),
+                error: fin.err().map(|e| falta_archivo(&app.root).unwrap_or_else(|| texto(e))),
                 segundos: inicio.elapsed().as_secs(),
             },
         );
@@ -372,6 +426,12 @@ fn main() -> Result<()> {
     }
     // SAFETY: aún no hay más hilos.
     unsafe { std::env::set_var("LARP_CACHE_DIR", root.join("cache").join("juego")) };
+    for nombre in ["LARP_LAUNCHER_BENCH", "LARP_RESET_SETTINGS", "LARP_DAILY_SAVES", "LARP_AV_NOTICE"] {
+        if !activo(nombre) {
+            tracing::info!("{nombre}=0: apagado");
+            launch::launcher_log(&root, &format!("{nombre}=0: apagado"));
+        }
+    }
     let ventana = root.join("cache").join("lanzador");
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -388,8 +448,11 @@ fn main() -> Result<()> {
             preparando: AtomicBool::new(false),
             cancelar: Arc::new(AtomicBool::new(false)),
             guardar: Mutex::new(()),
+            prueba: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
+            rendimiento::empezar_prueba, rendimiento::estado_prueba, rendimiento::cancelar_prueba,
+            rendimiento::listar_pruebas, rendimiento::borrar_prueba, restablecer,
             inicio, leer_ajustes, cambiar_ajuste, jugar, progreso, copias, crear_copia, restaurar_copia,
             lista_mods, alternar_mod, instalar_mods, abrir_carpeta, registro,
             preparar::preparar, preparar::cancelar_preparacion
@@ -427,6 +490,28 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restablecer_conserva_original() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        let root = d.path();
+        fs::write(root.join("lmb.toml"), b"# anterior")?;
+        restablecer_en(root)?;
+        let id = store::snapshots(root)?.remove(0);
+        assert_eq!(fs::read(root.join("settings-backup").join(id).join("0.bak"))?, b"# anterior");
+        assert!(store::preview_lmb(root, &LmbConfig::default())?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn aviso_identifica_archivo() {
+        for code in [225, 226, 5] {
+            let error = anyhow::Error::from(std::io::Error::from_raw_os_error(code));
+            assert_eq!(es_antivirus(&error, ""), code != 5);
+        }
+        let aviso = aviso_antivirus("archivo.dll");
+        assert!(aviso.contains("archivo.dll") && aviso.contains("exclusiones"));
+    }
 
     #[test]
     fn reconoce_un_cierre_de_la_grafica() {

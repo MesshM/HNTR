@@ -41,6 +41,7 @@ fn peticion(root: &Path, origen: &Path) -> SetupRequest {
 
 #[tauri::command(async)]
 pub fn preparar(handle: AppHandle, app: State<'_, App>, origen: PathBuf) -> Salida<()> {
+    let _guard = app.guardar.lock().unwrap();
     if app.jugando.load(Ordering::SeqCst) {
         return Err("Cierra el juego antes de preparar los archivos.".into());
     }
@@ -62,7 +63,7 @@ pub fn preparar(handle: AppHandle, app: State<'_, App>, origen: PathBuf) -> Sali
         .unwrap_or_else(|_| Err(anyhow::anyhow!("La preparación falló de forma inesperada.")));
         app.preparando.store(false, Ordering::SeqCst);
         let error = fin.err().map(|e| {
-            if e.is::<SetupCancelled>() { "Preparación en pausa. Al seguir, continúa donde quedó.".into() } else { texto(e) }
+            if e.is::<SetupCancelled>() { "Preparación en pausa. Al seguir, continúa donde quedó.".into() } else { crate::falta_archivo(&app.root).unwrap_or_else(|| texto(e)) }
         });
         let _ = handle.emit("preparado", error);
     });
