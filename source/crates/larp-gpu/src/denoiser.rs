@@ -34,6 +34,7 @@ const CREATE: u64 = EFFECT | 0x01;
 const DISPATCH: u64 = EFFECT | 0x41;
 const DISPATCH_DEBUG_VIEW: u64 = EFFECT | 0x42;
 const DISPATCH_INDIRECT_SPECULAR: u64 = EFFECT | 0x48;
+const QUERY_DEFAULT: u64 = EFFECT | 0x81;
 const QUERY_MEMORY: u64 = EFFECT | 0x82;
 const CONFIGURE_KEY: u64 = EFFECT | 0x21;
 /// `FFX_API_CONFIGURE_DENOISER_KEY_DISOCCLUSION_THRESHOLD`.
@@ -120,7 +121,7 @@ struct DebugView {
     viewport: u32,
 }
 
-/// `ffxConfigureDescDenoiserKeyValue`.
+/// `ffxConfigureDescDenoiserKeyValue` and `ffxQueryDescDenoiserGetDefaultKeyValue`.
 #[repr(C)]
 struct KeyValue {
     header: Header,
@@ -265,14 +266,15 @@ pub fn report_exit() {
     }
 }
 
-struct Pass {
-    root: ID3D12RootSignature,
-    pso: ID3D12PipelineState,
+pub(crate) struct Pass {
+    pub(crate) root: ID3D12RootSignature,
+    pub(crate) pso: ID3D12PipelineState,
 }
 
 struct Passes {
     prepare: Pass,
     finish: Pass,
+    mirror: bool,
     show: Pass,
 }
 // SAFETY: D3D12 objects are free-threaded.
@@ -283,7 +285,11 @@ unsafe impl Sync for Passes {}
 const SOURCE: &str = include_str!("denoiser.hlsl");
 
 fn compile(device: &ID3D12Device, pass: &str, entry: windows::core::PCSTR) -> Result<Pass, String> {
-    let code = crate::host::compile(&format!("#define {pass}\n{SOURCE}"), entry, s!("cs_5_1")).map_err(|e| format!("{pass}: {e}"))?;
+    compile_pass(device, pass, &format!("#define {pass}\n{SOURCE}"), entry)
+}
+
+pub(crate) fn compile_pass(device: &ID3D12Device, pass: &str, source: &str, entry: windows::core::PCSTR) -> Result<Pass, String> {
+    let code = crate::host::compile(source, entry, s!("cs_5_1")).map_err(|e| format!("{pass}: {e}"))?;
     // SAFETY: the code's own bytes, the root signature inside it; plain creations.
     unsafe {
         let root = device.CreateRootSignature::<ID3D12RootSignature>(0, &code).map_err(|e| format!("{pass}: {e}"))?;
@@ -298,10 +304,11 @@ fn compile(device: &ID3D12Device, pass: &str, entry: windows::core::PCSTR) -> Re
 }
 
 impl Passes {
-    fn new(device: &ID3D12Device) -> Result<Self, String> {
+    fn new(device: &ID3D12Device, mirror: bool) -> Result<Self, String> {
         Ok(Self {
             prepare: compile(device, "PASS_PREPARE", s!("prepare"))?,
-            finish: compile(device, "PASS_FINISH", s!("finish"))?,
+            mirror,
+            finish: compile(device, if mirror { "PASS_FINISH\n#define MIRROR_RAW" } else { "PASS_FINISH" }, s!("finish"))?,
             show: compile(device, "PASS_SHOW", s!("show"))?,
         })
     }
@@ -331,37 +338,38 @@ const FINISH_VIEWS: usize = 4;
 const VIEWS: usize = PREPARE_VIEWS + FINISH_VIEWS;
 
 /// A shader-visible heap of one recording's own, back in the pool once its list has run.
-struct Heap(Option<ID3D12DescriptorHeap>);
+pub(crate) struct Heap(Option<ID3D12DescriptorHeap>, bool);
 // SAFETY: D3D12 objects are free-threaded.
 unsafe impl Send for Heap {}
 
-static HEAPS: Mutex<Vec<Heap>> = Mutex::new(Vec::new());
+// Only the mirror variant has a fourth SRV in finish.
+static HEAPS: [Mutex<Vec<Heap>>; 2] = [const { Mutex::new(Vec::new()) }; 2];
 
 impl Heap {
-    fn new(device: &ID3D12Device) -> Result<Self, String> {
-        if let Some(heap) = held(&HEAPS).pop() {
+    pub(crate) fn new(device: &ID3D12Device, mirror: bool) -> Result<Self, String> {
+        if let Some(heap) = held(&HEAPS[usize::from(mirror)]).pop() {
             return Ok(heap);
         }
         let desc = D3D12_DESCRIPTOR_HEAP_DESC {
             Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-            NumDescriptors: VIEWS as u32,
+            NumDescriptors: VIEWS as u32 + u32::from(mirror),
             Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
             NodeMask: 0,
         };
         // SAFETY: a plain creation.
-        unsafe { device.CreateDescriptorHeap(&desc) }.map(|heap| Self(Some(heap))).map_err(|e| format!("no descriptor heap ({e})"))
+        unsafe { device.CreateDescriptorHeap(&desc) }.map(|heap| Self(Some(heap), mirror)).map_err(|e| format!("no descriptor heap ({e})"))
     }
 
-    fn heap(&self) -> &ID3D12DescriptorHeap {
+    pub(crate) fn heap(&self) -> &ID3D12DescriptorHeap {
         self.0.as_ref().expect("held until dropped")
     }
 }
 
 impl Drop for Heap {
     fn drop(&mut self) {
-        let mut pool = held(&HEAPS);
+        let mut pool = held(&HEAPS[usize::from(self.1)]);
         if self.0.is_some() && pool.len() < 8 {
-            pool.push(Self(self.0.take()));
+            pool.push(Self(self.0.take(), self.1));
         }
     }
 }
@@ -388,7 +396,7 @@ fn unbound_plane(format: DXGI_FORMAT) -> u32 {
     u32::from(matches!(format, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT | DXGI_FORMAT_X24_TYPELESS_G8_UINT))
 }
 
-unsafe fn put_views(
+pub(crate) unsafe fn put_views(
     device: &ID3D12Device,
     heap: &ID3D12DescriptorHeap,
     first: usize,
@@ -436,7 +444,7 @@ struct Textures {
 
 const COLOUR: DXGI_FORMAT = DXGI_FORMAT_R16G16B16A16_FLOAT;
 
-fn texture(device: &ID3D12Device, [w, h]: [u32; 2], format: DXGI_FORMAT, state: D3D12_RESOURCE_STATES) -> Result<ID3D12Resource, String> {
+pub(crate) fn texture(device: &ID3D12Device, [w, h]: [u32; 2], format: DXGI_FORMAT, state: D3D12_RESOURCE_STATES) -> Result<ID3D12Resource, String> {
     let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
     let desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
@@ -615,6 +623,11 @@ impl Denoiser {
     }
 
     fn with(device: &ID3D12Device, size: [u32; 2], debugging: bool, validation: bool) -> Result<Self, String> {
+        let mirror = asked(std::env::var("LARP_RR_MIRROR_RAW").ok().as_deref());
+        Self::with_mirror(device, size, debugging, validation, mirror)
+    }
+
+    fn with_mirror(device: &ID3D12Device, size: [u32; 2], debugging: bool, validation: bool, mirror: bool) -> Result<Self, String> {
         let api = ffx::load_api(ffx::Library::Amd)?;
         let offered = ffx::versions_for_device(ffx::Library::Amd, CREATE, device);
         if offered.is_empty() {
@@ -633,7 +646,7 @@ impl Denoiser {
         };
         // SAFETY: a description that lives until the call returns; said for the effect, with no context.
         let _ = unsafe { (api.configure)(std::ptr::null_mut(), &debug.header) };
-        let passes = Passes::new(device)?;
+        let passes = Passes::new(device, mirror)?;
         let made = |format, state| texture(device, size, format, state);
         let textures = Textures {
             signal: made(COLOUR, READ)?,
@@ -664,6 +677,20 @@ impl Denoiser {
         if result != ffx::OK || context.is_null() {
             return Err(format!("AMD's runtime did not make the denoiser (FidelityFX {result}; it offers {offered:?})"));
         }
+        static DEFAULTS: std::sync::Once = std::sync::Once::new();
+        DEFAULTS.call_once(|| {
+            for (key, name) in [(3, "MAX_RADIANCE"), (4, "RADIANCE_CLIP_STD_K")] {
+                let mut value = f32::NAN;
+                let mut query = KeyValue { header: Header::new(QUERY_DEFAULT), key, count: 1, data: (&raw mut value).cast() };
+                // SAFETY: both keys return one float into caller-owned storage.
+                let code = unsafe { (api.query)(&mut context, &mut query.header) };
+                if code == ffx::OK && value.is_finite() {
+                    tracing::info!("ray regeneration: AMD default {name}={value}");
+                } else {
+                    tracing::warn!("ray regeneration: AMD default {name} unavailable (FidelityFX {code})");
+                }
+            }
+        });
         let mut usage = ffx::EffectMemoryUsage::default();
         let mut query = MemoryQuery {
             header: Header::new(QUERY_MEMORY),
@@ -804,33 +831,40 @@ impl Denoiser {
         }
         // SAFETY: as above.
         unsafe {
-            let table = put_views(
-                &self.device,
-                heap.heap(),
-                PREPARE_VIEWS,
-                &[
-                    (Some(own(&t.denoised)), COLOUR),
-                    (inputs.stencil, stencil_format),
-                    (Some(inputs.metres), DXGI_FORMAT_R32_UINT),
-                ],
-                &[Seen::new(inputs.reflections, DXGI_FORMAT_R32_UINT)],
-            );
+            let reads = [
+                (Some(own(&t.denoised)), COLOUR),
+                (inputs.stencil, stencil_format),
+                (Some(inputs.metres), DXGI_FORMAT_R32_UINT),
+                (Some(own(&t.normals)), COLOUR),
+            ];
+            let count = 3 + usize::from(self.passes.mirror);
+            let writes = [Seen::new(inputs.reflections, DXGI_FORMAT_R32_UINT)];
+            let table = put_views(&self.device, heap.heap(), PREPARE_VIEWS, &reads[..count], &writes);
             cmd.ResourceBarrier(&[transition(&t.denoised, WRITE, READ)]);
             cmd.SetDescriptorHeaps(&[Some(heap.heap().clone())]);
             cmd.SetComputeRootSignature(&self.passes.finish.root);
             cmd.SetPipelineState(&self.passes.finish.pso);
-            cmd.SetComputeRoot32BitConstants(0, 2, self.size.as_ptr().cast(), 0);
+            let constants = [self.size[0], self.size[1], u32::from(self.passes.mirror)];
+            cmd.SetComputeRoot32BitConstants(0, if self.passes.mirror { 3 } else { 2 }, constants.as_ptr().cast(), 0);
             cmd.SetComputeRootDescriptorTable(1, table);
             cmd.Dispatch(groups[0], groups[1], 1);
             cmd.ResourceBarrier(&[transition(&t.denoised, READ, WRITE), settled()]);
         }
+        static ACTIVE: std::sync::Once = std::sync::Once::new();
+        ACTIVE.call_once(|| {
+            if self.passes.mirror {
+                tracing::info!("ray regeneration: raw mirrors active (LARP_RR_MIRROR_RAW=1)");
+            } else {
+                tracing::info!("ray regeneration: raw mirrors off");
+            }
+        });
         Ok(())
     }
 
     /// Lays AMD's debug view over a picture in unordered access.
     unsafe fn show(&self, cmd: &ID3D12GraphicsCommandList, picture: Seen<'_>, size: [u32; 2]) -> Result<Option<Heap>, String> {
         let Some(debug) = &self.textures.debug else { return Ok(None) };
-        let heap = Heap::new(&self.device)?;
+        let heap = Heap::new(&self.device, false)?;
         // SAFETY: as [`Self::record`].
         unsafe {
             let reads = [
@@ -976,7 +1010,7 @@ pub(crate) struct Job {
 /// Readies a frame for the denoiser; None: the title denoises this one.
 pub(crate) fn take(size: [u32; 2], view: View, jitter: [f32; 2]) -> Option<Job> {
     let denoiser = made_for(size)?;
-    let heap = Heap::new(&denoiser.device).inspect_err(|why| give_up(format_args!("{why}"))).ok()?;
+    let heap = Heap::new(&denoiser.device, denoiser.passes.mirror).inspect_err(|why| give_up(format_args!("{why}"))).ok()?;
     Some(Job { denoiser, heap, view, jitter })
 }
 
