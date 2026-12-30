@@ -106,3 +106,8 @@ Estas piezas vienen de [Suspect](https://github.com/DKSus17/Suspect) 3.0.1 (GPL-
 ## Imagen
 
 - **Distancia de árboles** (`apps/larp/src/run/tree_quality.rs`): la causa de los árboles que desaparecen y la idea de las pruebas del gancho entero vienen de Coroq (GPL-3.0-or-later), archivo `apps/coroq-engine/src/hooks/tree_detail.rs`.
+
+## Prueba de rendimiento
+
+- **Multitudes, tráfico y explosiones** (`apps/larp/src/bench_route.rs`): las direcciones de las funciones del juego vienen de `crates/pengvin-runtime/src/native_catalog.rs` de PengVIn (GPL-3.0-or-later), y sus parámetros, de `vise_game.hpp` de [VISE](https://github.com/letilav0/VISE), de letilav0 (licencia MIT, Copyright (c) 2026 letilav0).
+- **Ruta** (`apps/larp/src/bench_route/hntr_completo_v1.route`): los caminos de costa, campo, centro, interior y final derivan de los de [VIrage](https://github.com/VIrage-bench/VIrage) 1.0.0 (GPL-3.0-or-later).
