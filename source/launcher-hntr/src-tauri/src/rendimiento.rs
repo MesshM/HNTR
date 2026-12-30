@@ -8,9 +8,13 @@ fn habilitada() -> Result<()> {
 }
 
 fn leer(dir: &Path, nombre: &str) -> Result<Value> {
-    let f = fs::File::open(inside(dir, Path::new(nombre))?)?;
-    ensure!(f.metadata()?.len() <= 1 << 20, "Archivo demasiado grande.");
-    Ok(serde_json::from_reader(f.take(1 << 20))?)
+    let mut datos = Vec::new();
+    // Read in one go and close before parsing: the game rewrites estado.json while we poll it.
+    fs::File::open(inside(dir, Path::new(nombre))?)?
+        .take((1 << 20) + 1)
+        .read_to_end(&mut datos)?;
+    ensure!(datos.len() <= 1 << 20, "Archivo demasiado grande.");
+    Ok(serde_json::from_slice(&datos)?)
 }
 
 fn metricas(v: &Value) -> bool {
@@ -217,10 +221,17 @@ pub fn cancelar_prueba(app: State<'_, App>) -> Salida<()> {
         habilitada()?;
         let activa = app.prueba.lock().unwrap();
         let dir = activa.as_ref().context("La prueba ya terminó.")?;
-        fs::File::create_new(inside(dir, Path::new("cancelar"))?)?;
-        Ok(())
+        pedir_cancelar(dir)
     })()
     .map_err(texto)
+}
+
+// A second click must not turn into an error.
+fn pedir_cancelar(dir: &Path) -> Result<()> {
+    match fs::File::create_new(inside(dir, Path::new("cancelar"))?) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => Err(e.into()),
+        _ => Ok(()),
+    }
 }
 
 fn ejecutar(app: &App, dir: &Path) -> Result<()> {
@@ -370,6 +381,19 @@ mod tests {
         assert_eq!(lista[2]["valida"], true);
         assert_eq!(historial(d.path(), Some(&a))?.len(), 2);
         assert!(!fecha("../20260101-120000"));
+        Ok(())
+    }
+
+    #[test]
+    fn estado_a_medio_escribir_y_cancelar_dos_veces() -> Result<()> {
+        let d = tempfile::tempdir()?;
+        ejemplo(d.path())?;
+        fs::write(d.path().join("estado.json"), r#"{"fase":"esce"#)?;
+        assert!(estado(d.path()).is_err());
+        assert_eq!(resultado(d.path()).unwrap_err().to_string(), "Estado incompleto.");
+        pedir_cancelar(d.path())?;
+        pedir_cancelar(d.path())?;
+        assert!(d.path().join("cancelar").is_file());
         Ok(())
     }
 

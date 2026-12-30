@@ -327,6 +327,8 @@ let pruebas: Prueba[] = []
 let elegidas: string[] = []
 let midiendo = ''
 let externo: boolean | undefined
+/** Lo último que se leyó bien: un estado.json a medio escribir no hace retroceder la barra. */
+let ultimo: Estado['estado']
 let consultando = false
 
 function pintarPruebas(): void {
@@ -335,7 +337,8 @@ function pintarPruebas(): void {
   if (midiendo) {
     if (!el('avance-prueba')) {
       panel.innerHTML = `<section class="card resultados"><h3 role="status" id="escena">Cargando…</h3>
-        <div class="progress-track" id="avance-prueba" role="progressbar" aria-label="Recorrido"><div class="progress-fill"></div></div>
+        <div class="progress-track" id="avance-prueba" role="progressbar" aria-label="Recorrido" aria-valuemin="0" aria-valuemax="100"><div class="progress-fill"></div></div>
+        <p>No toques el PC ni cambies de ventana. El juego se cierra solo.</p>
         ${boton('cancelar-prueba', 'Cancelar')}</section>`
       vestir(panel)
     }
@@ -364,7 +367,7 @@ async function consultar(): Promise<void> {
       pintarPruebas()
       const barra = el('avance-prueba')
       if (!barra) return
-      const e = info.estado
+      const e = ultimo = info.estado ?? ultimo
       const pct = Math.round(Math.max(0, Math.min(1, Number(e?.avance) || 0)) * 100)
       barra.setAttribute('aria-valuenow', String(pct))
       barra.querySelector<HTMLElement>('.progress-fill')!.style.transform = `translateX(${pct - 100}%)`
@@ -375,11 +378,15 @@ async function consultar(): Promise<void> {
     } else if (midiendo) {
       const id = midiendo
       midiendo = ''
+      ultimo = undefined
       externo = info.abierto
       elegidas = [id]
       await recargar()
       await historial()
+      // Al reabrir la página no se sabe la fecha de la prueba: es la más reciente.
+      if (id === 'actual' && pruebas[0]) { elegidas = [pruebas[0].id]; pintarPruebas() }
       el('desliza-Bench').scrollTop = 0
+      if (pagina === 'Bench') el('pane-Bench').querySelector('button')?.focus({ preventScroll: true })
       if (pagina !== 'Bench') aviso('La prueba terminó. Consulta Rendimiento.')
     } else if (externo !== info.abierto) {
       externo = info.abierto
@@ -495,16 +502,22 @@ async function accion(boton: HTMLElement): Promise<void> {
       return consultar()
     case 'ver-prueba': {
       const id = boton.dataset.id!
-      elegidas = elegidas.includes(id) ? elegidas.filter(x => x !== id) : elegidas.length === 1 ? [...elegidas, id] : [id]
+      // Una prueba no válida a la vista no puede ser la primera de una comparación.
+      const antes = elegidas.filter(x => pruebas.find(p => p.id === x)?.valida)
+      elegidas = antes.includes(id) ? antes.filter(x => x !== id) : antes.length === 1 ? [...antes, id] : [id]
       pintarPruebas()
       el('pane-Bench').querySelector<HTMLElement>(`[data-id="${id}"]`)?.focus({ preventScroll: true })
-      el('desliza-Bench').scrollTop = 0
+      // Con dos elegidas, a la vista la comparación; con una, el resultado.
+      const comparacion = el('pane-Bench').querySelector('.comparacion')
+      if (comparacion) comparacion.scrollIntoView({ block: 'start' })
+      else el('desliza-Bench').scrollTop = 0
       return
     }
     case 'borrar-prueba':
       if (await preguntar('¿Borrar los resultados y los cuadros de esta prueba?')) {
         await pedir('borrar_prueba', { id: boton.dataset.id })
         await historial()
+        el('pane-Bench').querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true })
       }
       return
     case 'compartir': {
