@@ -3,6 +3,7 @@
 ## HNTR 1.3.0
 
 - VIctory Bogdy 3.4.1 (GPL-3.0-or-later), Darner contributors listed in its `CREDITS.md` and `NOTICE.md`, including the native lineage Hustler by CoinTosser, larp by CNF and LarpCity. AMD DxcCache matching follows `native/crates/bogdy-pc/src/system/trim.rs`. First-shot mesh formats and derivation follow `apps/bogdy/src/pipeline_list.rs`.
+- Traffic and pedestrian density in `apps/larp/src/native/population.rs` and `crates/larp-game/src/hooks.rs` comes from Vodka by skuza via Darner and VIctory Bogdy 3.4.1 contributors (`native/crates/bogdy-pc/src/engine/crowds.rs` and `native/crates/bogdy-game/src/hooks.rs`, GPL-3.0-or-later).
 
 ## Upstream foundation
 

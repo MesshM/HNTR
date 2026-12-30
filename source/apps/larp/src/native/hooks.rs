@@ -5,6 +5,10 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
+#[path = "population.rs"]
+mod population;
+pub(crate) use population::install as install_population;
+
 pub(crate) static FENCE_WAIT_ORIG: AtomicUsize = AtomicUsize::new(0);
 pub(crate) static DEFAULT_COMPARE: AtomicUsize = AtomicUsize::new(0);
 static FALLBACKS: AtomicU64 = AtomicU64::new(0);

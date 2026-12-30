@@ -536,6 +536,20 @@ mod tests {
     }
 
     #[test]
+    fn la_poblacion_se_elige_por_separado_y_al_reiniciar() {
+        let mut cfg = LmbConfig::default();
+        for id in ["graphics.traffic_density", "graphics.crowd_density"] {
+            let a = ajuste(&cfg, id);
+            assert_eq!(a.valor, "100");
+            assert_eq!(a.defecto, "100");
+            assert!(a.reinicia);
+            assert_eq!(a.opciones, ["100", "90", "75", "50"]);
+            cambiar(&mut cfg, id, "75").unwrap();
+            assert_eq!(ajuste(&cfg, id).valor, "75");
+        }
+    }
+
+    #[test]
     fn las_opciones_de_la_1_2_0_se_ven() {
         let ids: Vec<_> = lista(&LmbConfig::default()).into_iter().map(|a| a.id).collect();
         for id in [
