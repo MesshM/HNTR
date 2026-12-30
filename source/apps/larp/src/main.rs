@@ -636,6 +636,7 @@ fn main() -> Result<()> {
             title_args,
         } => {
             let active_cfg = larp_hle::settings::lmb_config::resolve_active_path(config.as_deref());
+            let active_cfg = bench_route::boot::prepare(active_cfg)?;
             larp_gpu::bug_bundle::set_lmb_config_path(active_cfg.clone());
             larp_gpu::bug_bundle::set_runtime_meta_provider(collect_host_runtime_meta);
             larp_hle::settings::lmb_config::set_active_path(active_cfg);

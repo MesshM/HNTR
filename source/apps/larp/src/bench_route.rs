@@ -36,6 +36,9 @@ use std::time::{Duration, Instant};
 
 use larp_gpu::qa_remote;
 
+mod result;
+pub(crate) mod boot;
+
 use crate::spawn_spot::{Native, PLAYER_PED_ID, call_native, float_bits, from_vector, vector_cells};
 
 // Verified title Series X 1.0.2.1 script native handlers (cross-checked against
@@ -734,12 +737,16 @@ impl ZoneAdherence {
 
 /// Returns `(avg_fps, low_1pct_fps, worst_ms, median_ms, p99_ms)` from a slice of frame times (ms).
 pub fn frame_numbers(frames: &[f32]) -> (f32, f32, f32, f32, f32) {
-    if frames.is_empty() {
-        return (0.0, 0.0, 0.0, 0.0, 0.0);
-    }
     let total: f32 = frames.iter().sum();
     let mut sorted = frames.to_vec();
     sorted.sort_by(f32::total_cmp);
+    sorted_frame_numbers(&sorted, total)
+}
+
+fn sorted_frame_numbers(sorted: &[f32], total: f32) -> (f32, f32, f32, f32, f32) {
+    if sorted.is_empty() {
+        return (0., 0., 0., 0., 0.);
+    }
     let n = sorted.len();
     let slow_count = (n / 100).max(1);
     let slow_sum: f32 = sorted[n - slow_count..].iter().sum();
@@ -1086,6 +1093,11 @@ pub fn init() {
         .and_then(|text| parse_route(&text))
     {
         Ok(route) => {
+            if let Err(error) = result::start(&route) {
+                tracing::error!(%error, "bench_route: result setup failed");
+                mark_error("result setup failed");
+                return;
+            }
             let total_sec: f32 = route
                 .zones
                 .iter()
@@ -1165,6 +1177,7 @@ unsafe fn mark_error_with_cleanup(base: usize, s: &mut State, reason: &str) {
 pub fn mark_error(reason: &str) {
     eprintln!("bench_route: ERROR: {reason}");
     tracing::error!(reason, "bench_route: error");
+    result::finish(Some("No se pudo iniciar la ruta o controlar la cámara"));
     qa_remote::set_route_state(qa_remote::ROUTE_ERROR, 0, 0, 0);
     ACTIVE.store(false, Ordering::Release);
 }
@@ -1460,6 +1473,7 @@ unsafe fn verify_orientation(
 }
 
 unsafe fn enter_zone(base: usize, s: &mut State, zone: usize, now: Instant) {
+    result::scene(zone, false);
     let first = s.route.zones[zone].points[0];
     let p0 = [first[1], first[2], first[3]];
     let pitch0 = first[4];
@@ -1515,6 +1529,7 @@ unsafe fn enter_zone(base: usize, s: &mut State, zone: usize, now: Instant) {
 unsafe fn finish_route(base: usize, s: &mut State, last_zone: u32, adherence: u32, frames: u32) {
     unsafe { cleanup_camera_and_ped(base, s) };
     qa_remote::set_route_state(qa_remote::ROUTE_DONE, last_zone, adherence, frames);
+    result::finish(None);
     s.phase = Phase::Done;
     ACTIVE.store(false, Ordering::Release);
 }
@@ -1671,6 +1686,7 @@ unsafe fn step_locked(base: usize) {
                 s.adherence = ZoneAdherence::default();
                 s.cadence = CadenceClock::default();
                 s.fly_t = 0.0;
+                result::scene(zone, true);
                 s.zone_missed = 0;
                 eprintln!(
                     "bench_route: zone {} '{}' start: settled {settled_sec:.1}s unpaused in {wall:.1}s",
@@ -1713,6 +1729,7 @@ unsafe fn step_locked(base: usize) {
                 Some(_) => sample_time(frame_idx, s.route.fixed_dt, wall_t),
                 None => s.cadence.advance(s.frame_gap, real_dt, wall_t),
             };
+            result::progress(t);
             let step_dt = t - std::mem::replace(&mut s.fly_t, t);
             s.zone_missed = s.zone_missed.saturating_add(s.frame_gap.saturating_sub(1));
             s.frames.push(real_dt * 1000.0);

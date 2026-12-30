@@ -18,7 +18,7 @@ use larp_overlay::perf::{Full, Gpu, Pipelines};
 use larp_overlay::{PerfView, Pool, Vram};
 
 /// La versión de HNTR que enseña el contador; igual que la del lanzador.
-const HNTR_VERSION: &str = "1.2.0";
+pub const HNTR_VERSION: &str = "1.2.0";
 
 mod system;
 
@@ -243,11 +243,58 @@ pub(crate) fn busy_share() -> Option<f32> {
 
 static FRAMES: FrameRing = FrameRing::new();
 
+// Reuse the counter's state load on the present path, including when F9 is off.
+const RECORD: u32 = 1 << 31;
+static RECORDER: OnceLock<fn(Instant, u64)> = OnceLock::new();
+
+pub fn record_title_frames(record: fn(Instant, u64)) {
+    state();
+    let _ = RECORDER.set(record);
+    STATE.fetch_or(RECORD, Ordering::Release);
+}
+
+pub fn stop_recording() {
+    STATE.fetch_and(!RECORD, Ordering::Release);
+}
+
+pub fn bench_sizes() -> Option<([u32; 2], [u32; 2])> {
+    crate::upscaling::shown_sizes()
+}
+
+pub fn physical_ram_mb() -> u64 {
+    system::physical_ram() >> 20
+}
+
+#[derive(Default)]
+pub struct BenchSampler(crate::adlx::Sampler);
+
+impl BenchSampler {
+    /// Same units and counters as F9, without building its picture or pool list.
+    pub fn sample(&mut self) -> [Option<f64>; 4] {
+        let card = gpu(self.0.at(Instant::now(), crate::adlx::read));
+        let groups = crate::host::host().and_then(|h| h.video_memory_groups());
+        let ram = crate::host::private_resident();
+        [
+            card.and_then(|g| g.percent).map(f64::from),
+            system::cpu_percent().map(|c| f64::from(c.pc)),
+            groups.map(|[[_, used, ..], _]| used as f64 / 1048576.0),
+            (ram > 0).then_some(ram as f64 / 1048576.0),
+        ]
+    }
+}
+
 /// One of the title's frames reached the host's present (on either path).
 #[inline(never)]
 pub(crate) fn frame() {
     poll_key();
-    if !open() {
+    let state = state();
+    if state == 0 {
+        return;
+    }
+    if state & RECORD != 0 && let Some(record) = RECORDER.get() {
+        record(Instant::now(), PRESENTS.load(Ordering::Relaxed));
+    }
+    if size_in(state) == Size::Off {
         return;
     }
     static START: OnceLock<Instant> = OnceLock::new();
@@ -487,6 +534,17 @@ mod tests {
         set_size(Size::Full);
         assert_eq!((size(), session()), (Size::Full, first + 2 * OPENED));
         set_size(Size::Off);
+        assert!(!open());
+
+        // Generated presents count toward displayed FPS only.
+        static REAL: AtomicU64 = AtomicU64::new(0);
+        record_title_frames(|_, _| { REAL.fetch_add(1, Ordering::Relaxed); });
+        presented();
+        presented();
+        frame();
+        stop_recording();
+        frame();
+        assert_eq!(REAL.load(Ordering::Relaxed), 1);
         assert!(!open());
     }
 

@@ -395,6 +395,11 @@ extern "system" fn window_proc(
     }
 }
 
+/// Use the window-close path even when the route is waiting for the world.
+pub fn finish_benchmark() {
+    end_title("benchmark finished", Box::new(|| {}));
+}
+
 /// Suspends the title as the console does when it ends it, runs `then`
 /// (once), then ends the process. Returns at once; later calls do nothing.
 pub(crate) fn end_title(why: &'static str, then: Box<dyn FnOnce() + Send>) {
