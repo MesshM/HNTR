@@ -251,7 +251,7 @@ fn denoised(card: &Card, scene: &Scene, side: f32, change: Change) -> [[f64; 2];
         }
         let earlier = (frame != 0).then(|| camera(frame - 1));
         let cameras = Cameras { now: camera(frame), earlier, jitter: [0.0; 2] };
-        let heap = Heap::new(&card.device).unwrap();
+        let heap = Heap::new(&card.device, denoiser.passes.mirror).unwrap();
         card.run(|cmd| unsafe { denoiser.record(&mut held(&denoiser.running), cmd, &heap, &scene.inputs(), &cameras) }).unwrap();
     }
     CHANGED.set(Box::new(|_| {}));
@@ -383,6 +383,60 @@ fn raw_rays_keep_their_light_and_a_hole_takes_none_of_it_on_the_card() {
     assert!(run("a thousand times the light") < 0.05);
 }
 
+#[test]
+#[ignore = "needs AMD's runtime in LARP_FSR_PATH"]
+fn mirror_rectangles_keep_raw_light_and_rough_texels_match_on_the_card() {
+    let card = Card::new();
+    let scene = Scene::new(&card);
+    const ROUGH_START: usize = 200 * 4;
+    let run = |mirror| {
+        let denoiser = Denoiser::with_mirror(&card.device, SIZE, false, true, mirror).unwrap();
+        let mut results = Vec::new();
+        for peak in [10.0, 100.0, 1000.0] {
+            for (frame, left) in [64, 64, 96, 128].into_iter().enumerate() {
+                scene.fill(&card, 0);
+                let raw: Vec<_> = texels().flat_map(|(x, y)| {
+                    let bright = (left..left + 48).contains(&x) && (280..320).contains(&y);
+                    pack([if bright { peak } else { 1.0 }; 3]).to_le_bytes()
+                }).collect();
+                card.fill(&scene.reflections, WRITE, &raw);
+                let view = camera(0);
+                let normals: Vec<_> = texels().flat_map(|(x, y)| {
+                    let normal = site(&view, x, y).map_or([0.0, 0.0, 1.0], |s| s.normal);
+                    title_normal(normal, if x < 200 { 0.02 } else { 0.4 })
+                }).collect();
+                card.fill(&scene.normal, READ, &normals);
+                let cameras = Cameras { now: camera(0), earlier: (frame > 0).then(|| camera(0)), jitter: [0.0; 2] };
+                let heap = Heap::new(&card.device, denoiser.passes.mirror).unwrap();
+                card.run(|cmd| unsafe { denoiser.record(&mut held(&denoiser.running), cmd, &heap, &scene.inputs(), &cameras) }).unwrap();
+                let got = card.read(&scene.reflections, WRITE);
+                if mirror {
+                    for y in 280..320 {
+                        let at = y * SIZE[0] as usize * 4;
+                        assert_eq!(&got[at..at + ROUGH_START], &raw[at..at + ROUGH_START], "peak {peak}, frame {frame}, row {y}");
+                    }
+                }
+                results.push(got);
+            }
+        }
+        results
+    };
+    // The most a byte of the rough part differs, and how many do. AMD's filter need not answer the same twice, so the
+    // switch may change it no more than a second run without it does.
+    let apart = |a: &[Vec<u8>], b: &[Vec<u8>]| {
+        let row = SIZE[0] as usize * 4;
+        a.iter().zip(b).flat_map(|(a, b)| a.chunks_exact(row).zip(b.chunks_exact(row)))
+            .flat_map(|(a, b)| a[ROUGH_START..].iter().zip(&b[ROUGH_START..]))
+            .filter(|(a, b)| a != b)
+            .count()
+    };
+    let off = run(false);
+    let again = apart(&off, &run(false));
+    let switched = apart(&off, &run(true));
+    println!("rough bytes apart: {again} without the switch, {switched} with it");
+    assert!(switched <= again + again / 4, "{switched} bytes changed, {again} on their own");
+}
+
 /// Writes AMD's debug view of each way of moving, as raw halves, to `LARP_TEST_OUT`.
 #[test]
 #[ignore = "needs AMD's runtime in LARP_FSR_PATH"]
@@ -396,7 +450,7 @@ fn amd_s_debug_view_on_the_card() {
         for frame in 0..12 {
             scene.fill(&card, frame);
             let cameras = Cameras { now: camera(frame), earlier: (frame != 0).then(|| camera(frame - 1)), jitter: [0.0; 2] };
-            let heap = Heap::new(&card.device).unwrap();
+            let heap = Heap::new(&card.device, denoiser.passes.mirror).unwrap();
             card.run(|cmd| unsafe { denoiser.record(&mut held(&denoiser.running), cmd, &heap, &scene.inputs(), &cameras) }).unwrap();
         }
         let texels = card.read(denoiser.textures.debug.as_ref().unwrap(), WRITE);

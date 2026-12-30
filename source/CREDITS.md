@@ -4,6 +4,10 @@
 
 - VIctory Bogdy 3.4.1 (GPL-3.0-or-later), Darner contributors listed in its `CREDITS.md` and `NOTICE.md`, including the native lineage Hustler by CoinTosser, larp by CNF and LarpCity. AMD DxcCache matching follows `native/crates/bogdy-pc/src/system/trim.rs`. First-shot mesh formats and derivation follow `apps/bogdy/src/pipeline_list.rs`.
 - Traffic and pedestrian density in `apps/larp/src/native/population.rs` and `crates/larp-game/src/hooks.rs` comes from Vodka by skuza via Darner and VIctory Bogdy 3.4.1 contributors (`native/crates/bogdy-pc/src/engine/crowds.rs` and `native/crates/bogdy-game/src/hooks.rs`, GPL-3.0-or-later).
+## Reflections, fog and smoke
+
+- HNTR contributors, `crates/larp-gpu/src/denoiser.rs` and `denoiser.hlsl` (raw mirrors). Default configuration queries follow AMD FidelityFX Denoiser 1.2.1, Advanced Micro Devices, Inc., `ffx_denoiser.h`.
+- `crates/larp-gpu/src/draw/fog.rs` and `fog_even.hlsl` adapt VIctory Bogdy 3.4.1, `native/crates/bogdy-pc/src/render/smooth/fog.rs` and `native/crates/bogdy-pc/shaders/fog_even.hlsl`. Direct3D 12 port by Darner contributors, filter and shader bindings by PengVIn contributors (`external/fog.comp`, 0.3.3, 868b0c8), as credited in Bogdy's `NOTICE.md` and `CREDITS.md`.
 
 ## Upstream foundation
 

@@ -19,6 +19,12 @@
 
 The bundled launchers clear unknown inherited `LARP_*` variables and keep allowlisted shell overrides. Values in `env.ini` in the install folder take precedence. When invoking `larp.exe run` directly, shell variables are inherited.
 
+### Reflections, fog and smoke
+| Variable | Values | Default | Description |
+|---|---|---|---|
+| `LARP_RR_MIRROR_RAW` | `1`, `on`, `true`, `yes` | off | With Ray Regeneration, keep traced radiance through roughness 0.04 and blend smoothly to AMD at 0.12. |
+| `LARP_FOG_SMOOTH` | `1`, `on`, `true`, `yes` | off | Filter the current fog and smoke horizontally and vertically after reconstruction. Leaves history alone. |
+
 ### Input, Mouse & DualSense
 | Variable | Values | Default | Description |
 |---|---|---|---|

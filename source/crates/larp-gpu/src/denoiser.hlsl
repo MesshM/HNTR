@@ -177,19 +177,34 @@ void prepare(uint3 id : SV_DispatchThreadID) {
 #endif
 
 #ifdef PASS_FINISH
+#ifdef MIRROR_RAW
+#define RESOLVE "RootConstants(num32BitConstants=3, b0), DescriptorTable(SRV(t0, numDescriptors=4), UAV(u0))"
+cbuffer Constants : register(b0) { uint2 size; uint mirror_raw; };
+Texture2D<float4> prepared_normal : register(t3);
+#else
+#define RESOLVE FINISH
 cbuffer Constants : register(b0) { uint2 size; };
+#endif
 Texture2D<float4> denoised : register(t0);
 Texture2D<uint2> stencil_in : register(t1);
 Texture2D<uint> metres_in : register(t2);
 RWTexture2D<uint> reflections : register(u0);
 
-[RootSignature(FINISH)]
+[RootSignature(RESOLVE)]
 [numthreads(8, 8, 1)]
 void finish(uint3 id : SV_DispatchThreadID) {
     uint2 p = id.xy;
     // With no ray of its own nor beside it, a texel keeps what it showed.
     if (any(p >= size) || !ray_traced(stencil_in[p]) || metres_in[p] == 0u) return;
     float3 c = denoised[p].rgb;
+#ifdef MIRROR_RAW
+    // Prepare passes this same demodulated light to AMD, without exposure scaling.
+    float4 material = prepared_normal[p];
+    if (mirror_raw != 0 && material.w == 0.0 && material.z < 0.12) {
+        if (material.z <= 0.04) return;
+        c = lerp(unpack_rgb(reflections[p]), c, smoothstep(0.04, 0.12, material.z));
+    }
+#endif
     // Written over what the resolve left, which stays where the denoiser gives no number.
     if (all(isfinite(c))) reflections[p] = pack_rgb(max(c, 0.0));
 }
