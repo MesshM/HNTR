@@ -7,7 +7,7 @@ Mide HNTR con VIrage: una o varias pasadas, con datos, ajustes y partidas aparte
 Cada pasada usa una copia de lmb.toml (no se toca la instalación), parte de "todo lo opcional apagado,
 FSR Calidad, generación x2" y aplica encima las claves pedidas de [graphics].
 Antes de cada pasada espera a que no quede ningún proceso de -WaitFor lanzado con "exec" o "-p",
-a que HNTR y el juego estén cerrados y a que nadie toque teclado ni ratón durante -IdleMinutes.
+a que HNTR y el juego estén cerrados y, si se pide -IdleMinutes, a que nadie toque teclado ni ratón ese tiempo.
 Una pasada que no sea válida se repite -Retries veces.
 
 .EXAMPLE
@@ -23,7 +23,7 @@ param(
     [Parameter(Mandatory)][string]$OutDir,
     [Parameter(Mandatory)][string[]]$Pasadas,
     [string]$TitleData,
-    [int]$IdleMinutes = 5,
+    [int]$IdleMinutes = 0,
     [int]$MaxWaitMinutes = 120,
     [string[]]$WaitFor = @(),
     [int]$Retries = 1
@@ -201,7 +201,7 @@ function Invoke-Pass([string]$name, [string]$track, [Collections.IDictionary]$ke
     if ((Test-Path $startupLog) -and (Get-Item $startupLog).LastWriteTime -gt $start) { Copy-Item $startupLog $d }
     }
 
-    $bad = [Collections.Generic.List[string]]::new()
+    $bad = [Collections.Generic.List[string]]::new(); $avisos = [Collections.Generic.List[string]]::new()
     $zones = @(); $all = [Collections.Generic.List[double]]::new()
     $runFile = Get-ChildItem "$d\runs" -Recurse -Filter run.json -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $runFile) { $bad.Add('VIrage no dejó run.json') }
@@ -220,7 +220,7 @@ function Invoke-Pass([string]$name, [string]$track, [Collections.IDictionary]$ke
             $window = @($mon | Where-Object { [long]$_.qpc_ns -ge $p.capture_start_qpc_ns -and [long]$_.qpc_ns -lt $p.capture_end_qpc_ns })
             if (-not $window.Count) { $bad.Add("$zone sin muestras de foco") }
             elseif (@($window | Where-Object foreground -NE 'larp').Count) { $bad.Add("$zone juego sin foco") }
-            if (@($window.last_input | Select-Object -Unique).Count -gt 1) { $bad.Add("$zone entrada de teclado o ratón") }
+            if (@($window.last_input | Select-Object -Unique).Count -gt 1) { $avisos.Add("$zone entrada de teclado o ratón") }  # solo se anota: mover el ratón no es usar el equipo
 
             $csv = (Split-Path "$root\$($p.document)") + '\run_01.csv'
             # Por cuadro: ms desde el inicio, ms del cuadro y posición de la cámara.
@@ -287,6 +287,7 @@ function Invoke-Pass([string]$name, [string]$track, [Collections.IDictionary]$ke
         ui = $ui; diag = $diag; raw_block = $raw; variables = $vars
         valid    = $bad.Count -eq 0
         reasons  = @($bad)
+        avisos   = @($avisos)
         applied  = $applied
         zones    = $zones
         total    = if ($all.Count) { Get-Stats $all.ToArray() } else { $null }

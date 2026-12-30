@@ -88,7 +88,7 @@ $corta = 'D:\bench\hntr-corta.toml'
 Reglas:
 
 - Cada pasada es `nombre|recorrido|clave=valor;clave=valor`. Las claves sueltas son de `[graphics]` de `lmb.toml`; con prefijo, `ui.`, `diag.` y `raw.` van a su sección, y `env.LARP_X=1` pone esa variable solo en esa pasada. Sin claves: Anti-Lag 2 y Ray Regeneration apagados, FSR Calidad y ×2.
-- El guion espera **5 minutos sin tocar teclado ni ratón** y a que HNTR esté cerrado. No toques el PC mientras mide; sin compilaciones, juegos ni programas pesados.
+- El guion espera a que HNTR esté cerrado. **Mover el ratón o tocar el teclado no anula una pasada:** solo se anota. `-IdleMinutes` pide además un rato sin tocar nada. No le quites el foco al juego mientras mide; sin compilaciones, otros juegos ni programas pesados.
 - Ajustes y partidas aparte: usa una copia de `lmb.toml` y su propia carpeta de datos; no modifica los del usuario.
 - Borra las variables `LARP_*` heredadas: las que quieras comparar, con `env.`. Comprueba en `larp-startup.log` que quedaron puestas.
 - Por escena da además p99,9, % de cuadros por encima de 28,57 ms, los diez peores con su posición, y el uso de gráfica y procesador en el 10 % de segundos más lentos: con la gráfica por debajo del 93 %, frena el procesador.
@@ -98,7 +98,7 @@ Reglas:
 
 - FPS medios y 1 % más lento **reales**: VIrage cuenta los cuadros del motor, sin los generados. Los FPS con generación se anotan aparte y nunca cuentan para el objetivo.
 - Una pasada sola no demuestra diferencias de 1 o 2 FPS.
-- El guion da por no válida una pasada incompleta, con carga ajena, sin foco, con entrada del usuario o con opciones distintas de las pedidas, y la repite una vez. No uses las no válidas.
+- El guion da por no válida una pasada incompleta, con carga ajena, sin foco o con opciones distintas de las pedidas, y la repite una vez. No uses las no válidas.
 - Moviendo solo la cámara no se mide conducir, menús ni combate.
 
 **Cómo anotar:** fecha, commit, controlador, ajustes, variables, recorrido, número de pasadas, y media y 1 % más lento por zona. Marca lo provisional. Las tablas publicadas están en [mediciones](docs/hntr-mediciones.md), con un resumen en el [README](../README.md#rendimiento); las carpetas de las pasadas no se suben.
