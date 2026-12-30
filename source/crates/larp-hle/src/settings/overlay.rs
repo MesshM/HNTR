@@ -620,7 +620,7 @@ fn template_edit(s: &State, v: u16) -> Result<PendingLmbEdit, HostError> {
     Ok(PendingLmbEdit::Template { template, profile })
 }
 
-/// The saved templates' names for the sheet's Graphics Preset slots after the five built in.
+/// The saved templates' names for the sheet's Graphics Preset slots after the six built in.
 pub(super) fn saved_template_names(s: &State) -> Vec<String> {
     templates(s).iter().skip(BUILTIN_PRESETS.len()).map(|t| t.name.clone()).collect()
 }

@@ -56,7 +56,7 @@ impl fmt::Display for PresetError {
 
 impl std::error::Error for PresetError {}
 
-pub static BUILTIN_PRESETS: LazyLock<[Preset; 5]> = LazyLock::new(|| {
+pub static BUILTIN_PRESETS: LazyLock<[Preset; 6]> = LazyLock::new(|| {
     [
         builtin("ps5_pro", "series-x", "balanced", PS5_PRO_GAME),
         builtin("series_x", "series-x", "quality", &[]),
@@ -68,6 +68,7 @@ pub static BUILTIN_PRESETS: LazyLock<[Preset; 5]> = LazyLock::new(|| {
             "balanced",
             HIGH_END_GAME,
         ),
+        builtin("pc_quality", "series-x", "quality", PC_QUALITY_GAME),
     ]
 });
 
@@ -94,7 +95,7 @@ fn builtin(
 ) -> Preset {
     let mut doc = LmbDoc::new();
     let low_spec = name == "low_spec_8gb";
-    let crisp = matches!(name, "ps5_pro" | "high_end_pc");
+    let crisp = matches!(name, "ps5_pro" | "high_end_pc" | "pc_quality");
     doc.set("meta", "console", console);
     for (key, value) in [
         ("upscaler", "fsr"),
@@ -407,6 +408,64 @@ const HIGH_END_GAME: &[(&str, &str)] = &[
     ("directional_screen_space_shadow_quality", "3"),
 ];
 
+/// «PC Calidad»: la mejor imagen que aguanta una RX 9060 XT a 1440p sin bajar de 28 a 30 FPS reales.
+/// Las sombras cercanas son las del juego (mapa del sol en Ultra y sombras de contacto al máximo).
+/// El sol con rayos se queda en `low`: más arriba desaparece la mancha de sol de las ventanas.
+const PC_QUALITY_GAME: &[(&str, &str)] = &[
+    ("volumetrics_quality", "ultra"),
+    ("water_quality", "ultra"),
+    ("reflection_quality", "ultra"),
+    ("directional_shadow_quality", "ultra"),
+    ("local_shadow_quality", "high"),
+    ("shadow_soft_shadows", "ultra"),
+    ("screen_res_textures", "on"),
+    ("tree_distance", "2x"),
+    ("fog_smooth", "on"),
+    ("lighting_quality", "ultra"),
+    ("particle_quality", "ultra"),
+    ("subsurface_scatter_quality", "ultra"),
+    ("tessellation", "ultra"),
+    ("texture_quality", "ultra"),
+    ("decal_quality", "ultra"),
+    ("fur_display_quality", "ultra"),
+    ("hair_gpu_memory_budget", "ultra"),
+    ("hair_simulation_quality", "ultra"),
+    ("pom_quality", "ultra"),
+    ("volumetrics_lighting_quality", "ultra"),
+    ("water_lighting_quality", "ultra"),
+    ("water_simulation_quality", "ultra"),
+    ("water_surface_wave_sim_quality", "ultra"),
+    ("water_tessellation_quality", "ultra"),
+    ("weapon_max_texture_quality", "ultra"),
+    ("texture_streaming_quality", "ultra"),
+    ("ped_max_texture_quality", "ultra"),
+    ("ped_prop_max_texture_quality", "ultra"),
+    ("vehicle_max_texture_quality", "ultra"),
+    ("mirror_quality", "ultra"),
+    ("timecycle_quality", "ultra"),
+    ("shadow_grass_shadows", "ultra"),
+    ("bvh_quality", "ultra"),
+    ("directional_screen_space_shadow_quality", "3"),
+    ("global_illumination_quality", "high"),
+    ("rt_directional_shadows", "low"),
+    ("rt_lod_light_shadows", "on"),
+    ("rt_dynamic_shadows", "on"),
+    ("shadow_alpha_shadow_quality", "high"),
+    ("shadow_alpha_tinted_shadows", "on"),
+    ("shadow_long_shadows", "on"),
+    ("shadow_particle_shadows", "on"),
+    ("deepsurface_quality", "high"),
+    ("decoration_resolution_shift", "0"),
+    ("damage_models_enabled", "on"),
+    ("async_compute_enabled", "off"),
+    ("max_tex_upgrades_per_frame", "40"),
+    ("vehicle_hd_count", "4"),
+    ("ssro_sample_count", "8"),
+    ("volumetrics_raymarch_resolution_unclamped", "on"),
+    ("map_msaa", "on"),
+    ("vrs_enabled", "off"),
+];
+
 const PS5_PRO_GAME: &[(&str, &str)] = &[
     ("lighting_quality", "high"),
     ("particle_quality", "high"),
@@ -460,6 +519,32 @@ const PS5_PRO_GAME: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pc_quality_sharpens_near_shadows_and_the_next_preset_takes_its_extras_back() {
+        let named = |name: &str| BUILTIN_PRESETS.iter().find(|p| p.name == name).unwrap();
+        let mut doc = LmbDoc::new();
+        doc.set("display", "hdr", LmbValue::Bool(true));
+        apply_preset(&mut doc, named("pc_quality"));
+        for (section, key, value) in [
+            ("graphics", "upscaler", LmbValue::from("fsr")),
+            ("graphics", "upscaler_mode", LmbValue::from("quality")),
+            ("graphics", "fg_multiplier", LmbValue::from("2x")),
+            ("graphics", "directional_shadow_quality", LmbValue::from("ultra")),
+            ("raw_block", "directional_screen_space_shadow_quality", LmbValue::from("3")),
+            // Por encima de `low` desaparece la mancha de sol de las ventanas.
+            ("raw_block", "rt_directional_shadows", LmbValue::from("low")),
+            ("graphics", "fog_smooth", LmbValue::Bool(true)),
+        ] {
+            assert_eq!(doc.get(section, key), Some(&value), "{key}");
+        }
+        assert_eq!(detect_active_preset(&doc, &BUILTIN_PRESETS[..]), "pc_quality");
+        apply_preset(&mut doc, named("ps5_pro"));
+        for key in ["fog_smooth", "tree_distance", "screen_res_textures"] {
+            assert!(doc.get("graphics", key).is_none(), "{key}");
+        }
+        assert_eq!(doc.get("display", "hdr"), Some(&LmbValue::Bool(true)));
+    }
 
     #[test]
     fn high_end_pc_restores_the_game_vehicle_lod_bias() {

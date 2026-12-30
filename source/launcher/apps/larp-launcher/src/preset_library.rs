@@ -18,6 +18,7 @@ pub fn display_name(name: &str) -> &str {
         "series_s" => "Series S",
         "low_spec_8gb" => "Low-Spec 8GB",
         "high_end_pc" => "High-End PC",
+        "pc_quality" => "PC Calidad",
         name => name,
     }
 }

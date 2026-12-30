@@ -756,7 +756,8 @@ fn built_in_card_summaries_use_the_preset_quality_and_frame_generation() {
             "Quality · 2× FG",
             "Balanced · 2× FG",
             "Quality · 2× FG",
-            "Balanced · 2× FG"
+            "Balanced · 2× FG",
+            "Quality · 2× FG"
         ]
     );
     let mut preset = BUILTIN_PRESETS[0].clone();

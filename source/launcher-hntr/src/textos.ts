@@ -5,7 +5,7 @@ const palabras: Record<string, string> = {
   'ultra-perf': 'Ultra rendimiento', fsr: 'FSR', xess: 'XeSS', dittosr: 'DittoSR', mvfg: 'MVFG', real: 'Real', projection: 'Proyección',
   borderless: 'Sin bordes', fullscreen: 'Completa', windowed: 'Ventana', manual: 'Manual', auto_vrr: 'VRR automático',
   match_monitor: 'La del monitor', custom: 'Personalizado', ps5_pro: 'PS5 Pro', series_x: 'Series X', series_s: 'Series S',
-  'series-x': 'Series X', 'series-s': 'Series S', low_spec_8gb: '8 GB de vídeo', high_end_pc: 'PC potente', 'low-end': 'PC modesto',
+  'series-x': 'Series X', 'series-s': 'Series S', low_spec_8gb: '8 GB de vídeo', high_end_pc: 'PC potente', pc_quality: 'PC Calidad', 'low-end': 'PC modesto',
   performance: 'Rendimiento', restore: 'Restaurar', vanilla: 'Original', renodrt: 'RenoDRT', renodx: 'RenoDX', psychov: 'PsychoV',
   xbox: 'Xbox', playstation: 'PlayStation', steam: 'Steam', keys: 'Teclas', classic: 'Clásico', vodka: 'VODKA', modern: 'Moderno',
   square_dpad_down: 'Cuadrado + abajo', stick_clicks: 'L3 + R3', steam_grip: 'Agarre de Steam', 'top-left': 'Arriba izquierda',
@@ -42,6 +42,7 @@ export const plegados = new Set(['DualSense', 'Ajustes internos del juego'])
 /** Los preajustes de `meta.profile`: [valor, nombre, qué trae]. Ninguno promete FPS. */
 export const preajustes: [string, string, string][] = [
   ['series_x', 'Consola', 'Series X. FSR Calidad con ×2.'],
+  ['pc_quality', 'PC Calidad', 'La mejor imagen que aguanta una RX 9060 XT: sombras cercanas, FSR Calidad y ×2.'],
   ['ps5_pro', 'PS5 Pro', 'FSR Equilibrado, ×2 y reflejos nítidos.'],
   ['series_s', 'Series S', 'Más ligero: FSR Equilibrado con ×2.'],
   ['low_spec_8gb', 'Tarjeta de 8 GB', 'Cuida la memoria de vídeo.'],

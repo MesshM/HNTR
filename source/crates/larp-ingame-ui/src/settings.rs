@@ -560,7 +560,7 @@ pub struct SettingSpec {
 }
 
 pub mod value {
-    pub const PRESET_FIRST_SAVED: u16 = 6;
+    pub const PRESET_FIRST_SAVED: u16 = 7;
     pub const OFF: u16 = 0;
     pub const ON: u16 = 1;
     pub const UPSCALER_FSR: u16 = 0;
@@ -615,7 +615,7 @@ pub mod value {
 }
 
 const OFF_ON: &[&str] = &["Off", "On"];
-pub const PRESET_CHOICES: &[&str] = &["Custom", "PS5 Pro", "Series X", "Series S", "Low Spec 8 GB", "High-End PC", "Saved 1", "Saved 2", "Saved 3", "Saved 4"];
+pub const PRESET_CHOICES: &[&str] = &["Custom", "PS5 Pro", "Series X", "Series S", "Low Spec 8 GB", "High-End PC", "PC Calidad", "Saved 1", "Saved 2", "Saved 3", "Saved 4"];
 pub const CUSTOM: &str = "Custom";
 
 const fn same_key(a: &str, b: &str) -> bool {
