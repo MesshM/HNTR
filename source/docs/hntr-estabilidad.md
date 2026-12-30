@@ -4,6 +4,14 @@ Casi todo viene de Suspect 3.0.1 y de los proyectos que este cita (ver `CREDITS.
 
 Los interruptores son variables de entorno: `=0` apaga y `=1` enciende. El registro es `larp-startup.log`; los cierres quedan en `data\<título>\crashes.log`.
 
+## Estructuras de rayos en 1.3.0
+
+`LARP_PTLAS` viene apagado. Con `LARP_PTLAS=1` se vuelve a pedir la actualización persistente. Solo entonces cuenta `LARP_PTLAS_REBUILD_EVERY` (30 cuadros de fábrica). En Windows la actualización antigua `LARP_RT_TL_REFIT` sigue apagada de fábrica. `LARP_RT_FAST_BUILD_TLAS` conserva su preferencia por la construcción rápida.
+
+VIrage, HNTR 1.2.0, 30-12-2026. En una pasada de criba y otra combinada frente a cuatro bases, al apagar PTLAS el 1 % más lento pasó de 31,3 a 35,1 FPS en campo y de 32,5 a 38,3 FPS en el centro de noche. Los picos de más de 4 ms pasaron de 15–67 a 0. La pasada combinada incluye otros cambios. Estos datos no demuestran un efecto sobre los cierres.
+
+`crashes.log` anota los valores efectivos de los interruptores `LARP_PTLAS` y `LARP_ASYNC_BLAS` (0 o 1). La disponibilidad de recursos y el tipo de trabajo determinan si se usan en un cuadro concreto.
+
 ## Encendidas: solo actúan donde el juego se cerraría o escribiría fuera de su sitio
 
 | Qué evita | Interruptor | Al arrancar | Cuando actúa |

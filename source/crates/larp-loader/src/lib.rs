@@ -53,7 +53,7 @@ mod windows;
 
 pub use console_insn::patches_start;
 pub use crash::{
-    locate, log_crash, log_crashes_to, note_title_output, report_crashes, report_unhandled,
+    locate, log_crash, log_crashes_to, log_crashes_with_rt, note_title_output, report_crashes, report_unhandled,
 };
 pub use crash_exit::{TitleFilter, end_unhandled};
 pub use after::call_after;

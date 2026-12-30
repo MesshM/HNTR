@@ -237,7 +237,7 @@ mod writers;
 pub use host::{alt_enter, bench_score_window_source, explicit_sync_interval, gameplay_ready, gameplay_t0_instant, gameplay_t0_qpc, menu_accept_window, world_entered, on_alt_enter, on_every_report, on_failure, on_frame_present, on_frame_thread, on_pgo_reset, on_report, removal_code, record_bench_input_activity, set_borderless, set_no_tearing, set_sync_interval, set_vsync};
 pub use output_mode::{set_default_present_cap, set_present_size};
 pub use hostmem::title_wc_heap;
-pub use rt::begin_rt_reset_memory_census;
+pub use rt::{begin_rt_reset_memory_census, rt_crash_flags};
 pub use titleviews::title_memory_view;
 /// For the runtime's changes of mapping (`larp-hle` xmem): `f`, a call
 /// that maps (`unmap` false) or takes away (true) a view of title memory,

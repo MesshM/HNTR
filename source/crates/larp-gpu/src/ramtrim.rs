@@ -45,13 +45,14 @@ fn parse_enabled(raw: Option<&str>) -> bool {
     })
 }
 
-fn is_driver_cache_path(path: &str) -> bool {
+fn is_driver_cache_path(path: &str, trim_dxc: bool) -> bool {
     let lower = path.to_ascii_lowercase();
     lower.ends_with(".nvph")
         || lower.contains("\\nvidia\\dxcache\\")
         || lower.contains("\\nvidia\\glcache\\")
         || lower.contains("\\d3dscache\\")
         || lower.contains("\\amd\\dxcache\\")
+        || (trim_dxc && lower.contains(r"\amd\dxccache\"))
 }
 
 fn available_ram_mb() -> u64 {
@@ -95,6 +96,10 @@ fn worker_loop() {
     let Some(pair) = POKE.get() else {
         return;
     };
+    let trim_dxc = parse_enabled(std::env::var("LARP_TRIM_DXC").ok().as_deref());
+    if trim_dxc {
+        tracing::info!("ramtrim: AMD DxcCache enabled (LARP_TRIM_DXC=1)");
+    }
     let mut cursor: usize = 0;
     let mut last_pass_finished = Instant::now() - Duration::from_secs(PASS_INTERVAL_S);
     let mut total_unlocked_mb: u64 = 0;
@@ -162,7 +167,7 @@ fn worker_loop() {
                 } as usize;
                 if n > 0 && n <= name_buf.len() {
                     let path = String::from_utf16_lossy(&name_buf[..n]);
-                    if is_driver_cache_path(&path) {
+                    if is_driver_cache_path(&path, trim_dxc) {
                         let mut off = cursor.max(base);
                         while off < region_end && began.elapsed() < Duration::from_millis(BUDGET_MS) {
                             if crate::pipeline::make::busy() {
@@ -220,11 +225,21 @@ mod tests {
     }
 
     #[test]
+    fn dxc_requires_opt_in_and_an_exact_amd_directory() {
+        let path = r"\Device\HarddiskVolume3\Local\AMD\DxcCache\a.bin";
+        assert!(!is_driver_cache_path(path, false));
+        assert!(is_driver_cache_path(path, true));
+        assert!(!is_driver_cache_path(r"\AMD\DxcCache.old\a.bin", true));
+        assert!(!is_driver_cache_path(r"\Other\DxcCache\a.bin", true));
+        assert!(is_driver_cache_path(r"\AMD\DxCache\a.bin", false));
+    }
+
+    #[test]
     fn identifies_driver_cache_paths_only() {
-        assert!(is_driver_cache_path(r"\Device\HarddiskVolume3\Users\foo\AppData\LocalLow\NVIDIA\PerDriverVersion\DXCache\abc.nvph"));
-        assert!(is_driver_cache_path(r"\Device\HarddiskVolume3\Users\foo\AppData\Local\NVIDIA\GLCache\xyz.bin"));
-        assert!(is_driver_cache_path(r"\Device\HarddiskVolume3\Users\foo\AppData\Local\D3DSCache\foo.val"));
-        assert!(!is_driver_cache_path(r"\Device\HarddiskVolume3\game\title_app.exe"));
-        assert!(!is_driver_cache_path(r"\Device\HarddiskVolume3\Windows\System32\d3d12.dll"));
+        assert!(is_driver_cache_path(r"\Device\HarddiskVolume3\Users\foo\AppData\LocalLow\NVIDIA\PerDriverVersion\DXCache\abc.nvph", false));
+        assert!(is_driver_cache_path(r"\Device\HarddiskVolume3\Users\foo\AppData\Local\NVIDIA\GLCache\xyz.bin", false));
+        assert!(is_driver_cache_path(r"\Device\HarddiskVolume3\Users\foo\AppData\Local\D3DSCache\foo.val", false));
+        assert!(!is_driver_cache_path(r"\Device\HarddiskVolume3\game\title_app.exe", false));
+        assert!(!is_driver_cache_path(r"\Device\HarddiskVolume3\Windows\System32\d3d12.dll", false));
     }
 }

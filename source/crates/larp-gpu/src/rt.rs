@@ -114,6 +114,11 @@ mod opt;
 mod ptlas;
 mod scratch;
 
+/// Snapshot the same cached switches used by the renderer before installing crash reporting.
+pub fn rt_crash_flags() -> (bool, bool) {
+    (ptlas::enabled(), async_blas::enabled())
+}
+
 pub(crate) fn log_shutdown_stats() {
     ptlas::log_shutdown();
     async_blas::log_shutdown();

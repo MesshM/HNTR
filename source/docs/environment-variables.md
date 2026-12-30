@@ -140,6 +140,13 @@ The bundled launchers clear unknown inherited `LARP_*` variables and keep allowl
 | `LARP_SHADER_REPLACE` | `<folder>`, `0` | `bin\shader-replace` | Folder of replacement shaders; `0` runs every shader as translated (no folder needed). For bisecting `0x887A0005`. |
 | `LARP_LANE_BRANCHES` | `0`/`off` to disable (takes effect on restart) | on | Lets listed compute shaders on 32-lane hosts branch per lane where the console program votes for the whole wave, drops values no running lane reads, and rolls a step written out twice in a row back into a loop. `0` restores the previous translation of those shaders, including lane pairs for `191ecaed66eea3b1`. |
 | `LARP_191ECAED_WAVE32` | `0`/`off` to disable (takes effect on restart) | on with `LARP_LANE_BRANCHES` | Runs `191ecaed66eea3b1` as one lane per thread, `(256,1,1)`, on 32-lane hosts instead of as lane pairs. |
+| `LARP_PTLAS` | `0`, `1` | `0` | Opt into persistent TLAS updates. Logged in `crashes.log` alongside `LARP_ASYNC_BLAS`. |
+| `LARP_PTLAS_REBUILD_EVERY` | `1`–`10000` | `30` | Full rebuild interval in frames for persistent TLAS only. Does not enable it. |
+| `LARP_RT_TL_REFIT` | `0`, `1` | `0` on Windows | Separate legacy refit path when persistent TLAS is not in use. |
+| `LARP_ASYNC_BLAS` | `0`, `1` | `0` | Allow eligible dynamic BLAS batches on the compute queue independently of PTLAS. |
+| `LARP_RAM_TRIM` | `0`, `1` | `0` | Trim cold read-only driver cache mappings in the background while pipeline compilation is idle. |
+| `LARP_TRIM_DXC` | `0`, `1` | `0` | Include AMD\DxcCache in the existing trimmer. Requires `LARP_RAM_TRIM=1`. |
+| `LARP_PREWARM_SHOT` | `0`, `1` | `0` | Derive up to 64 missing single-target D16 mesh recipes from the saved pipeline catalog, including in essential prewarm. Existing quad-mask rules still apply. |
 | `LARP_RT_PAINT_BOUNDED` | `0`, `1` (also `off`/`false`/`no`/`none`) | `1` | Use bounded stride-64 paint views in ray tracing resolve compute passes. Out-of-bounds reads return zero. |
 | `LARP_LOCAL_SHADOW_ISOLATION` | `0`, `1` (also `off`/`false`/`no`/`none`) | `1` | Redirect sporadic auxiliary clears and depth-only draws on a recurring 1024×1024 D16 local shadow map to private depth storage. Repeated clears back off after four frames. |
 | `LARP_NVIDIA_SHADOW_REPLACE` | `auto`, `1`/`o3`, `od`, `0` | `auto` | Controls `191ecaed66eea3b1` (`CS_ShadowRenderTiledCascades`) on Windows NVIDIA. `auto` uses `-O3` on Ada/Ampere/Turing (`#1201`) and selects the `nvidia-od` `-Od` sidecar on Blackwell `616.00..620.99` to avoid `ptxas` OOM (`#249`/`#1215`); `1`/`o3` forces `-O3`, `od` forces `-Od`, `0` skips the replacement. |
