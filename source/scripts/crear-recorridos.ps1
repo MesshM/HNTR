@@ -110,11 +110,11 @@ hour = 7
 weather = "sunny"
 '@
 Write-Zone 'zones\escena-2-campo' @'
-# Vegetación por la tarde; a mitad de escena entra la niebla.
+# Vegetación por la tarde; a mitad de escena entra la niebla. Sube para pasar por encima de los árboles.
 [route]
 motion = "camera"
 start = [-3886.399, 2448.029, 31.18]
-end = [-4052.852, 2198.443, 22.29]
+end = [-4052.852, 2198.443, 44.00]
 
 [[passes]]
 name = "niebla"

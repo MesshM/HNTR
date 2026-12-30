@@ -87,10 +87,11 @@ $corta = 'D:\bench\hntr-corta.toml'
 
 Reglas:
 
-- Cada pasada es `nombre|recorrido|clave=valor;clave=valor`, con claves de `[graphics]` de `lmb.toml`. Sin claves: Anti-Lag 2 y Ray Regeneration apagados, FSR Calidad y ×2.
+- Cada pasada es `nombre|recorrido|clave=valor;clave=valor`. Las claves sueltas son de `[graphics]` de `lmb.toml`; con prefijo, `ui.`, `diag.` y `raw.` van a su sección, y `env.LARP_X=1` pone esa variable solo en esa pasada. Sin claves: Anti-Lag 2 y Ray Regeneration apagados, FSR Calidad y ×2.
 - El guion espera **5 minutos sin tocar teclado ni ratón** y a que HNTR esté cerrado. No toques el PC mientras mide; sin compilaciones, juegos ni programas pesados.
 - Ajustes y partidas aparte: usa una copia de `lmb.toml` y su propia carpeta de datos; no modifica los del usuario.
-- Borra las variables `LARP_*` heredadas, así que no sirve para comparar interruptores que solo son variables.
+- Borra las variables `LARP_*` heredadas: las que quieras comparar, con `env.`. Comprueba en `larp-startup.log` que quedaron puestas.
+- Por escena da además p99,9, % de cuadros por encima de 28,57 ms, los diez peores con su posición, y el uso de gráfica y procesador en el 10 % de segundos más lentos: con la gráfica por debajo del 93 %, frena el procesador.
 - Tres pasadas de la base y al menos dos de cada opción, alternadas.
 
 **Qué números valen:**

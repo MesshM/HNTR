@@ -23,8 +23,8 @@ clock 17
 weather overcast
 weather 9 fog
 point 0.000 -3886.399 2448.029 31.780 -7.000 146.300
-point 12.500 -3969.626 2323.236 27.335 -7.000 146.300
-point 25.000 -4052.852 2198.443 22.890 -7.000 146.300
+point 12.500 -3969.626 2323.236 38.190 -7.000 146.300
+point 25.000 -4052.852 2198.443 44.600 -7.000 146.300
 
 # Calle del centro a mediodía, con toda la gente y el tráfico posibles
 zone multitud_mediodia 30

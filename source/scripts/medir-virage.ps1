@@ -14,7 +14,8 @@ Una pasada que no sea válida se repite -Retries veces.
 ./medir-virage.ps1 -HntrDir C:\Games\HNTR -Virage D:\virage\virage.exe -OutDir D:\bench -Pasadas @(
     'base-1|virage-reference|', 'al-1|D:\bench\tracks\hntr-corta.toml|anti_lag_2=true')
 
-Cada pasada es 'nombre|recorrido|clave=valor;clave=valor'.
+Cada pasada es 'nombre|recorrido|clave=valor;clave=valor'. Las claves sueltas van a [graphics]; con prefijo,
+"ui." a [ui], "diag." a [diag], "raw." a [raw_block], y "env.LARP_X=1" pone esa variable de entorno solo en esa pasada.
 #>
 param(
     [Parameter(Mandatory)][string]$HntrDir,
@@ -78,12 +79,14 @@ function Wait-Free {
     $true
 }
 
-function Set-Graphics([string]$toml, [Collections.IDictionary]$keys) {
+function Set-Section([string]$toml, [Collections.IDictionary]$keys, [string]$section) {
+    if (-not $keys.Count) { return $toml }
+    if ($toml -notmatch "(?m)^$([regex]::Escape($section))[ \t]*\r?$") { $toml = $toml.TrimEnd() + "`n`n$section`n" }
     foreach ($k in $keys.Keys) {
         $v = $keys[$k]
-        if ($v -notmatch '^(true|false|\d+)$') { $v = "`"$v`"" }
+        if ($v -notmatch '^(true|false|\d+(\.\d+)?)$') { $v = "`"$v`"" }
         if ($toml -match "(?m)^$k\s*=") { $toml = $toml -replace "(?m)^$k\s*=[^\r\n]*", "$k = $v" }
-        else { $toml = $toml -replace '(?m)^\[graphics\][ \t]*', "[graphics]`n$k = $v" }
+        else { $toml = $toml -replace "(?m)^$([regex]::Escape($section))[ \t]*", "$section`n$k = $v" }
     }
     $toml
 }
@@ -99,7 +102,31 @@ function Get-Stats([double[]]$dt) {
         avg_fps    = [Math]::Round($n * 1000 / $sum, 2)
         low1_fps   = [Math]::Round($slow * 1000 / $tail, 2)
         p99_ms     = [Math]::Round($s[[int][Math]::Round(($n - 1) * 0.99, [MidpointRounding]::AwayFromZero)], 2)
+        p999_ms    = [Math]::Round($s[[int][Math]::Round(($n - 1) * 0.999, [MidpointRounding]::AwayFromZero)], 2)
+        over35_pct = [Math]::Round(100 * @($s | Where-Object { $_ -gt 28.57 }).Count / $n, 1)
         worst_ms   = [Math]::Round($s[$n - 1], 2)
+    }
+}
+
+# Uso de la gráfica y del procesador por el juego en el 10 % de segundos más lentos: dice quién frena.
+function Get-SlowLoad([object]$background, [double[][]]$frames) {
+    $c = @($background.columns); $g = $c.IndexOf('gpu_game_pct'); $p = $c.IndexOf('cpu_game_pct')
+    if ($g -lt 0 -or $p -lt 0) { return $null }
+    $bySecond = @{}
+    foreach ($f in $frames) {
+        $k = [int][Math]::Ceiling($f[0] / 1000)
+        if (-not $bySecond.ContainsKey($k)) { $bySecond[$k] = [Collections.Generic.List[double]]::new() }
+        $bySecond[$k].Add($f[1])
+    }
+    $points = foreach ($x in $background.series) {
+        $k = [int][Math]::Round($x[0])
+        if ($bySecond.ContainsKey($k)) { [pscustomobject]@{ ms = ($bySecond[$k] | Measure-Object -Average).Average; gpu = $x[$g]; cpu = $x[$p] } }
+    }
+    $slow = @($points | Sort-Object ms -Descending | Select-Object -First ([Math]::Max(1, [int][Math]::Ceiling(@($points).Count / 10))))
+    [ordered]@{
+        ms      = [Math]::Round(($slow.ms | Measure-Object -Average).Average, 1)
+        gpu_pct = [Math]::Round(($slow.gpu | Measure-Object -Average).Average, 0)
+        cpu_pct = [Math]::Round(($slow.cpu | Measure-Object -Average).Average, 0)
     }
 }
 
@@ -111,9 +138,21 @@ function Invoke-Pass([string]$name, [string]$track, [Collections.IDictionary]$ke
     New-Item -ItemType Directory -Force "$d\runs" | Out-Null
 
     $graphics = [ordered]@{ anti_lag_2 = 'false'; ray_regeneration = 'false'; upscaler_mode = 'quality'; fg_multiplier = '2x' }
-    foreach ($k in $keys.Keys) { $graphics[$k] = $keys[$k] }
+    $raw = [ordered]@{}; $ui = [ordered]@{}; $diag = [ordered]@{}; $vars = [ordered]@{}
+    foreach ($k in $keys.Keys) {
+        switch -Wildcard ($k) {
+            'raw.*' { $raw[$k.Substring(4)] = $keys[$k]; break }
+            'ui.*' { $ui[$k.Substring(3)] = $keys[$k]; break }
+            'diag.*' { $diag[$k.Substring(5)] = $keys[$k]; break }
+            'env.*' { $vars[$k.Substring(4)] = $keys[$k]; break }
+            default { $graphics[$k] = $keys[$k] }
+        }
+    }
     if (-not $done) {
-    Set-Graphics (Get-Content "$HntrDir\lmb.toml" -Raw) $graphics | Set-Content "$d\lmb.toml" -NoNewline
+    $toml = Set-Section (Get-Content "$HntrDir\lmb.toml" -Raw) $graphics '[graphics]'
+    $toml = Set-Section $toml $ui '[ui]'
+    $toml = Set-Section $toml $diag '[diag]'
+    Set-Section $toml $raw '[raw_block]' | Set-Content "$d\lmb.toml" -NoNewline
 
     # Nada heredado: solo las variables que pone el lanzador.
     Get-ChildItem Env:LARP_* | Remove-Item
@@ -128,6 +167,7 @@ function Invoke-Pass([string]$name, [string]$track, [Collections.IDictionary]$ke
     $env:LARP_TTPF_PACKS_SEAL = 'preflight'
     $env:LARP_PC_DSTORAGE = '1'
     $env:LARP_PROGRESS_FILE = "$d\prewarm-progress.json"
+    foreach ($k in $vars.Keys) { Set-Item "Env:$k" $vars[$k] }
 
     # Cada segundo: ventana activa y última entrada del usuario, con el mismo reloj que VIrage (QPC).
     $monitor = Start-ThreadJob -ArgumentList "$d\monitor.csv" -ScriptBlock {
@@ -183,8 +223,14 @@ function Invoke-Pass([string]$name, [string]$track, [Collections.IDictionary]$ke
             if (@($window.last_input | Select-Object -Unique).Count -gt 1) { $bad.Add("$zone entrada de teclado o ratón") }
 
             $csv = (Split-Path "$root\$($p.document)") + '\run_01.csv'
-            $dt = [double[]]@(Get-Content $csv | Where-Object { $_ -match '^\d' } | ForEach-Object { [double]::Parse($_.Split(',')[2], $inv) })
+            # Por cuadro: ms desde el inicio, ms del cuadro y posición de la cámara.
+            $rows = [double[][]]@(Get-Content $csv | Where-Object { $_ -match '^\d' } | ForEach-Object {
+                    $f = $_.Split(','); , [double[]]@(foreach ($i in 1, 2, 4, 5, 6) { [double]::Parse($f[$i], $inv) }) })
+            $dt = [double[]]@(foreach ($f in $rows) { $f[1] })
             $all.AddRange($dt)
+            $stats = Get-Stats $dt
+            $worst = @($rows | Sort-Object { $_[1] } -Descending | Select-Object -First 10 | ForEach-Object {
+                    [ordered]@{ s = [Math]::Round($_[0] / 1000, 1); ms = [Math]::Round($_[1], 1); x = [Math]::Round($_[2]); y = [Math]::Round($_[3]); z = [Math]::Round($_[4]) } })
             $zones += [ordered]@{
                 zone          = $zone
                 frames        = $r.frames
@@ -192,7 +238,11 @@ function Invoke-Pass([string]$name, [string]$track, [Collections.IDictionary]$ke
                 avg_fps       = $r.avg_fps
                 low1_fps      = $r.low_1pct_avg_fps
                 p99_ms        = $r.p99_ms
+                p999_ms       = $stats.p999_ms
                 worst_ms      = $r.worst_ms
+                over35_pct    = $stats.over35_pct
+                slow_seconds  = Get-SlowLoad $r.background $rows
+                worst_frames  = $worst
                 presented_fps = if ($r.frame_generation.presented_frames) { [Math]::Round($r.frame_generation.presented_frames / $r.duration_s, 2) } else { $null }
                 fg_ratio      = $r.frame_generation.ratio
                 vram_peak_mb  = $r.vram_peak_mb
@@ -234,6 +284,7 @@ function Invoke-Pass([string]$name, [string]$track, [Collections.IDictionary]$ke
         name     = $name
         track    = [IO.Path]::GetFileNameWithoutExtension($track)
         graphics = $graphics
+        ui = $ui; diag = $diag; raw_block = $raw; variables = $vars
         valid    = $bad.Count -eq 0
         reasons  = @($bad)
         applied  = $applied
