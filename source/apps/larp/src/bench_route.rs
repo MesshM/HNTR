@@ -20,6 +20,11 @@
 //! - `weather <name_or_hash>`                   sets zone weather at t=0 (JOAAT name or u32/0x hash)
 //! - `weather <at_sec> <name_or_hash>`          scheduled zone weather change
 //! - `point <t_sec> <x> <y> <z> <pitch> <yaw>`  camera keyframe (`p` shorthand alias also accepted)
+//! - `people [<at_sec>] <times>`                how full the streets are, from 0 to 3 times the title's own
+//! - `traffic [<at_sec>] <times>`               the same for cars, moving and parked
+//! - `explosion <at_sec> <kind> <x> <y> <z>`    an explosion ([`EXPLOSIONS`] or the title's number for it)
+//!
+//! `LARP_BENCH_ROUTE=hntr-completo` runs the route that comes with HNTR ([`FULL_ROUTE`]).
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -47,6 +52,38 @@ pub(crate) const CLEAR_FOCUS: Native = Native { rva: 0x445C750, cells: 0 };
 pub(crate) const FREEZE_ENTITY_POSITION: Native = Native { rva: 0x3C08A00, cells: 3 };
 pub(crate) const SET_CLOCK_TIME: Native = Native { rva: 0x3CD69A0, cells: 4 };
 pub(crate) const SET_WEATHER_TYPE: Native = Native { rva: 0x3E920D0, cells: 7 };
+// Handlers and cells of 1.0.2.1 from PengVIn's `native_catalog.rs` (GPL-3.0-or-later) and VISE's
+// `vise_game.hpp` by letilav0 (MIT). See CREDITS.md.
+const ADD_EXPLOSION: Native = Native { rva: 0x3C04930, cells: 7 };
+const SET_PED_DENSITY_THIS_FRAME: Native = Native { rva: 0x4BD8960, cells: 1 };
+const SET_VEHICLE_DENSITY_THIS_FRAME: Native = Native { rva: 0x4A92990, cells: 1 };
+const SET_VEHICLE_DENSITY_ON_ROADS_THIS_FRAME: Native = Native { rva: 0x4A92940, cells: 1 };
+/// Kept by the title until it is set again, so it goes back to 1 when a zone is over.
+const SET_VEHICLE_DENSITY_CAP: Native = Native { rva: 0x4A928F0, cells: 1 };
+const FILL_PED_POPULATION: Native = Native { rva: 0x4BCF1D0, cells: 0 };
+const FILL_VEHICLE_POPULATION: Native = Native { rva: 0x4A88660, cells: 0 };
+
+/// Most people or cars a route may ask for, in times the title's own.
+const MAX_CROWD: f32 = 3.0;
+/// Names of the title's explosions a route can use.
+const EXPLOSIONS: &[(&str, i32)] = &[
+    ("grenade", 0),
+    ("molotov", 2),
+    ("car", 5),
+    ("petrol", 7),
+    ("boat", 11),
+    ("gas", 15),
+    ("firework", 21),
+    ("motorbike", 35),
+    ("rocket", 38),
+    ("tanker", 39),
+    ("truck", 45),
+];
+const EXPLOSION_NUMBERS: std::ops::RangeInclusive<i32> = 0..=67;
+
+/// The route that comes with HNTR and its name in `LARP_BENCH_ROUTE`.
+const FULL_ROUTE: (&str, &str) = ("hntr-completo", include_str!("bench_route/hntr_completo_v1.route"));
+
 const GET_FINAL_RENDERED_CAM_COORD: Native = Native { rva: 0x3CD2F10, cells: 0 };
 pub(crate) const GET_FRAME_COUNT: Native = Native { rva: 0x3E85700, cells: 0 };
 const GET_ID_OF_THIS_THREAD: Native = Native { rva: 0x4468FF0, cells: 0 };
@@ -101,6 +138,20 @@ pub struct WeatherEvent {
     pub hash: u32,
 }
 
+/// How many people or cars from a moment on, in times the title's own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CrowdEvent {
+    pub at_sec: f32,
+    pub times: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExplosionEvent {
+    pub at_sec: f32,
+    pub kind: i32,
+    pub pos: [f32; 3],
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Zone {
     pub name: String,
@@ -108,6 +159,9 @@ pub struct Zone {
     pub settle: Option<f32>,
     pub clock: Vec<ClockEvent>,
     pub weather: Vec<WeatherEvent>,
+    pub people: Vec<CrowdEvent>,
+    pub traffic: Vec<CrowdEvent>,
+    pub explosions: Vec<ExplosionEvent>,
     /// `[t_sec, x, y, z, pitch_deg, yaw_deg]`
     pub points: Vec<[f32; 6]>,
 }
@@ -150,6 +204,42 @@ pub fn parse_weather_hash(token: &str) -> Result<u32, String> {
         return Ok(num);
     }
     Ok(joaat_lower(trimmed))
+}
+
+fn explosion_kind(token: &str) -> Option<i32> {
+    EXPLOSIONS
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(token))
+        .map(|&(_, kind)| kind)
+        .or_else(|| token.parse().ok().filter(|kind| EXPLOSION_NUMBERS.contains(kind)))
+}
+
+fn explosion_cells(e: &ExplosionEvent) -> [u64; 7] {
+    let p = vector_cells(e.pos);
+    // Full damage, heard and seen, and no shake: the camera goes the same way every time.
+    [p[0], p[1], e.kind as u64, float_bits(1.0), 1, 0, float_bits(0.0)]
+}
+
+/// What the last event up to `t` asks for (`None`: the title's own).
+fn crowd_at(events: &[CrowdEvent], t: f32) -> Option<f32> {
+    events.iter().take_while(|e| e.at_sec <= t).last().map(|e| e.times)
+}
+
+/// Asks for the people and cars of this frame. `cap` is the title's present limit for cars: it is
+/// raised only while a zone wants more than the title's own, and then goes back.
+fn ask_for_crowd(people: Option<f32>, traffic: Option<f32>, cap: &mut f32, mut call: impl FnMut(Native, &[u64])) {
+    let wanted = traffic.unwrap_or(1.0).max(1.0);
+    if wanted != *cap {
+        *cap = wanted;
+        call(SET_VEHICLE_DENSITY_CAP, &[float_bits(wanted)]);
+    }
+    if let Some(times) = people {
+        call(SET_PED_DENSITY_THIS_FRAME, &[float_bits(times)]);
+    }
+    if let Some(times) = traffic {
+        call(SET_VEHICLE_DENSITY_THIS_FRAME, &[float_bits(times)]);
+        call(SET_VEHICLE_DENSITY_ON_ROADS_THIS_FRAME, &[float_bits(times)]);
+    }
 }
 
 /// Parses a route text file into a validated [`Route`].
@@ -238,6 +328,9 @@ pub fn parse_route(text: &str) -> Result<Route, String> {
                     settle: None,
                     clock: Vec::new(),
                     weather: Vec::new(),
+                    people: Vec::new(),
+                    traffic: Vec::new(),
+                    explosions: Vec::new(),
                     points: Vec::new(),
                 });
                 explicit_durations.push(explicit);
@@ -294,6 +387,29 @@ pub fn parse_route(text: &str) -> Result<Route, String> {
                 };
                 zone.weather.push(ev);
             }
+            "people" | "traffic" => {
+                let (at_sec, times) = match rest.len() {
+                    1 => (0.0, parse_f32(0)?),
+                    2 => (parse_f32(0)?.max(0.0), parse_f32(1)?),
+                    _ => return Err(bad()),
+                };
+                if !(0.0..=MAX_CROWD).contains(&times) {
+                    return Err(bad());
+                }
+                let zone = route.zones.last_mut().ok_or_else(bad)?;
+                let events = if key == "people" { &mut zone.people } else { &mut zone.traffic };
+                events.push(CrowdEvent { at_sec, times });
+            }
+            "explosion" => {
+                if rest.len() != 5 {
+                    return Err(bad());
+                }
+                let kind = explosion_kind(rest[1]).ok_or_else(bad)?;
+                let pos = [parse_f32(2)?, parse_f32(3)?, parse_f32(4)?];
+                let at_sec = parse_f32(0)?.max(0.0);
+                let zone = route.zones.last_mut().ok_or_else(bad)?;
+                zone.explosions.push(ExplosionEvent { at_sec, kind, pos });
+            }
             "point" | "p" => {
                 let zone = route.zones.last_mut().ok_or_else(bad)?;
                 if rest.len() != 6 {
@@ -334,6 +450,12 @@ pub fn parse_route(text: &str) -> Result<Route, String> {
         }
         z.clock.sort_by(|a, b| a.at_sec.total_cmp(&b.at_sec));
         z.weather.sort_by(|a, b| a.at_sec.total_cmp(&b.at_sec));
+        z.people.sort_by(|a, b| a.at_sec.total_cmp(&b.at_sec));
+        z.traffic.sort_by(|a, b| a.at_sec.total_cmp(&b.at_sec));
+        z.explosions.sort_by(|a, b| a.at_sec.total_cmp(&b.at_sec));
+        if z.explosions.last().is_some_and(|e| e.at_sec >= z.seconds) {
+            return Err(format!("zone {}: an explosion comes after its end", z.name));
+        }
     }
     Ok(route)
 }
@@ -833,6 +955,10 @@ struct State {
     all_frames: Vec<f32>,
     clock_done: usize,
     weather_done: usize,
+    explosions_done: usize,
+    /// The streets of this zone were filled at once, as soon as the camera was there.
+    filled: bool,
+    traffic_cap: f32,
     election: Election,
     election_started: Option<Instant>,
     owner: Option<u32>,
@@ -871,6 +997,9 @@ impl State {
             all_frames: Vec::new(),
             clock_done: 0,
             weather_done: 0,
+            explosions_done: 0,
+            filled: false,
+            traffic_cap: 1.0,
             election: Election::default(),
             election_started: None,
             owner: None,
@@ -947,7 +1076,12 @@ pub fn init() {
     let Some(path) = env_route_path() else {
         return;
     };
-    match std::fs::read_to_string(path)
+    let text = if path.to_str() == Some(FULL_ROUTE.0) {
+        Ok(FULL_ROUTE.1.to_owned())
+    } else {
+        std::fs::read_to_string(path)
+    };
+    match text
         .map_err(|e| e.to_string())
         .and_then(|text| parse_route(&text))
     {
@@ -1009,6 +1143,7 @@ unsafe fn release_camera(base: usize, s: &mut State) {
 
 unsafe fn cleanup_camera_and_ped(base: usize, s: &mut State) {
     if base != 0 {
+        unsafe { apply_crowd(base, s, None, 0.0) };
         let _ = unsafe { call_native(base, RENDER_SCRIPT_CAMS, &[0, 0, 0, 1, 0, 0]) };
         unsafe { release_camera(base, s) };
         let _ = unsafe { call_native(base, CLEAR_FOCUS, &[]) };
@@ -1093,6 +1228,31 @@ unsafe fn apply_conditions(base: usize, s: &mut State, zone: usize, t: f32) {
             };
         }
         s.weather_done += 1;
+    }
+}
+
+/// People and cars of `zone` at `t`, asked for on every frame; without a zone, the title's own again.
+unsafe fn apply_crowd(base: usize, s: &mut State, zone: Option<usize>, t: f32) {
+    let zone = zone.and_then(|i| s.route.zones.get(i));
+    let people = zone.and_then(|z| crowd_at(&z.people, t));
+    let traffic = zone.and_then(|z| crowd_at(&z.traffic, t));
+    ask_for_crowd(people, traffic, &mut s.traffic_cap, |native, args| {
+        let _ = unsafe { call_native(base, native, args) };
+    });
+    if s.taken && !s.filled && (people.is_some() || traffic.is_some()) {
+        s.filled = true;
+        let _ = unsafe { call_native(base, FILL_PED_POPULATION, &[]) };
+        let _ = unsafe { call_native(base, FILL_VEHICLE_POPULATION, &[]) };
+    }
+}
+
+unsafe fn set_off_explosions(base: usize, s: &mut State, zone: usize, t: f32) {
+    while let Some(e) = s.route.zones[zone].explosions.get(s.explosions_done) {
+        if e.at_sec > t {
+            break;
+        }
+        let _ = unsafe { call_native(base, ADD_EXPLOSION, &explosion_cells(e)) };
+        s.explosions_done += 1;
     }
 }
 
@@ -1314,6 +1474,8 @@ unsafe fn enter_zone(base: usize, s: &mut State, zone: usize, now: Instant) {
 
     s.clock_done = 0;
     s.weather_done = 0;
+    s.explosions_done = 0;
+    s.filled = false;
     s.prev_target = None;
     s.adherence = ZoneAdherence::default();
     s.takeover = TakeoverWatch::default();
@@ -1487,6 +1649,7 @@ unsafe fn step_locked(base: usize) {
             if matches!(s.phase, Phase::Done) {
                 return;
             }
+            unsafe { apply_crowd(base, s, Some(zone), 0.0) };
             let wall = now.duration_since(started).as_secs_f32();
             unsafe { verify_orientation(base, s, zone, 0.0, now, [first[4], first[5]]) };
             if matches!(s.phase, Phase::Done) {
@@ -1554,7 +1717,11 @@ unsafe fn step_locked(base: usize) {
             s.zone_missed = s.zone_missed.saturating_add(s.frame_gap.saturating_sub(1));
             s.frames.push(real_dt * 1000.0);
 
-            unsafe { apply_conditions(base, s, zone, t) };
+            unsafe {
+                apply_conditions(base, s, zone, t);
+                apply_crowd(base, s, Some(zone), t);
+                set_off_explosions(base, s, zone, t);
+            }
             let (pos, pitch, yaw) = sample_path(&s.route.zones[zone].points, t);
             let velocity = unsafe { place_camera(base, s, pos, pitch, yaw, step_dt) };
             let rendered = unsafe { query_rendered_cam_coord(base) };
@@ -1720,6 +1887,87 @@ mod tests {
             at(14.0, 22, 30, RAIN),
         ]);
         assert!(r.zones.iter().flat_map(|z| &z.points).all(|p| (-15.0..=-5.0).contains(&p[4])));
+    }
+
+    #[test]
+    fn people_cars_and_explosions_are_read_and_sorted() {
+        let r = parse_route(
+            "zone a 20\npeople 2.5\npeople 10 1\ntraffic 5 3\n\
+             explosion 12 TANKER 1 2 3\nexplosion 4.5 38 -1 -2 -3\n\
+             point 0 0 0 0 0 0\npoint 20 1 0 0 0 0\n",
+        )
+        .expect("valid route");
+        let z = &r.zones[0];
+        assert_eq!([0.0, 9.9, 10.0, 19.0].map(|t| crowd_at(&z.people, t)), [Some(2.5), Some(2.5), Some(1.0), Some(1.0)]);
+        assert_eq!([4.9, 5.0].map(|t| crowd_at(&z.traffic, t)), [None, Some(3.0)]);
+        assert_eq!(
+            z.explosions,
+            [
+                ExplosionEvent { at_sec: 4.5, kind: 38, pos: [-1.0, -2.0, -3.0] },
+                ExplosionEvent { at_sec: 12.0, kind: 39, pos: [1.0, 2.0, 3.0] },
+            ]
+        );
+        for wrong in ["people 3.1", "traffic -1", "people", "explosion 1 whale 0 0 0", "explosion 1 68 0 0 0", "explosion 1 car 0 0", "explosion 20 car 0 0 0"] {
+            assert!(parse_route(&format!("zone a 20\n{wrong}\npoint 0 0 0 0 0 0\npoint 20 1 0 0 0 0\n")).is_err(), "{wrong}");
+        }
+        assert!(parse_route("people 2\nzone a 20\npoint 0 0 0 0 0 0\npoint 20 1 0 0 0 0\n").is_err());
+    }
+
+    /// The limit for cars is the one thing the title keeps: it is raised once and always goes back.
+    #[test]
+    fn the_limit_for_cars_goes_back_to_the_titles_own() {
+        let mut cap = 1.0;
+        let mut frame = |people, traffic| {
+            let mut calls = Vec::new();
+            ask_for_crowd(people, traffic, &mut cap, |native, args| {
+                assert_eq!(native.cells, args.len());
+                calls.push((native.rva, f32::from_bits(args[0] as u32)));
+            });
+            calls
+        };
+        let cars = |times| [(SET_VEHICLE_DENSITY_THIS_FRAME.rva, times), (SET_VEHICLE_DENSITY_ON_ROADS_THIS_FRAME.rva, times)];
+        let people = |times| (SET_PED_DENSITY_THIS_FRAME.rva, times);
+        assert!(frame(None, None).is_empty());
+        assert_eq!(frame(Some(3.0), Some(2.0)), [vec![(SET_VEHICLE_DENSITY_CAP.rva, 2.0), people(3.0)], cars(2.0).to_vec()].concat());
+        assert_eq!(frame(Some(3.0), Some(2.0)), [vec![people(3.0)], cars(2.0).to_vec()].concat());
+        assert_eq!(frame(None, Some(0.5)), [vec![(SET_VEHICLE_DENSITY_CAP.rva, 1.0)], cars(0.5).to_vec()].concat());
+        assert!(frame(None, None).is_empty());
+    }
+
+    #[test]
+    fn an_explosion_fills_the_seven_cells_of_the_title() {
+        let cells = explosion_cells(&ExplosionEvent { at_sec: 0.0, kind: 39, pos: [1.0, 2.0, 3.0] });
+        assert_eq!(cells.len(), ADD_EXPLOSION.cells);
+        assert_eq!(from_vector([cells[0], cells[1], 0, 0]), [1.0, 2.0, 3.0]);
+        assert_eq!(cells[2..], [39, float_bits(1.0), 1, 0, float_bits(0.0)]);
+    }
+
+    #[test]
+    fn the_route_of_hntr_shows_everything_and_moves_smoothly() {
+        let r = parse_route(FULL_ROUTE.1).expect("valid route");
+        assert!(r.fixed_dt.is_none(), "it measures: the clock is the wall's");
+        let any = |f: fn(&Zone) -> bool| r.zones.iter().any(f);
+        assert!(any(|z| z.people.iter().any(|e| e.times == MAX_CROWD)));
+        assert!(any(|z| z.traffic.iter().any(|e| e.times > 1.0)));
+        assert!(any(|z| z.weather.iter().any(|w| w.hash == larp_weather::brain::hash::FOG)));
+        assert!(any(|z| z.weather.iter().any(|w| w.hash == larp_weather::brain::hash::RAIN)));
+        assert!(any(|z| z.clock.iter().any(|c| c.hour >= 21)));
+        assert!(any(|z| z.explosions.last().is_some_and(|e| e.kind == 39)), "the last one is the tanker");
+        for z in &r.zones {
+            assert!(!z.clock.is_empty() && !z.weather.is_empty(), "{}: its hour and weather are its own", z.name);
+            let mut before = sample_path(&z.points, 0.0);
+            for i in 1..=(z.seconds * 10.0) as u32 {
+                let now = sample_path(&z.points, i as f32 / 10.0);
+                let speed = dist3(before.0, now.0) * 10.0;
+                assert!(speed < 70.0, "{} at {i}: {speed} m/s", z.name);
+                assert!(shortest_arc_deg(before.2, now.2).abs() < 14.0, "{} at {i}: turns too fast", z.name);
+                before = now;
+            }
+            for e in &z.explosions {
+                let (camera, ..) = sample_path(&z.points, e.at_sec);
+                assert!((20.0..90.0).contains(&dist3(camera, e.pos)), "{}: explosion at {} s", z.name, e.at_sec);
+            }
+        }
     }
 
     #[test]
