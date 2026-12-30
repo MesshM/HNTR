@@ -1,4 +1,4 @@
-//! Persistent TLAS (default ON, `LARP_PTLAS=0` opts out).
+//! Persistent TLAS (default OFF, `LARP_PTLAS=1` opts in).
 //!
 //! `scarlett.exe` creates and rebuilds its 4 per-partition TLASes from scratch every frame
 //! (`scene=0, partitions 0..3`, zero `ALLOW_UPDATE`), reusing the same guest destination VAs
@@ -218,7 +218,7 @@ pub(super) fn parse_rebuild_every(value: Option<&str>) -> u32 {
         .map_or(DEFAULT_REBUILD_EVERY, |n| n.clamp(1, MAX_REBUILD_EVERY))
 }
 
-/// Whether persistent TLAS is enabled. Defaults on and honors explicit opt-outs.
+/// Whether persistent TLAS is enabled. Requires explicit opt-in.
 #[inline]
 pub(super) fn enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -232,7 +232,7 @@ pub(super) fn enabled() -> bool {
 #[inline(never)]
 fn enabled_init(cell: &OnceLock<bool>) -> bool {
     *cell.get_or_init(|| {
-        let on = crate::perf_flags::flag_on_default_on(std::env::var("LARP_PTLAS").ok().as_deref());
+        let on = crate::perf_flags::flag_on_default_off(std::env::var_os("LARP_PTLAS").as_deref());
         if on {
             let every = rebuild_every();
             tracing::info!(
@@ -675,19 +675,23 @@ mod tests {
     }
 
     #[test]
-    fn ptlas_defaults_on_and_honors_opt_out() {
+    fn ptlas_defaults_off_and_honors_opt_in() {
         const EXPECTED: &str = "LARP_TEST_PTLAS_EXPECTED";
         if let Ok(expected) = std::env::var(EXPECTED) {
             assert_eq!(enabled(), expected == "on");
             return;
         }
-        for setting in [None, Some("0"), Some("oFf"), Some(" false "), Some("no")] {
+        for (setting, expected) in [
+            (None, "off"), (Some("0"), "off"), (Some("oFf"), "off"), (Some(" false "), "off"),
+            (Some("no"), "off"), (Some("invalid"), "off"), (Some("1"), "on"), (Some(" Yes "), "on"),
+        ] {
             let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-            child.args(["--exact", "rt::ptlas::tests::ptlas_defaults_on_and_honors_opt_out"]);
+            child.args(["--exact", "rt::ptlas::tests::ptlas_defaults_off_and_honors_opt_in"]);
+            child.env(EXPECTED, expected);
             if let Some(setting) = setting {
-                child.env("LARP_PTLAS", setting).env(EXPECTED, "off");
+                child.env("LARP_PTLAS", setting);
             } else {
-                child.env_remove("LARP_PTLAS").env(EXPECTED, "on");
+                child.env_remove("LARP_PTLAS").env("LARP_PTLAS_REBUILD_EVERY", "1");
             }
             let output = child.output().unwrap();
             assert!(output.status.success(), "PTLAS {setting:?}: {}", String::from_utf8_lossy(&output.stdout));
