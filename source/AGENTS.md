@@ -35,6 +35,14 @@ Valen para personas y agentes. Las rutas son relativas a `source/`.
 - Di siempre qué se ha probado en el juego y qué solo con pruebas automáticas.
 - No se sube nada a GitHub ni se publica una versión sin que lo pida el dueño del repositorio.
 
+## Agentes: contexto y relevo
+
+- **Manda la ventana de contexto**, no el uso diario o semanal del plan. Ese uso se mira solo de pasada y no decide cuánto trabajo se hace ni cuándo se para.
+- Al **70 %** de contexto, cada chat escribe su relevo en un archivo: qué está hecho, qué falta, dónde está cada cosa, decisiones tomadas y siguiente paso.
+- Antes de llegar al **80 %** se abre, sin preguntar, un chat nuevo que lo sustituye y que empieza leyendo ese archivo. Vale también para el orquestador, que además vigila a los chats que ha abierto y los releva igual.
+- El chat relevado no sigue trabajando: dos chats nunca tocan los mismos archivos.
+- Si la aplicación no deja abrir el chat en ese momento, se deja el relevo escrito, se le dice al usuario y se sigue con pasos pequeños.
+
 ## Compilar e instalar
 
 ```powershell
