@@ -107,7 +107,7 @@ The bundled launchers clear unknown inherited `LARP_*` variables and keep allowl
 | `LARP_GAME_DIR` | `<folder>` | unset | The user's dump of the title. An empty value is as unset. |
 | `LARP_BENCH_ROUTE` | `hntr-completo` or route file | unset | Loads a camera route and waits for a playable world. |
 | `LARP_BENCH_RESULT` | `<folder>` | unset | With a route, writes `estado.json`, `cuadros.csv` and `resultado.json`. Use a separate folder for each run. Create `cancelar` there to invalidate the run and close the game. Scene numbers start at 1. Only intervals between real presents within the same flight count. |
-| `LARP_BENCH_AUTOSTART` | `0`, `1` | `0` | Only with a route. Requires a separate `LARP_DATA_DIR`. This build refuses unattended startup because the VIrage 1.0.0 direct boot signatures are unavailable. |
+| `LARP_BENCH_AUTOSTART` | `0`, `1` | `0` | Only with a route. Requires a separate `LARP_DATA_DIR`. Starts a fresh world without menus, prologue, HUD or saved games, flies the route and closes the game. Refused as a whole if any site of the title differs. |
 | `LARP_CACHE_DIR` | `<folder>` | `%LOCALAPPDATA%\larp-epoch3-frontier\cache-v06\` in bundled launchers | Root for derived data, including translated shaders and pipelines. The bundled launchers fall back to `<install>\cache-v06\`. The bare executable uses `%LOCALAPPDATA%\larp\cache` when unset. |
 | `LARP_DATA_DIR` | `<folder>` | unset (`%LOCALAPPDATA%\larp\data`) | Root for persistent local storage — what titles write and must keep (saves, settings), kept separate from the cache, which may be deleted at any time. An empty value is as unset; the launchers set it next to `larp.exe`. |
 | `LARP_NO_MODS` | `0`, `1` | `0` | Skips loading `.dll`/`.asi` files from `mods\` when `1`. |

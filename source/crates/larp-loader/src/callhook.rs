@@ -113,6 +113,11 @@ fn place(near_to: usize, code: &[u8]) -> Result<usize> {
     Ok(page as usize)
 }
 
+/// Position-independent `code` on a page of its own that a rel32 at `near_to` reaches.
+pub fn near_code(near_to: usize, code: &[u8]) -> Result<usize> {
+    place(near_to, code)
+}
+
 /// Writes `bytes` over the code at `at`.
 ///
 /// # Safety

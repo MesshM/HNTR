@@ -153,6 +153,9 @@ fn atomic(path: &Path, value: &Value) -> io::Result<()> {
     lmb_config::write_atomic_bytes(path, &serde_json::to_vec(value)?)
 }
 
+/// Longest wait for the first scene when nobody attends.
+const LOADING: Duration = Duration::from_secs(300);
+
 const CANCELLED: &str = "Prueba cancelada por el usuario";
 
 impl Report {
@@ -284,6 +287,10 @@ impl Report {
             let now = Instant::now();
             if now >= poll {
                 if self.cancelled() {
+                    break;
+                }
+                if super::boot::requested() && self.index.is_none() && self.start.elapsed() > LOADING {
+                    self.error = Some("El juego no llegó a la primera escena");
                     break;
                 }
                 poll = now + Duration::from_millis(100);

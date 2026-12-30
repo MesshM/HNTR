@@ -38,6 +38,8 @@ use larp_gpu::qa_remote;
 
 mod result;
 pub(crate) mod boot;
+pub(crate) mod direct;
+mod intro;
 
 use crate::spawn_spot::{Native, PLAYER_PED_ID, call_native, float_bits, from_vector, vector_cells};
 
@@ -1061,6 +1063,8 @@ static CONFIGURED_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static IN_TICK: AtomicBool = AtomicBool::new(false);
 static STATE: Mutex<Option<State>> = Mutex::new(None);
+/// The introduction of the fresh world still to be ended (`LARP_BENCH_AUTOSTART=1`).
+static INTRO: Mutex<Option<intro::Intro>> = Mutex::new(None);
 
 fn env_route_path() -> Option<&'static Path> {
     CONFIGURED_PATH
@@ -1093,6 +1097,9 @@ pub fn init() {
         .and_then(|text| parse_route(&text))
     {
         Ok(route) => {
+            if boot::requested() {
+                *INTRO.lock().unwrap_or_else(|e| e.into_inner()) = Some(Default::default());
+            }
             if let Err(error) = result::start(&route) {
                 tracing::error!(%error, "bench_route: result setup failed");
                 mark_error("result setup failed");
@@ -1595,6 +1602,22 @@ unsafe fn step_locked(base: usize) {
         ACTIVE.store(false, Ordering::Release);
         return;
     };
+    let mut intro = INTRO.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(story) = intro.as_mut() {
+        // SAFETY: by the contract. Before an owner is chosen: it could be a thread that ends here.
+        match unsafe { story.step(base) } {
+            Ok(false) => {}
+            Ok(true) => *intro = None,
+            Err(why) => {
+                *intro = None;
+                s.phase = Phase::Done;
+                result::finish(Some(why));
+                mark_error(why);
+            }
+        }
+        return;
+    }
+    drop(intro);
     let now = Instant::now();
     if !unsafe { elect_owner(base, s, now) } {
         return;

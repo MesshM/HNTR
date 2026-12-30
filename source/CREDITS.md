@@ -109,7 +109,7 @@ Estas piezas vienen de [Suspect](https://github.com/DKSus17/Suspect) 3.0.1 (GPL-
 
 ## Prueba de rendimiento
 
-- **Comprobación del arranque** (`apps/larp/src/bench_route/boot.rs`). Las longitudes de las once firmas proceden de `crates/asi/src/boot.rs` de [VIrage 1.0.0](https://github.com/VIrage-bench/VIrage), del equipo VIrage-bench y sus colaboradores (GPL-3.0-or-later).
+- **Arranque directo** (`apps/larp/src/bench_route/direct.rs` e `intro.rs`): los sitios, sus bytes, los guiones que no arrancan y cómo se termina la introducción vienen de `crates/asi/src/title/direct.rs`, `title.rs`, `boot.rs` y `startup.rs` de [VIrage](https://github.com/VIrage-bench/VIrage) 1.0.0, del equipo VIrage-bench y sus colaboradores (GPL-3.0-or-later).
 
 - **Multitudes, tráfico y explosiones** (`apps/larp/src/bench_route.rs`): las direcciones de las funciones del juego vienen de `crates/pengvin-runtime/src/native_catalog.rs` de PengVIn (GPL-3.0-or-later), y sus parámetros, de `vise_game.hpp` de [VISE](https://github.com/letilav0/VISE), de letilav0 (licencia MIT, Copyright (c) 2026 letilav0).
 - **Ruta** (`apps/larp/src/bench_route/hntr_completo_v1.route`): los caminos de costa, campo, centro, interior y final derivan de los de [VIrage](https://github.com/VIrage-bench/VIrage) 1.0.0 (GPL-3.0-or-later).

@@ -35,23 +35,6 @@ fn separate(path: &Path, normal: &Path) -> Result<()> {
     Ok(())
 }
 
-// Widths in VIrage 1.0.0 boot.rs, direct_sites_are_bounded_disjoint_and_match_patch_widths.
-const WIDTHS: [usize; 11] = [4, 4, 5, 7, 5, 54, 58, 16, 31, 5, 7];
-
-fn verify_sites(sites: &[(usize, &[u8])], matches: impl Fn(usize, &[u8]) -> bool) -> Result<()> {
-    ensure!(
-        sites.len() == WIDTHS.len(),
-        "Faltan las firmas de arranque de VIrage 1.0.0 (title/direct.rs)"
-    );
-    for (i, &(rva, bytes)) in sites.iter().enumerate() {
-        ensure!(
-            bytes.len() == WIDTHS[i] && matches(rva, bytes),
-            "Firma de arranque incorrecta en {rva:#x}"
-        );
-    }
-    Ok(())
-}
-
 pub(crate) fn prepare(config: Option<PathBuf>) -> Result<Option<PathBuf>> {
     if !requested() {
         return Ok(config);
@@ -71,11 +54,6 @@ pub(crate) fn prepare(config: Option<PathBuf>) -> Result<Option<PathBuf>> {
             separate(Path::new(&dir), &normal)?;
         }
     }
-    // The supplied boot.rs imports the signatures from title/direct.rs.
-    // Never fall through to a normal game when that table is absent.
-    verify_sites(&[], |_, _| false)
-        .inspect_err(|error| tracing::warn!(%error,"bench_route: autostart rejected"))?;
-
     let copy = private_config(&data, config.as_deref())?;
     // SAFETY: before menu_choices, proxy DLLs and title workers.
     unsafe {
@@ -98,22 +76,6 @@ fn private_config(data: &Path, config: Option<&Path>) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn missing_table_or_one_wrong_byte_rejects_the_batch() {
-        assert!(verify_sites(&[], |_, _| panic!()).is_err());
-        let bytes = [0x90; 58];
-        let sites: Vec<_> = WIDTHS
-            .iter()
-            .enumerate()
-            .map(|(i, &n)| (i * 64, &bytes[..n]))
-            .collect();
-        for bad in 0..11 {
-            let mut image = [0x90; 11 * 64];
-            image[bad * 64 + WIDTHS[bad] - 1] = 0;
-            assert!(verify_sites(&sites, |i, b| &image[i..i + b.len()] == b).is_err());
-        }
-    }
 
     #[test]
     fn private_settings_do_not_write_back_or_reuse_saves() {
