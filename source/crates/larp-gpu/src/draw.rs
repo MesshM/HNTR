@@ -28,6 +28,7 @@ use crate::pipeline::host::{HostPipeline, Plan, RectMode, TablePlan};
 use crate::shadow::Shadow;
 use crate::tablefill::Described;
 
+mod fog;
 mod water;
 
 const INLINE_ROOT_CONSTS: usize = 16;
@@ -9008,6 +9009,7 @@ impl State {
             }
             self.run_uber(list, Some(p), true, || unsafe { list.list().Dispatch(x, y, z) });
         }
+        fog::when_enabled(fog::enabled(), || self.after_fog(list, p));
         if window_cull {
             crate::barriers::finish_window_cull(list);
         }
@@ -14690,6 +14692,9 @@ impl State {
                 // ExecuteIndirect CONSTANT overwrote `param` on the GPU.
                 self.sent.forget(false, param);
             }
+        }
+        if kind == DISPATCH {
+            fog::when_enabled(fog::enabled(), || self.after_fog(list, p));
         }
         if window_cull {
             crate::barriers::finish_window_cull(list);

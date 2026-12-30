@@ -1479,15 +1479,25 @@ impl State {
         }
     }
 
+    fn compute_head(&self, pc: &IdentityHeap, slot: u8, entry: u32) -> Option<Head> {
+        let table = self.pc_table(true, slot)?;
+        let at = table + u64::from(entry) * TITLE_RECORD_BYTES;
+        let filled = self.table_slots[1].get(usize::from(slot))
+            .is_some_and(|state| matches!(state.described, Described::Transient(_)));
+        let record = if filled { crate::descriptor::read_filled_record(at) } else { crate::descriptor::read_record(at) };
+        Some(Head::of_row(pc, at, record))
+    }
+
+    pub(super) fn compute_view(&self, meta: &PcPassPipelineMeta, slot: u8, entry: u32) -> Option<View> {
+        if !meta.plan.reads.iter().any(|read| read.table_slot == slot && read.entry == entry) {
+            return None;
+        }
+        let (_, pc) = self.pc_heap()?;
+        self.compute_head(pc, slot, entry)?.peek()
+    }
+
     fn capture_sun_inputs(&self, host: &HostHeap, pc: &IdentityHeap, trace: &'static str) {
-        let head = |slot, entry| {
-            let table = self.pc_table(true, slot)?;
-            let at = table + u64::from(entry) * TITLE_RECORD_BYTES;
-            let filled = self.table_slots[1].get(usize::from(slot))
-                .is_some_and(|state| matches!(state.described, Described::Transient(_)));
-            let record = if filled { crate::descriptor::read_filled_record(at) } else { crate::descriptor::read_record(at) };
-            Some(Head::of_row(pc, at, record))
-        };
+        let head = |slot, entry| self.compute_head(pc, slot, entry);
         use crate::pt::sun::{self, Refusal};
         let depth = head(0, sun::MAIN_DEPTH_ENTRY).and_then(Head::peek);
         let Some(depth) = depth.and_then(|view| crate::descriptor::host::texture_use(&view)?.side.copy) else {

@@ -1,5 +1,10 @@
 # Credits and Build Lineage
 
+## Reflections, fog and smoke
+
+- HNTR contributors, `crates/larp-gpu/src/denoiser.rs` and `denoiser.hlsl` (raw mirrors). Default configuration queries follow AMD FidelityFX Denoiser 1.2.1, Advanced Micro Devices, Inc., `ffx_denoiser.h`.
+- `crates/larp-gpu/src/draw/fog.rs` and `fog_even.hlsl` adapt VIctory Bogdy 3.4.1, `native/crates/bogdy-pc/src/render/smooth/fog.rs` and `native/crates/bogdy-pc/shaders/fog_even.hlsl`. Direct3D 12 port by Darner contributors, filter and shader bindings by PengVIn contributors (`external/fog.comp`, 0.3.3, 868b0c8), as credited in Bogdy's `NOTICE.md` and `CREDITS.md`.
+
 ## Upstream foundation
 
 This project is a branch from [larp-frontier](https://git.gtahub.st/cuddlyblanket/larp-frontier) from CuddlyBlanket on Forgejo (not on github, but it is GPL-3.0-or-later). It is specifically on the 0.6 branch and is trying to be compatible with the 0.6 launcher specifically from larp-frontier (`3355eda`). It includes the Xbox Series GDK loader, some host modules, a d3d12 translation layer and a shader compiler.
