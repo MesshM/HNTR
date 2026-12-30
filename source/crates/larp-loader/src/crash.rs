@@ -34,6 +34,20 @@ pub(crate) const MAX_FRAMES: usize = 40;
 /// The file crash reports are appended to, besides being printed.
 static LOG: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
+static RT_FLAGS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Keep environment access and GPU initialization out of the exception handler.
+pub fn log_crashes_with_rt(file: std::path::PathBuf, (ptlas, async_blas): (bool, bool)) {
+    let flags = format!("LARP_PTLAS={} LARP_ASYNC_BLAS={}", u8::from(ptlas), u8::from(async_blas));
+    tracing::info!("crash log: {flags}");
+    let _ = RT_FLAGS.set(format!("  {flags}\n"));
+    log_crashes_to(file);
+}
+
+pub(crate) fn rt_flags() -> &'static str {
+    RT_FLAGS.get().map_or("", String::as_str)
+}
+
 /// Also appends every unhandled-exception report and panic to `file`, so a
 /// crash can be read after the console is gone.
 pub fn log_crashes_to(file: std::path::PathBuf) {
@@ -66,7 +80,7 @@ fn append_to_log(text: &str) {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     if let Ok(mut f) = open_log(file) {
-        let _ = write!(f, "unix time {now}, process {}\n{text}\n", std::process::id());
+        let _ = write!(f, "unix time {now}, process {}\n{}{text}\n", std::process::id(), rt_flags());
     }
 }
 

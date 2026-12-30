@@ -111,7 +111,10 @@ fn end_after(limit: Duration, code: u32, what: &str) {
     due().get_or_insert(Due { at, code, last_words: None }).at = at;
     CHANGED.notify_all();
     // Only now, with the end due: the heap and the file can make us wait too.
-    let line = format!("  {what} did not end within {} s: the process was ended (LARP_CRASH_EXIT_S)\n", limit.as_secs());
+    let line = format!(
+        "{}  {what} did not end within {} s: the process was ended (LARP_CRASH_EXIT_S)\n",
+        crate::crash::rt_flags(), limit.as_secs()
+    );
     let words = crate::crash::crash_log().map(|log| (log, line));
     // The old words are let go after the lock, which our thread needs.
     let old = due().as_mut().map(|end| std::mem::replace(&mut end.last_words, words));
@@ -263,7 +266,7 @@ mod tests {
         // SAFETY: this process's own error mode: no window about the crash.
         unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX) };
         crate::crash::report_crashes();
-        crate::crash::log_crashes_to(log.into());
+        crate::crash::log_crashes_with_rt(log.into(), (false, true));
         let filter: TitleFilter = match title.as_str() {
             "hangs" => hanging,
             "returns" => returning,
@@ -329,6 +332,7 @@ mod tests {
     fn a_title_filter_that_hangs_is_ended_after_the_report_and_the_dump() {
         let (code, log) = crashed("hangs", "1");
         assert_eq!(code, Some(ACCESS_VIOLATION), "{log}");
+        assert!(log.contains("LARP_PTLAS=0 LARP_ASYNC_BLAS=1"), "{log}");
         let report = log.find("larp: unhandled exception 0xc0000005").expect(&log);
         let dump = log.find("  minimal dump: ").expect(&log);
         let end = log.find(LATE).expect(&log);
@@ -340,6 +344,7 @@ mod tests {
     fn a_report_that_hangs_is_ended_too() {
         let (code, log) = crashed("report hangs", "1");
         assert_eq!(code, Some(RAISED as i32), "{log}");
+        assert!(log.contains("LARP_PTLAS=0 LARP_ASYNC_BLAS=1"), "{log}");
         assert!(log.contains("the crash report did not end within") && !log.contains("unhandled exception"), "{log}");
     }
 

@@ -433,7 +433,7 @@ pub fn run(
     }
     drop(original);
     larp_loader::report_crashes();
-    larp_loader::log_crashes_to(temp.with_file_name("crashes.log"));
+    larp_loader::log_crashes_with_rt(temp.with_file_name("crashes.log"), larp_gpu::rt_crash_flags());
     larp_hle::modules::kernel::report_host_aborts();
     larp_hle::runtime::use_console_timers();
     // Every thread's stack when the title stops for good (the stall observer).
