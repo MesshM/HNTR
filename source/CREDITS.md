@@ -111,3 +111,7 @@ Estas piezas vienen de [Suspect](https://github.com/DKSus17/Suspect) 3.0.1 (GPL-
 
 - **Multitudes, tráfico y explosiones** (`apps/larp/src/bench_route.rs`): las direcciones de las funciones del juego vienen de `crates/pengvin-runtime/src/native_catalog.rs` de PengVIn (GPL-3.0-or-later), y sus parámetros, de `vise_game.hpp` de [VISE](https://github.com/letilav0/VISE), de letilav0 (licencia MIT, Copyright (c) 2026 letilav0).
 - **Ruta** (`apps/larp/src/bench_route/hntr_completo_v1.route`): los caminos de costa, campo, centro, interior y final derivan de los de [VIrage](https://github.com/VIrage-bench/VIrage) 1.0.0 (GPL-3.0-or-later).
+
+## Lanzador de HNTR
+
+- Restablecimiento, copias diarias y avisos de antivirus en `launcher-hntr/src-tauri/src/main.rs` y `launcher/apps/larp-launcher/src/saves.rs`. Ideas de VIctory Bogdy 3.4.1 (GPL-3.0-or-later), colaboradores de Bogdy y Darner citados en `CREDITS.md` y `NOTICE.md`, sobre Hustler de CoinTosser y larp de CNF y LarpCity. Referencias en `native/crates/bogdy-pc/src/panels/f1/tools.rs`, `docs/setup-and-quickstart.md` y `docs/troubleshooting-and-crashes.md`. Implementación propia.

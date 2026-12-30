@@ -179,3 +179,19 @@ summary small { font-weight: 500; text-transform: none; letter-spacing: 0; }
   .actionbar { min-height: 54px; }
   .btn-launch { padding-block: 8px; }
 }
+
+#pane-Bench { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#pane-Bench h2 { margin-top: 20px; }
+#pane-Bench .resultados { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: stretch; }
+#pane-Bench .resultados > button { justify-self: start; }
+.cifras { display: flex; flex-wrap: wrap; gap: 24px; }
+.cifras strong { font-size: 2em; color: var(--accent); }
+.resultados summary { display: grid; grid-template-columns: 32% 1fr 94px; gap: 12px; cursor: pointer; align-items: center; }
+.resultados summary span:last-child { text-align: right; }
+.escala { height: 9px; background: var(--linea); position: relative; border-radius: 6px; }
+.escala i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+.escala b { position: absolute; top: -4px; height: 17px; width: 2px; background: var(--titulo); box-shadow: 0 0 0 1px var(--accent-fg); }
+@media (max-width: 980px) {
+  .top:has(#tab-Bench:enabled) .nv { padding-inline: 7px; }
+  .top:has(#tab-Bench:enabled) .brand b { display: none; }
+}

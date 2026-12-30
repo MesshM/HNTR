@@ -740,6 +740,16 @@ fn prepare(
     force_v3: bool,
     hardware: impl FnOnce() -> Result<discover::Hardware>,
 ) -> Result<LaunchPlan> {
+    prepare_run(root, profile, force_v3, false, hardware)
+}
+
+fn prepare_run(
+    root: &Path,
+    profile: Option<&str>,
+    force_v3: bool,
+    isolated: bool,
+    hardware: impl FnOnce() -> Result<discover::Hardware>,
+) -> Result<LaunchPlan> {
     let base = resolved_root(root)?;
     let root = base.as_path();
     inside(root, Path::new("logs"))?;
@@ -749,7 +759,7 @@ fn prepare(
     let _lock =
         lock(root, ".launcher-start.lock").context("Another launch or save is in progress")?;
     ensure_idle(root)?;
-    let recovered_saves = saves::recover_interrupted_locked(root)?;
+    let recovered_saves = if isolated { 0 } else { saves::recover_interrupted_locked(root)? };
     if recovered_saves > 0 {
         launcher_log(root, "Put back saves from an interrupted import or restore");
     }
@@ -765,6 +775,7 @@ fn prepare(
         );
     }
     if root.join("settings-backup/pending.json").try_exists()? {
+        ensure!(!isolated, "Hay ajustes pendientes. Abre primero el juego normalmente.");
         store::recover_for_play(root)?;
         r = discover::verify_for_launch_with_options(root, force_v3)?;
     }
@@ -797,44 +808,49 @@ fn prepare(
     let title_id = discover::title_id(root, Some(&title));
 
     let hw = hardware()?;
-    let first_settings = native.is_some()
-        && !root.join("lmb.toml").try_exists()?
-        && !root.join("options.ini").try_exists()?;
-    // Ensure lmb.toml exists (migrating from legacy v0.6 once if needed)
-    let (mut cfg, mut mig) =
-        migrate::migrate_if_needed_locked_with_hardware(root, &_lock, Some(&hw))?;
-    if first_settings && cfg.graphics.prewarm_tier == "full" {
-        cfg.graphics.prewarm_tier = "smart".into();
-        if let Some(edit) = store::preview_lmb(root, &cfg)? {
-            store::save_locked(root, &[edit])?;
+    let (mut cfg, mig) = if isolated {
+        (store::load_lmb(root)?, migrate::MigrationReport::default())
+    } else {
+        let first_settings = native.is_some()
+            && !root.join("lmb.toml").try_exists()?
+            && !root.join("options.ini").try_exists()?;
+        // Ensure lmb.toml exists (migrating from legacy v0.6 once if needed)
+        let (mut cfg, mut mig) =
+            migrate::migrate_if_needed_locked_with_hardware(root, &_lock, Some(&hw))?;
+        if first_settings && cfg.graphics.prewarm_tier == "full" {
+            cfg.graphics.prewarm_tier = "smart".into();
+            if let Some(edit) = store::preview_lmb(root, &cfg)? {
+                store::save_locked(root, &[edit])?;
+            }
         }
-    }
-    if let Some(notice) = migrate::check_and_quarantine_shader_replace(root, &r.version)? {
-        mig.warnings.push(format!(
-            "Quarantined stale shader-replace to {}: {}",
-            notice.quarantined_to.display(),
-            notice.reason
-        ));
-    }
-    if let Some(msg) = migrate::normalize_missing_shader_replace(root, &mut cfg) {
-        if let Some(edit) = store::preview_lmb(root, &cfg)? {
-            store::save_locked(root, &[edit])?;
+        if let Some(notice) = migrate::check_and_quarantine_shader_replace(root, &r.version)? {
+            mig.warnings.push(format!(
+                "Quarantined stale shader-replace to {}: {}",
+                notice.quarantined_to.display(),
+                notice.reason
+            ));
         }
-        mig.warnings.push(msg);
-    }
-    if let Some(p) = profile {
-        let presets = preset_library::discover(root);
-        let preset =
-            preset_library::find(&presets, p).with_context(|| format!("Unknown preset {p}"))?;
-        preset_library::apply(&mut cfg, preset);
-        if let Some(edit) = store::preview_lmb(root, &cfg)? {
-            store::save_locked(root, &[edit])?;
+        if let Some(msg) = migrate::normalize_missing_shader_replace(root, &mut cfg) {
+            if let Some(edit) = store::preview_lmb(root, &cfg)? {
+                store::save_locked(root, &[edit])?;
+            }
+            mig.warnings.push(msg);
         }
-    } else if !root.join("lmb.toml").is_file() {
-        if let Some(edit) = store::preview_lmb(root, &cfg)? {
-            store::save_locked(root, &[edit])?;
+        if let Some(p) = profile {
+            let presets = preset_library::discover(root);
+            let preset =
+                preset_library::find(&presets, p).with_context(|| format!("Unknown preset {p}"))?;
+            preset_library::apply(&mut cfg, preset);
+            if let Some(edit) = store::preview_lmb(root, &cfg)? {
+                store::save_locked(root, &[edit])?;
+            }
+        } else if !root.join("lmb.toml").is_file() {
+            if let Some(edit) = store::preview_lmb(root, &cfg)? {
+                store::save_locked(root, &[edit])?;
+            }
         }
-    }
+        (cfg, mig)
+    };
 
     let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     let inherited_cache_dir = frontier::inherited_env_cache_dir();
@@ -850,7 +866,7 @@ fn prepare(
             inherited_cache_dir.as_deref(),
         )
     };
-    if reconciled.changed
+    if !isolated && reconciled.changed
         && let Some(edit) = store::preview_lmb(root, &cfg)?
     {
         store::save_locked(root, &[edit])?;
@@ -1167,7 +1183,8 @@ fn play_inner(
     } else {
         None
     };
-    let plan = prepare(root, profile, force_v3, || {
+    let benchmark = extra.iter().find(|(k, _)| *k == "LARP_BENCH_RESULT").map(|(_, v)| Path::new(v));
+    let plan = prepare_run(root, profile, force_v3, benchmark.is_some(), || {
         play_hardware(facts, || {
             #[cfg(windows)]
             return isolated_hardware(
@@ -1200,8 +1217,12 @@ fn play_inner(
     let root = base.as_path();
     let _slot = claim_cache_slot(root, slot)?;
 
+    if benchmark.is_none() && std::env::var_os("LARP_DAILY_SAVES").as_deref() != Some("0".as_ref()) {
+        saves::daily_backup(root, &title_id, &saves::local_day())
+            .context("No se pudo comprobar la copia diaria de las partidas")?;
+    }
     // Once, before the first modded launch. The game must not start while its saves are being read.
-    if auto_backup_saves {
+    if benchmark.is_none() && auto_backup_saves {
         saves::backup_saves_with_prefix(root, &title_id, "pre-mods-")
             .context("The saves could not be backed up before playing with mods")?;
     }
@@ -1236,6 +1257,9 @@ fn play_inner(
         }
     };
 
+    if let Some(dir) = benchmark {
+        ensure!(!dir.join("cancelar").exists(), "Prueba cancelada.");
+    }
     let files = logs(root)?;
     // Remove stale progress JSON before launch so Launching UI starts clean
     let progress_file = root.join("logs/prewarm-progress.json");
@@ -1273,6 +1297,9 @@ fn play_inner(
             session["pending"] = false.into();
             session["spawn_failed"] = true.into();
             let _ = atomic(&root.join("logs/session.json"), &canonical(&session)?);
+            if std::env::var_os("LARP_AV_NOTICE").as_deref() != Some("0".as_ref()) {
+                return Err(e).with_context(|| r.exe.display().to_string());
+            }
             return Err(e);
         }
     };
@@ -1281,6 +1308,10 @@ fn play_inner(
     drop(argv);
     drop(env);
     drop(game);
+    #[cfg(windows)]
+    if let Some(dir) = benchmark {
+        child.wait_benchmark(&dir.join("cancelar"))?;
+    }
     let code = child.wait()?;
     drop(_stash_guard);
     session["pending"] = false.into();
@@ -1375,6 +1406,25 @@ mod win {
         _job: OwnedHandle,
     }
     impl Child {
+        // Keep the original handle throughout cancellation. A PID can be reused.
+        pub fn wait_benchmark(&self, cancel: &Path) -> Result<()> {
+            unsafe {
+                let process = HANDLE(self.process.as_raw_handle());
+                while WaitForSingleObject(process, 250) == WAIT_TIMEOUT {
+                    if let Ok(marker) = cancel.metadata() {
+                        let elapsed = marker.modified().ok().and_then(|t| t.elapsed().ok())
+                            .unwrap_or_default();
+                        let remaining = std::time::Duration::from_secs(20).saturating_sub(elapsed);
+                        if WaitForSingleObject(process, remaining.as_millis() as u32) == WAIT_TIMEOUT {
+                            TerminateProcess(process, 1)?;
+                        }
+                        break;
+                    }
+                }
+            }
+            Ok(())
+        }
+
         pub fn wait(&mut self) -> Result<i32> {
             unsafe {
                 let process = HANDLE(self.process.as_raw_handle());

@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open } from '@tauri-apps/plugin-dialog'
+import { vista, resumen, type Estado, type Prueba } from './rendimiento'
 import { icons } from './icons'
 import { scene } from './scene'
 import { opcion, plegados, preajustes, secciones } from './textos'
@@ -10,6 +11,7 @@ import './estilos/lanzador.css'
 import { abrirDialogo, animar, cerrarDesplegables, cerrarDialogo, iniciarVidrio, pintarIsla, ponerJugando, SUAVE, vestir } from './vidrio'
 
 interface Inicio {
+  rendimiento: boolean; restablecer: boolean; antivirus: string | null
   raiz: string; juego: string | null; listo: boolean; detalle: string; grafica: string | null; vramMib: number | null
   ramMib: number; monitores: [string, string][]; jugando: boolean; preparando: boolean; version: string; cierreGrafica: boolean
 }
@@ -21,7 +23,7 @@ interface Copia { id: string; fecha: number; bytes: number }
 interface Mod { id: string; nombre: string; detalle: string; activo: boolean; fijo: boolean }
 interface Paso { etapa: string; hecho: number; total: number; bytes: number; bytesTotal: number }
 
-const paginas = [['Play', 'Inicio'], ['Settings', 'Ajustes'], ['Saves', 'Partidas'], ['Mods', 'Mods'], ['System', 'Sistema']] as const
+const paginas = [['Play', 'Inicio'], ['Settings', 'Ajustes'], ['Saves', 'Partidas'], ['Mods', 'Mods'], ['System', 'Sistema'], ['Bench', 'Rendimiento']] as const
 type Pagina = (typeof paginas)[number][0]
 const temas: [string, string][] = [['cristal', 'Cristal'], ['ember', 'Atardecer']]
 
@@ -93,7 +95,7 @@ function montar(): void {
     <header class="top vidrio" data-tauri-drag-region>
       <div class="brand" data-tauri-drag-region><img class="brand-mark" src="/icon.svg" alt="" width="32" height="32" draggable="false"><b data-tauri-drag-region>HNTR</b></div>
       <nav class="nav" role="tablist" aria-label="Páginas">
-        ${paginas.map(([id, texto]) => `<button class="nv" id="tab-${id}" role="tab" data-pagina="${id}" aria-controls="page-${id}">${texto}</button>`).join('')}
+        ${paginas.map(([id, texto]) => `<button class="nv" id="tab-${id}" ${id === 'Bench' ? 'hidden disabled' : ''} role="tab" data-pagina="${id}" aria-controls="page-${id}">${texto}</button>`).join('')}
       </nav>
       <div class="grow" data-tauri-drag-region></div>
       <div class="win-controls" role="group" aria-label="Ventana">
@@ -262,7 +264,8 @@ function pintarAjustes(): void {
   cerrarDesplegables()
   el('pane-Settings').innerHTML = `<div class="lado vidrio">
     <div class="search-wrap"><input class="input" id="buscar" type="search" placeholder="Buscar un ajuste" aria-label="Buscar un ajuste" value="${esc(buscar)}"></div>
-    <div class="secciones" role="tablist" aria-label="Secciones" aria-orientation="vertical">${secciones.map(([id, t]) => `<button type="button" class="seccion-btn" role="tab" data-seccion="${id}">${t}</button>`).join('')}</div></div>
+    <div class="secciones" role="tablist" aria-label="Secciones" aria-orientation="vertical">${secciones.map(([id, t]) => `<button type="button" class="seccion-btn" role="tab" data-seccion="${id}">${t}</button>`).join('')}</div>
+    ${datos?.restablecer ? boton('restablecer', 'Restablecer todo', 'sm', ocupado() ? 'disabled' : '') : ''}</div>
     <div class="hoja vidrio"><div class="settings-content" id="filas">${filas()}</div></div>`
   marcarSeccion()
   vestir(el('pane-Settings'))
@@ -320,7 +323,75 @@ function pintarSistema(): void {
   vestir(el('pane-System'))
 }
 
+let pruebas: Prueba[] = []
+let elegidas: string[] = []
+let midiendo = ''
+let externo: boolean | undefined
+let consultando = false
+
+function pintarPruebas(): void {
+  if (pagina !== 'Bench' || !datos?.rendimiento) return
+  const panel = el('pane-Bench')
+  if (midiendo) {
+    if (!el('avance-prueba')) {
+      panel.innerHTML = `<section class="card resultados"><h3 role="status" id="escena">Cargando…</h3>
+        <div class="progress-track" id="avance-prueba" role="progressbar" aria-label="Recorrido"><div class="progress-fill"></div></div>
+        ${boton('cancelar-prueba', 'Cancelar')}</section>`
+      vestir(panel)
+    }
+    return
+  }
+  const impedimento = datos.jugando || externo ? 'Cierra el juego para empezar.' :
+    datos.preparando || !datos.listo ? 'Prepara el juego en Inicio.' : externo == null ? 'Comprobando…' : ''
+  panel.innerHTML = vista(esc, boton, pruebas, elegidas, impedimento)
+  vestir(panel)
+}
+
+async function historial(): Promise<void> {
+  pruebas = await pedir<Prueba[]>('listar_pruebas') ?? pruebas
+  elegidas = elegidas.filter(id => pruebas.some(p => p.id === id))
+  pintarPruebas()
+}
+
+async function consultar(): Promise<void> {
+  if (consultando || !datos?.rendimiento || (!midiendo && pagina !== 'Bench')) return
+  consultando = true
+  try {
+    const info = await pedir<Estado>('estado_prueba')
+    if (!info) return
+    if (info.activa) {
+      midiendo ||= 'actual'
+      pintarPruebas()
+      const barra = el('avance-prueba')
+      if (!barra) return
+      const e = info.estado
+      const pct = Math.round(Math.max(0, Math.min(1, Number(e?.avance) || 0)) * 100)
+      barra.setAttribute('aria-valuenow', String(pct))
+      barra.querySelector<HTMLElement>('.progress-fill')!.style.transform = `translateX(${pct - 100}%)`
+      el('escena').textContent = info.cancelando ? 'Cancelando…' : e?.fase === 'escena' ?
+        `Escena ${e.escena} de ${e.escenas} · ${e.nombre} · ${pct} %` :
+        e?.fase === 'terminada' ? 'Comprobando las partidas…' : e?.error || 'Cargando…'
+      el('pane-Bench').querySelector('button')!.disabled = !!info.cancelando
+    } else if (midiendo) {
+      const id = midiendo
+      midiendo = ''
+      externo = info.abierto
+      elegidas = [id]
+      await recargar()
+      await historial()
+      el('desliza-Bench').scrollTop = 0
+      if (pagina !== 'Bench') aviso('La prueba terminó. Consulta Rendimiento.')
+    } else if (externo !== info.abierto) {
+      externo = info.abierto
+      pintarPruebas()
+    }
+  } finally { consultando = false }
+}
+
 function pintar(): void {
+  const tab = el<HTMLButtonElement>('tab-Bench')
+  tab.hidden = tab.disabled = !datos?.rendimiento
+  pintarPruebas()
   pintarEstado(); pintarAjustes(); pintarPartidas(); pintarMods(); pintarSistema()
 }
 
@@ -342,6 +413,7 @@ async function ir(id: Pagina): Promise<void> {
   el('canvas').dataset.screen = id
   vestir(document.querySelector<HTMLElement>('.top')!)
   if (lado) entrar(el('page-' + id), lado * 36, 0)
+  if (id === 'Bench') { externo = undefined; pintarPruebas(); await consultar(); if (!midiendo) await historial() }
   if (id === 'Saves') { copias = await pedir<Copia[]>('copias') ?? copias ?? []; pintarPartidas() }
   if (id === 'Mods') { mods = await pedir<Mod[]>('lista_mods') ?? mods ?? []; pintarMods() }
   if (id === 'System') { registro = await pedir<string>('registro') ?? registro; pintarSistema(); const r = el('registro'); r.scrollTop = r.scrollHeight }
@@ -402,6 +474,47 @@ async function accion(boton: HTMLElement): Promise<void> {
     case 'si': case 'no': return cerrarDialogo(el<HTMLDialogElement>('dialogo'), boton.dataset.accion)
     case 'carpeta': return void pedir('abrir_carpeta', { cual: boton.dataset.cual })
     case 'registro': return ir('System')
+    case 'restablecer':
+      if (await preguntar('¿Restablecer todos los ajustes del juego? Antes se guardará una copia de lmb.toml. Las partidas y cachés se conservan.')) {
+        if (await pedir<null>('restablecer') !== undefined) { await recargar(); aviso('Ajustes restablecidos.') }
+      }
+      return
+    case 'medir': {
+      const id = await ocupando(boton, pedir<string>('empezar_prueba'))
+      if (id && datos) {
+        midiendo = id
+        datos.jugando = true
+        desde = Date.now()
+        pintar()
+        el('pane-Bench').querySelector('button')?.focus()
+      }
+      return
+    }
+    case 'cancelar-prueba':
+      await pedir('cancelar_prueba')
+      return consultar()
+    case 'ver-prueba': {
+      const id = boton.dataset.id!
+      elegidas = elegidas.includes(id) ? elegidas.filter(x => x !== id) : elegidas.length === 1 ? [...elegidas, id] : [id]
+      pintarPruebas()
+      el('pane-Bench').querySelector<HTMLElement>(`[data-id="${id}"]`)?.focus({ preventScroll: true })
+      el('desliza-Bench').scrollTop = 0
+      return
+    }
+    case 'borrar-prueba':
+      if (await preguntar('¿Borrar los resultados y los cuadros de esta prueba?')) {
+        await pedir('borrar_prueba', { id: boton.dataset.id })
+        await historial()
+      }
+      return
+    case 'compartir': {
+      const p = pruebas.find(x => x.id === elegidas[0])
+      if (p?.valida) {
+        try { await navigator.clipboard.writeText(resumen(p)); aviso('Resumen copiado.') }
+        catch { aviso('No se pudo copiar el resumen.', true) }
+      }
+      return
+    }
     case 'copia': {
       const hecha = await ocupando(boton, pedir<boolean>('crear_copia'))
       if (hecha !== undefined) aviso(hecha ? 'Copia creada.' : 'No hay partidas que copiar.')
@@ -462,6 +575,7 @@ document.addEventListener('toggle', evento => {
 el('app').addEventListener('cancel', e => { e.preventDefault(); cerrarDialogo(el<HTMLDialogElement>('dialogo')) }, true)
 
 window.setInterval(async () => {
+  if (midiendo || pagina === 'Bench') await consultar()
   if (!datos?.jugando) return
   if (carga && Date.now() - desde > 3000) {
     const p = await invoke<{ phase?: string; done?: number; total?: number } | null>('progreso').catch(() => null)
@@ -478,7 +592,8 @@ async function empezar(): Promise<void> {
   pintar()
   void ir('Play')
   await recargar()
-  if (estrena) aviso('HNTR estrena el aspecto «Cristal». Puedes volver a «Atardecer» en Sistema.')
+  if (datos?.antivirus) aviso(datos.antivirus, true)
+  else if (estrena) aviso('HNTR estrena el aspecto «Cristal». Puedes volver a «Atardecer» en Sistema.')
   await listen<string>('no-cerrar', e => aviso(e.payload, true))
   await listen<Paso>('preparar', e => { paso = e.payload; pintarEstado() })
   await listen<string | null>('preparado', async e => {

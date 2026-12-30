@@ -33,7 +33,7 @@ pub struct ImportResult {
     pub total_bytes: u64,
 }
 
-fn timestamp_slug() -> String {
+pub fn timestamp_slug() -> String {
     let now = time::OffsetDateTime::now_utc();
     let fmt =
         time::format_description::parse_borrowed::<2>("[year][month][day]-[hour][minute][second]")
@@ -407,8 +407,114 @@ pub fn backup_saves_with_prefix(
         dst = backups_root.join(format!("{slug}-{n}"));
         n += 1;
     }
+    if prefix.starts_with("hntr-daily-") {
+        ensure!(fingerprints(&saves_dir, true)? == fingerprints(&copy, true)?,
+            "La copia diaria no coincide con las partidas.");
+    }
     fs::rename(&copy, &dst)?;
     Ok(Some(dst))
+}
+
+pub fn local_day() -> String {
+    #[cfg(windows)]
+    {
+        let date = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        format!("{:04}{:02}{:02}", date.wYear, date.wMonth, date.wDay)
+    }
+    #[cfg(not(windows))]
+    timestamp_slug()[..8].to_owned()
+}
+
+pub type Fingerprints = std::collections::BTreeMap<PathBuf, Option<String>>;
+
+fn fingerprints(dir: &Path, backup: bool) -> Result<Fingerprints> {
+    fn collect(base: &Path, rel: &Path, result: &mut Fingerprints) -> Result<()> {
+        result.insert(rel.to_owned(), None);
+        for entry in fs::read_dir(base.join(rel))? {
+            let entry = entry?;
+            let path = rel.join(entry.file_name());
+            no_save_link(&entry.path())?;
+            if entry.file_type()?.is_dir() {
+                collect(base, &path, result)?;
+            } else {
+                ensure!(entry.file_type()?.is_file());
+                result.insert(path, None);
+            }
+        }
+        Ok(())
+    }
+    let mut result = Fingerprints::new();
+    if backup {
+        for path in save_files(dir)? {
+            result.insert(path, None);
+        }
+    } else if dir.try_exists()? {
+        collect(dir, Path::new(""), &mut result)?;
+    }
+    for (path, hash) in &mut result {
+        let file = dir.join(path);
+        if !file.is_dir() {
+            *hash = Some(native_setup::sha256_file(&file)?);
+        }
+    }
+    Ok(result)
+}
+
+pub fn save_fingerprints(root: &Path, title: &str) -> Result<Fingerprints> {
+    ensure!(discover::valid_title_id(title));
+    fingerprints(&inside(root, Path::new(&format!("data/{title}/saves")))?, false)
+}
+
+// A sibling receipt keeps ownership metadata out of restored saves.
+pub(crate) fn daily_backup(root: &Path, title: &str, day: &str) -> Result<()> {
+    let prefix = format!("hntr-daily-{day}-");
+    let mut owned = Vec::new();
+    for dir in list_backups(root, title)? {
+        let Some(name) = dir.file_name().and_then(OsStr::to_str) else { continue };
+        if !name.starts_with("hntr-daily-") || name.contains('.') { continue; }
+        no_save_link(&dir)?;
+        let receipt = dir.with_extension("hntr");
+        no_save_link(&receipt)?;
+        if receipt.try_exists()? && fs::read_to_string(&receipt)? == name {
+            if name.starts_with(&prefix) { return Ok(()); }
+            owned.push(dir);
+        }
+    }
+    let Some(new) = backup_saves_with_prefix(root, title, &prefix)? else { return Ok(()) };
+    fs::File::create_new(new.with_extension("hntr"))?
+        .write_all(new.file_name().unwrap().as_encoded_bytes())?;
+    for old in owned.into_iter().skip(6) {
+        fs::remove_dir_all(&old)?;
+        fs::remove_file(old.with_extension("hntr"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn daily_rotation_preserves_unowned_folders_and_detects_changed_saves() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let root = d.path();
+    let title = "1234ABCD";
+    let save = root.join("data/1234ABCD/saves/account");
+    fs::create_dir_all(&save)?;
+    fs::write(save.join("slot.sav"), b"one")?;
+    let before = save_fingerprints(root, title)?;
+    let other = backup_saves_with_prefix(root, title, "hntr-daily-00000000-")?.unwrap();
+    for day in 1..=8 {
+        daily_backup(root, title, &format!("202612{day:02}"))?;
+    }
+    daily_backup(root, title, "20261208")?;
+    assert_eq!(list_backups(root, title)?.len(), 8);
+    assert!(!has_backup_with_prefix(root, title, "hntr-daily-20261201-"));
+    assert!(other.is_dir());
+    assert_eq!(before, save_fingerprints(root, title)?);
+    let latest = list_backups(root, title)?.remove(0);
+    assert_eq!(fs::read(latest.join("account/slot.sav"))?, b"one");
+    fs::write(latest.join("account/slot.sav"), b"bad")?;
+    assert_ne!(fingerprints(&save.parent().unwrap(), true)?, fingerprints(&latest, true)?);
+    fs::write(save.join("slot.sav"), b"two")?;
+    assert_ne!(before, save_fingerprints(root, title)?);
+    Ok(())
 }
 
 /// Take the launch lock, finish any interrupted save replacement, then back up the saves.

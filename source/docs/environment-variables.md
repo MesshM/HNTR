@@ -208,3 +208,7 @@ The bundled launchers clear unknown inherited `LARP_*` variables and keep allowl
 | `LARP_XESS_FG` | `off`, `2`, `3`, `4` | `off` | Requests Intel XeSS Frame Generation when the required libraries and hardware are available. |
 | `LARP_CHARGRAPH_FUSE` | `0`, `1` | `1` | Runs a recognised character network as two compute dispatches. With `0`, or for any network it does not recognise, the title runs its own steps. |
 | `LARP_VIGNETTE` / `LARP_DOF` | `0`, `1` | on | `0` disables the corresponding vignette or depth-of-field effect. |
+| `LARP_LAUNCHER_BENCH` | `0`, `1` | `1` | Habilita Rendimiento en HNTR. Solo el proceso de la prueba recibe `LARP_BENCH_ROUTE=hntr-completo`, `LARP_BENCH_AUTOSTART=1`, `LARP_BENCH_RESULT=benchmarks/<fecha-hora UTC>` (ruta absoluta), `LARP_DATA_DIR` y `LARP_CONFIG` temporales. |
+| `LARP_RESET_SETTINGS` | `0`, `1` | `1` | Muestra Restablecer todo. Guarda los ajustes anteriores en `settings-backup` antes de cambiarlos. |
+| `LARP_DAILY_SAVES` | `0`, `1` | `1` | Copia las partidas antes de jugar una vez por día local. Conserva las siete últimas copias diarias verificadas. |
+| `LARP_AV_NOTICE` | `0`, `1` | `1` | Avisa de errores de Windows 225 y 226 y de archivos ausentes del manifiesto de instalación. |
