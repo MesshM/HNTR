@@ -7,6 +7,7 @@ import { scene } from './scene'
 import { opcion, plegados, preajustes, secciones } from './textos'
 import './estilos/theme.css'
 import './estilos/lanzador.css'
+import { abrirDialogo, animar, cerrarDesplegables, cerrarDialogo, iniciarVidrio, pintarIsla, ponerJugando, SUAVE, vestir } from './vidrio'
 
 interface Inicio {
   raiz: string; juego: string | null; listo: boolean; detalle: string; grafica: string | null; vramMib: number | null
@@ -67,12 +68,19 @@ function temaInicial(): boolean {
 
 let reloj = 0
 function aviso(texto = '', error = false): void {
-  const caja = el('notice')
   window.clearTimeout(reloj)
-  caja.hidden = !texto
-  caja.className = 'notice' + (error ? ' error' : '')
-  caja.innerHTML = `<div class="notice-body">${esc(texto)}</div><button type="button" class="notice-close" data-accion="cerrar-aviso" aria-label="Cerrar aviso">${icons.close}</button>`
+  pintarIsla(el('notice'), texto, error)
   if (texto && !error) reloj = window.setTimeout(() => aviso(), 5000)
+}
+
+const esqueleto = (n: number) => `<div role="status" aria-label="Cargando">${'<div class="esqueleto" aria-hidden="true"></div>'.repeat(n)}</div>`
+const vacio = (icono: string, texto: string) => `<div class="vacio">${icono}<p>${texto}</p></div>`
+
+/** Las secciones entran con muelle desde el lado hacia el que se va. */
+function entrar(nodo: HTMLElement, dx: number, dy: number): void {
+  animar(nodo, [{ transform: `translate(${dx}px, ${dy}px) scale(.99)` }, { transform: 'none' }], SUAVE)
+  for (const hijo of nodo.querySelectorAll('h1, .intro, .grupo, .preajustes, .card, .flat-rows, .adv-section, .home-view, .home-facts, .lado > *'))
+    animar(hijo, [{ opacity: 0 }, { opacity: 1 }], SUAVE)
 }
 
 async function pedir<T>(orden: string, args?: Record<string, unknown>): Promise<T | undefined> {
@@ -84,7 +92,7 @@ function montar(): void {
   <div class="app-frame" id="app-frame">
     <header class="top vidrio" data-tauri-drag-region>
       <div class="brand" data-tauri-drag-region><img class="brand-mark" src="/icon.svg" alt="" width="32" height="32" draggable="false"><b data-tauri-drag-region>HNTR</b></div>
-      <nav class="nav" role="tablist" aria-label="Páginas"><span class="slab"></span>
+      <nav class="nav" role="tablist" aria-label="Páginas">
         ${paginas.map(([id, texto]) => `<button class="nv" id="tab-${id}" role="tab" data-pagina="${id}" aria-controls="page-${id}">${texto}</button>`).join('')}
       </nav>
       <div class="grow" data-tauri-drag-region></div>
@@ -124,18 +132,8 @@ function montar(): void {
 function preguntar(texto: string): Promise<boolean> {
   const caja = el<HTMLDialogElement>('dialogo')
   el('dialogo-texto').textContent = texto
-  caja.returnValue = ''
-  caja.showModal()
+  abrirDialogo(caja)
   return new Promise(listo => caja.addEventListener('close', () => listo(caja.returnValue === 'si'), { once: true }))
-}
-
-function marcas(): void {
-  for (const marca of document.querySelectorAll<HTMLElement>('.slab, .ul')) {
-    const activa = marca.parentElement?.querySelector<HTMLElement>('[aria-selected=true]')
-    marca.style.setProperty('--x', (activa?.offsetLeft ?? 0) + 'px')
-    marca.style.setProperty('--w', (activa?.offsetWidth ?? 0) + 'px')
-    if (activa && !marca.classList.contains('placed')) { marca.getBoundingClientRect(); marca.classList.add('placed') }
-  }
 }
 
 const etapas: Record<string, string> = {
@@ -165,7 +163,7 @@ function generacion(): string {
 }
 
 function pintarEstado(): void {
-  document.documentElement.dataset.efectos = datos?.jugando ? 'off' : 'on'
+  ponerJugando(!!datos?.jugando)
   const [titulo, detalle, texto, activo] = estado()
   for (const [id, t] of [['home-title', titulo], ['home-detail', detalle], ['pie-titulo', titulo], ['pie-detalle', detalle]]) el(id).textContent = t
   const parar = datos?.preparando
@@ -183,7 +181,7 @@ function pintarEstado(): void {
     const pct = Math.min(100, Math.floor(parte * 100))
     el('pct').textContent = pct + ' %'
     el('pct-texto').textContent = paso.bytesTotal ? `${peso(paso.bytes)} de ${peso(paso.bytesTotal)}` : paso.total ? `${paso.hecho} de ${paso.total}` : ''
-    el('relleno').style.width = pct + '%'
+    el('relleno').style.transform = `translateX(${pct - 100}%)`
     el('pista').setAttribute('aria-valuenow', String(pct))
   }
   el('home-version').textContent = datos ? 'HNTR ' + datos.version : ''
@@ -213,7 +211,7 @@ function control(a: Ajuste, nombre: string): string {
 function fila(a: Ajuste): string {
   const cambiado = a.valor !== a.defecto
   return `<div class="setting-row${cambiado ? ' is-modified' : ''}"><div class="setting-info"><div class="setting-label-row">
-    <label class="setting-label" for="aj-${esc(a.id)}">${esc(a.nombre)}</label>${a.etiqueta ? `<span class="chip">${esc(a.etiqueta)}</span>` : ''}${a.reinicia ? '<span class="chip reinicia" title="Si lo cambias desde el menú F10, hay que reiniciar el juego.">Pide reiniciar</span>' : ''}</div>
+    <label class="setting-label" for="aj-${esc(a.id)}">${esc(a.nombre)}</label>${a.etiqueta ? `<span class="chip">${esc(a.etiqueta)}</span>` : ''}${a.reinicia ? '<span class="chip reinicia" tabindex="0" title="Si lo cambias desde el menú F10, hay que reiniciar el juego.">Pide reiniciar</span>' : ''}</div>
     ${a.leyenda ? `<p class="setting-desc">${esc(a.leyenda)}</p>` : ''}${a.coste ? `<p class="setting-coste">${esc(a.coste)}</p>` : ''}${a.nota ? `<p class="setting-nota">${esc(a.nota)}</p>` : ''}</div>
     <div class="setting-control-cell">${cambiado && !ocupado() && !a.bloqueado ? `<button type="button" class="btn sm icon-only ghost" data-volver="${esc(a.id)}" title="Volver al valor inicial" aria-label="Volver al valor inicial: ${esc(a.nombre)}">${icons.revert}</button>` : ''}${control(a, a.nombre)}</div></div>`
 }
@@ -261,36 +259,49 @@ function marcarSeccion(): void {
 }
 
 function pintarAjustes(): void {
+  cerrarDesplegables()
   el('pane-Settings').innerHTML = `<div class="lado vidrio">
     <div class="search-wrap"><input class="input" id="buscar" type="search" placeholder="Buscar un ajuste" aria-label="Buscar un ajuste" value="${esc(buscar)}"></div>
     <div class="secciones" role="tablist" aria-label="Secciones" aria-orientation="vertical">${secciones.map(([id, t]) => `<button type="button" class="seccion-btn" role="tab" data-seccion="${id}">${t}</button>`).join('')}</div></div>
     <div class="hoja vidrio"><div class="settings-content" id="filas">${filas()}</div></div>`
   marcarSeccion()
+  vestir(el('pane-Settings'))
 }
 
 /** Vuelve a dibujar las filas sin mover la lista ni el foco. */
 function repintarFilas(foco?: string): void {
   const caja = el('filas'), arriba = caja.scrollTop
+  cerrarDesplegables()
   caja.innerHTML = filas()
+  vestir(caja)
   caja.scrollTop = arriba
   if (foco) document.getElementById(foco)?.focus({ preventScroll: true })
+}
+
+function nuevasFilas(): void {
+  const caja = el('filas')
+  cerrarDesplegables()
+  caja.innerHTML = filas()
+  vestir(el('pane-Settings'))
+  caja.scrollTop = 0
 }
 
 function pintarPartidas(): void {
   const bloqueo = ocupado() ? 'disabled' : ''
   el('pane-Saves').innerHTML = `<section class="card save-current"><p class="runtime-detail">Tus partidas están en la carpeta de HNTR, dentro de «data».</p>
     <div class="runtime-actions">${boton('copia', 'Crear copia', 'primary', bloqueo)}${boton('carpeta', 'Abrir carpeta', '', 'data-cual="partidas"')}</div></section>
-    <div class="adv-section"><h3 class="adv-section-title">Copias de seguridad</h3>${!copias ? '<p class="setting-desc">Cargando…</p>' : copias.map(c => `<article class="runtime-row"><div class="runtime-info">
+    <div class="adv-section"><h3 class="adv-section-title">Copias de seguridad</h3>${!copias ? esqueleto(3) : copias.map(c => `<article class="runtime-row"><div class="runtime-info">
       <h3 class="runtime-title">${esc(new Date(c.fecha * 1000).toLocaleString('es'))}</h3><p class="runtime-detail">${peso(c.bytes)}</p></div>
-      <div class="runtime-actions">${boton('restaurar', 'Restaurar', 'ghost', `data-id="${esc(c.id)}" ${bloqueo}`)}</div></article>`).join('') || '<p class="setting-desc">Todavía no hay copias.</p>'}</div>`
+      <div class="runtime-actions">${boton('restaurar', 'Restaurar', 'ghost', `data-id="${esc(c.id)}" ${bloqueo}`)}</div></article>`).join('') || vacio(icons.copy, 'Todavía no hay copias.')}</div>`
 }
 
 function pintarMods(): void {
   const bloqueo = ocupado()
   el('pane-Mods').innerHTML = `<section class="card save-current"><p class="runtime-detail">Los cambios se aplican la próxima vez que juegues.</p>
     <div class="runtime-actions">${boton('instalar', 'Instalar mod', 'primary', bloqueo ? 'disabled' : '')}${boton('carpeta', 'Abrir carpeta', '', 'data-cual="mods"')}</div></section>
-    <div class="flat-rows">${!mods ? '<p class="setting-desc">Cargando…</p>' : mods.map(m => `<div class="setting-row"><div class="setting-info"><span class="setting-label">${esc(m.nombre)}</span><p class="setting-desc">${esc(m.detalle)}</p></div>
-      <div class="setting-control-cell"><span class="switch"><input type="checkbox" role="switch" data-mod="${esc(m.id)}" aria-label="${esc(m.nombre)}"${m.activo ? ' checked' : ''}${m.fijo || bloqueo ? ' disabled' : ''}><span class="switch-track" aria-hidden="true"></span></span></div></div>`).join('') || '<p class="setting-desc">No hay mods instalados.</p>'}</div>`
+    <div class="flat-rows">${!mods ? esqueleto(3) : mods.map(m => `<div class="setting-row"><div class="setting-info"><span class="setting-label">${esc(m.nombre)}</span><p class="setting-desc">${esc(m.detalle)}</p></div>
+      <div class="setting-control-cell"><span class="switch"><input type="checkbox" role="switch" data-mod="${esc(m.id)}" aria-label="${esc(m.nombre)}"${m.activo ? ' checked' : ''}${m.fijo || bloqueo ? ' disabled' : ''}><span class="switch-track" aria-hidden="true"></span></span></div></div>`).join('') || vacio(icons.mods, 'No hay mods instalados.')}</div>`
+  vestir(el('pane-Mods'))
 }
 
 function pintarSistema(): void {
@@ -306,6 +317,7 @@ function pintarSistema(): void {
       ${temas.map(([id, t]) => `<button type="button" class="seg-btn" role="radio" data-tema="${id}" aria-checked="${id === actual}">${t}</button>`).join('')}</div></div></div></div>
     <div class="adv-section"><h3 class="adv-section-title">Último registro</h3><div class="runtime-actions">${boton('registro', 'Actualizar', 'sm')}${boton('carpeta', 'Abrir registros', 'sm', 'data-cual="registros"')}</div>
     <pre class="hntr-registro selectable" id="registro" tabindex="0">${esc(registro || 'Sin registros.')}</pre></div>`
+  vestir(el('pane-System'))
 }
 
 function pintar(): void {
@@ -319,13 +331,17 @@ async function recargar(): Promise<void> {
 }
 
 async function ir(id: Pagina): Promise<void> {
+  const orden = (p: Pagina) => paginas.findIndex(([x]) => x === p)
+  const lado = Math.sign(orden(id) - orden(pagina))
   pagina = id
+  cerrarDesplegables()
   for (const [p] of paginas) {
     el('tab-' + p).setAttribute('aria-selected', String(p === id))
     el('page-' + p).classList.toggle('current', p === id)
   }
   el('canvas').dataset.screen = id
-  marcas()
+  vestir(document.querySelector<HTMLElement>('.top')!)
+  if (lado) entrar(el('page-' + id), lado * 36, 0)
   if (id === 'Saves') { copias = await pedir<Copia[]>('copias') ?? copias ?? []; pintarPartidas() }
   if (id === 'Mods') { mods = await pedir<Mod[]>('lista_mods') ?? mods ?? []; pintarMods() }
   if (id === 'System') { registro = await pedir<string>('registro') ?? registro; pintarSistema(); const r = el('registro'); r.scrollTop = r.scrollHeight }
@@ -366,6 +382,12 @@ async function principal(estable = false): Promise<void> {
   pintar()
 }
 
+/** El botón gira mientras dura su orden. */
+async function ocupando<T>(boton: HTMLElement, tarea: Promise<T>): Promise<T> {
+  boton.setAttribute('aria-busy', 'true')
+  try { return await tarea } finally { boton.removeAttribute('aria-busy') }
+}
+
 async function accion(boton: HTMLElement): Promise<void> {
   const ventana = getCurrentWindow()
   switch (boton.dataset.accion) {
@@ -377,23 +399,23 @@ async function accion(boton: HTMLElement): Promise<void> {
     case 'estable': return principal(true)
     case 'elegir': return elegir()
     case 'preparar': return datos?.juego ? preparar(datos.juego) : undefined
-    case 'si': case 'no': return el<HTMLDialogElement>('dialogo').close(boton.dataset.accion)
+    case 'si': case 'no': return cerrarDialogo(el<HTMLDialogElement>('dialogo'), boton.dataset.accion)
     case 'carpeta': return void pedir('abrir_carpeta', { cual: boton.dataset.cual })
     case 'registro': return ir('System')
     case 'copia': {
-      const hecha = await pedir<boolean>('crear_copia')
+      const hecha = await ocupando(boton, pedir<boolean>('crear_copia'))
       if (hecha !== undefined) aviso(hecha ? 'Copia creada.' : 'No hay partidas que copiar.')
       return ir('Saves')
     }
     case 'restaurar':
       if (!await preguntar('¿Restaurar esta copia? Antes se guarda una copia de tus partidas actuales.')) return
-      try { await invoke('restaurar_copia', { id: boton.dataset.id }); aviso('Partidas restauradas.') } catch (error) { aviso(String(error), true) }
+      try { await ocupando(boton, invoke('restaurar_copia', { id: boton.dataset.id })); aviso('Partidas restauradas.') } catch (error) { aviso(String(error), true) }
       return ir('Saves')
     case 'instalar': {
       const rutas = await open({ multiple: true, title: 'Elige el mod', filters: [{ name: 'Mods', extensions: ['zip', 'dll', 'asi', 'lua', 'luau'] }] })
       if (!rutas?.length) return
       try {
-        const fin = await invoke<{ nombres: string[]; avisos: string[]; faltaVise: boolean }>('instalar_mods', { rutas })
+        const fin = await ocupando(boton, invoke<{ nombres: string[]; avisos: string[]; faltaVise: boolean }>('instalar_mods', { rutas }))
         const partes = [fin.nombres.length ? `Instalado: ${fin.nombres.join(', ')}.` : 'No se instaló nada.', ...fin.avisos]
         if (fin.faltaVise) partes.push('Este mod necesita VISE para funcionar.')
         aviso(partes.join(' '), !fin.nombres.length || !!fin.avisos.length || fin.faltaVise)
@@ -411,15 +433,18 @@ document.addEventListener('click', evento => {
   else if (b.dataset.seccion) {
     seccion = b.dataset.seccion
     buscar = el<HTMLInputElement>('buscar').value = ''
-    marcarSeccion(); el('filas').innerHTML = filas(); el('filas').scrollTop = 0
+    marcarSeccion(); nuevasFilas(); entrar(el('filas'), 0, 18)
   }
   else if (b.dataset.preajuste) void guardar('meta.profile', b.dataset.preajuste)
-  else if (b.dataset.tema) { tema(b.dataset.tema); pintarSistema() }
+  else if (b.dataset.tema) {
+    tema(b.dataset.tema)
+    for (const o of document.querySelectorAll<HTMLElement>('[data-tema]')) o.setAttribute('aria-checked', String(o === b))
+  }
   else if (b.dataset.volver) void guardar(b.dataset.volver, valor(b.dataset.volver)!.defecto)
 })
 document.addEventListener('input', evento => {
   const campo = evento.target as HTMLInputElement
-  if (campo.id === 'buscar') { buscar = campo.value; marcarSeccion(); el('filas').innerHTML = filas(); el('filas').scrollTop = 0 }
+  if (campo.id === 'buscar') { buscar = campo.value; marcarSeccion(); nuevasFilas() }
   if (campo.type === 'range') campo.nextElementSibling!.textContent = `${campo.value} ${valor(campo.dataset.ajuste!)?.unidad ?? ''}`
 })
 document.addEventListener('change', evento => {
@@ -430,9 +455,11 @@ document.addEventListener('change', evento => {
 document.addEventListener('toggle', evento => {
   const caja = evento.target as HTMLDetailsElement
   const nombre = caja.dataset?.apartado
-  if (nombre) caja.open ? abiertos.add(nombre) : abiertos.delete(nombre)
+  if (!nombre) return
+  if (caja.open && !abiertos.has(nombre)) animar(caja.querySelector('.grupo')!, [{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' }])
+  caja.open ? abiertos.add(nombre) : abiertos.delete(nombre)
 }, true)
-window.addEventListener('resize', marcas)
+el('app').addEventListener('cancel', e => { e.preventDefault(); cerrarDialogo(el<HTMLDialogElement>('dialogo')) }, true)
 
 window.setInterval(async () => {
   if (!datos?.jugando) return
@@ -447,9 +474,9 @@ window.setInterval(async () => {
 async function empezar(): Promise<void> {
   const estrena = temaInicial()
   montar()
+  iniciarVidrio()
   pintar()
   void ir('Play')
-  void document.fonts.ready.then(marcas)
   await recargar()
   if (estrena) aviso('HNTR estrena el aspecto «Cristal». Puedes volver a «Atardecer» en Sistema.')
   await listen<string>('no-cerrar', e => aviso(e.payload, true))
