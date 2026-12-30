@@ -1,40 +1,35 @@
 <p align="center"><img src="source/launcher-hntr/src-tauri/icons/icon.png" alt="HNTR" width="128" height="128"></p>
 
-# HNTR · Radeon y Windows 11
+<h1 align="center">HNTR</h1>
 
-**Un motor y un lanzador hechos solo para AMD.** HNTR ejecuta en Windows 11 un título de Xbox Series (GDK) del que ya tengas una copia, con DirectX 12 y ajustado para Radeon RDNA 4.
+<p align="center"><b>Un motor y un lanzador hechos solo para Radeon.</b><br>
+Windows 11 · DirectX 12 · FSR · Trazado de rayos</p>
 
-HNTR:
-
-- convierte el juego una vez y prepara de antemano los shaders y las texturas para tu gráfica;
-- escala con FSR y genera cuadros con FSR ×2;
-- reúne ajustes, partidas, mods y registros en un lanzador en español;
-- guarda todo en una sola carpeta, que puedes mover entera.
-
-> **No incluye ningún archivo del juego.** Tienes que aportar tu propia copia legal.
+<p align="center">
+<a href="https://github.com/MesshM/HNTR/releases/latest"><b>⬇ Descargar</b></a> ·
+<a href="#cómo-empezar">Cómo empezar</a> ·
+<a href="#se-buscan-probadores">Quiero probarlo</a> ·
+<a href="README.en.md"><b>English</b></a>
+</p>
 
 ![Lanzador de HNTR, pantalla de inicio](source/docs/imagenes/lanzador.jpg)
 
-[Cómo empezar](#cómo-empezar) · [Rendimiento](#rendimiento) · [Ajustes](source/docs/hntr-ajustes.md) · [Solución de problemas](source/docs/hntr-problemas.md) · [Compilar](#compilar)
+HNTR ejecuta en Windows 11 un título de Xbox Series (GDK) del que ya tengas una copia. Nada de perfiles genéricos: está pensado, ajustado y medido en una Radeon RDNA 4.
 
----
+**43 FPS reales de media en ciudad, costa y casa, a 1440p con HDR**, en una RX 9060 XT. Son los que dibuja el motor, antes de generar cuadros. [Todas las medidas](#rendimiento).
 
-## Qué trae HNTR
+> **No incluye ningún archivo del juego.** Tienes que aportar tu propia copia legal.
 
-| | |
-| --- | --- |
-| **Motor** | Nativo de Direct3D 12, con shaders y texturas preparados antes de jugar |
-| **Escalado** | FSR en Calidad, Equilibrado y Rendimiento; XeSS y DittoSR como alternativas |
-| **Generación de cuadros** | FSR ×2 |
-| **Trazado de rayos** | Un solo ajuste con cuatro escalones: Rendimiento, Equilibrado, Calidad y Ultra |
-| **Ray Regeneration** | Filtro de reflejos de AMD para RDNA 4, opcional y [experimental](source/docs/hntr-fsr-y-ray-regeneration.md) |
-| **Imagen** | Texturas para la resolución de tu pantalla y árboles con detalle hasta más lejos |
-| **Latencia** | Anti-Lag 2 de AMD, opcional |
-| **Contador (F9)** | FPS y uso de la gráfica; el completo añade reloj, vatios y temperatura |
-| **Ajustes en el juego (F10)** | Cambia la imagen sin salir de la partida |
-| **Estabilidad** | [Protecciones contra cierres conocidos](source/docs/hntr-estabilidad.md), modo estable y diagnóstico de fallos de la gráfica |
-| **Partidas** | Copias de seguridad y restauración desde el lanzador |
-| **Lanzador** | Nueve secciones con buscador, una explicación en cada opción y dos temas: «Cristal» y «Atardecer» |
+## Por qué probarlo
+
+- **Hecho para AMD.** FSR para escalar, generación de cuadros ×2, Anti-Lag 2 y, si quieres experimentar, los reflejos con IA de Ray Regeneration.
+- **Trazado de rayos sin volverte loco.** Un solo ajuste con cuatro escalones: Rendimiento, Equilibrado, Calidad y Ultra.
+- **Todo preparado antes de jugar.** Convierte el juego una vez y deja listos los shaders y las texturas para tu gráfica.
+- **Cuida tu partida.** Copias y restauración desde el lanzador, protecciones contra cierres conocidos y un modo estable para cuando algo falla.
+- **Un lanzador que se entiende.** Buscador, una explicación en cada opción y dos temas.
+- **Sin letra pequeña.** Cada opción que se ha medido dice lo que cuesta, y los fallos conocidos [están escritos](source/docs/hntr-problemas.md#defectos-conocidos).
+- **Una sola carpeta.** Ajustes, partidas, mods y registros juntos. Muévela entera cuando quieras.
+- **Libre y gratis.** GPL 3.0, con el código aquí mismo.
 
 | Gráficos | Iluminación y rayos |
 | --- | --- |
@@ -42,9 +37,41 @@ HNTR:
 
 Capturas de la interfaz con datos de ejemplo.
 
+## Cómo empezar
+
+1. Descarga `HNTR-…-windows-x64.zip` de [la última versión](https://github.com/MesshM/HNTR/releases/latest) y descomprímelo donde quieras, menos en AppData.
+2. Abre `HNTR.exe` y elige la carpeta de tu copia del juego.
+3. Pulsa **Preparar**. Es larga y se hace una vez; se puede pausar y seguir después.
+4. Pulsa **Jugar**.
+
+Los programas no están firmados, así que Windows puede avisar al abrirlos. En la página de la versión está la huella SHA-256 para comprobar tu descarga. ¿Prefieres compilarlo tú? [Aquí está cómo](#compilar).
+
+### Requisitos
+
+| | |
+| --- | --- |
+| Sistema | Windows 11 de 64 bits, en un disco NTFS |
+| Gráfica | Radeon con trazado de rayos y mesh shaders. Probado en una RX 9060 XT de 16 GB; en las demás, sin probar |
+| Procesador | x86-64 con AVX2 |
+| Espacio | Unos 65 GB libres además del juego; mejor en un SSD NVMe |
+| Juego | Tu copia, versión 1.0.2.1 de Series X |
+| Componentes | [Visual C++ 2015–2022 (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) y WebView2, que Windows 11 ya trae |
+
+## Se buscan probadores
+
+HNTR solo se ha probado en **un** equipo: RX 9060 XT y Ryzen 7 5700X. Si tienes otra Radeon con trazado de rayos, tu prueba vale mucho.
+
+[Abre un aviso](https://github.com/MesshM/HNTR/issues/new) y cuenta:
+
+- tu gráfica, tu procesador y la resolución;
+- los FPS que marca **F9** con la generación apagada;
+- qué falla o qué se ve raro, con una captura si puedes.
+
+Antes de adjuntar `crash.dmp` o un registro, revísalo: puede contener datos de tu equipo.
+
 ## Rendimiento
 
-Medido en una Radeon RX 9060 XT de 16 GB con un Ryzen 7 5700X, a 2560×1440 con HDR, FSR Calidad y generación ×2. Son **FPS reales**: los que dibuja el motor, sin contar los generados.
+Radeon RX 9060 XT de 16 GB y Ryzen 7 5700X, a 2560×1440 con HDR, FSR Calidad y generación ×2. Son **FPS reales**, sin contar los generados.
 
 | Recorrido | FPS reales | 1 % más lento |
 | --- | --- | --- |
@@ -57,26 +84,7 @@ Medido en una Radeon RX 9060 XT de 16 GB con un Ryzen 7 5700X, a 2560×1440 con 
 | Calidad | 42,9 | 33,5 |
 | Ultra | 40,2 | 28,3 |
 
-Son recorridos automáticos con la cámara. [Todas las medidas, el método y lo que está probado](source/docs/hntr-mediciones.md).
-
-## Requisitos
-
-| | |
-| --- | --- |
-| Sistema | Windows 11 de 64 bits, en un disco NTFS |
-| Gráfica | Radeon con trazado de rayos y mesh shaders. Probado en una RX 9060 XT de 16 GB; en las demás, sin probar |
-| Procesador | x86-64 con AVX2. Se compila a medida para Zen 3 y Zen 4 |
-| Espacio | Unos 65 GB libres además del juego; mejor en un SSD NVMe |
-| Juego | Tu copia. Las protecciones contra cierres actúan con la versión 1.0.2.1 de Series X |
-
-## Cómo empezar
-
-1. [Compila e instala HNTR](#compilar) en la carpeta que quieras y abre `HNTR.exe`.
-2. Elige la carpeta de tu copia del juego.
-3. Pulsa **Preparar**. Es larga y se hace una vez; se puede pausar y seguir después.
-4. Pulsa **Jugar**.
-
-Si cambias HDR, usa **Sistema → Volver a preparar** para rehacer los shaders.
+Son recorridos automáticos con la cámara, hechos con la 1.2.0 compilada a medida para Zen 3. [El método, todas las tablas y lo que falta por probar](source/docs/hntr-mediciones.md).
 
 ## Teclas
 
@@ -88,7 +96,7 @@ Si cambias HDR, usa **Sistema → Volver a preparar** para rehacer los shaders.
 | Alt+Intro | Ventana sin bordes |
 | Alt+Tab | Libera el ratón |
 
-Los ajustes se guardan en `lmb.toml`. [Lista completa y valores](source/docs/hntr-ajustes.md).
+Si cambias HDR, usa **Sistema → Volver a preparar** para rehacer los shaders.
 
 ## Dónde se guarda cada cosa
 
@@ -96,14 +104,14 @@ Todo está dentro de la carpeta de HNTR.
 
 | Qué | Dónde |
 | --- | --- |
-| Ajustes | `lmb.toml` |
+| Ajustes | `lmb.toml` ([lista completa](source/docs/hntr-ajustes.md)) |
 | Partidas y sus copias | `data\<título>\saves` y `data\<título>\save-backups` |
 | Mods | `mods` |
 | Texturas y shaders preparados | `packs` y `cache\baked` |
 | Registros | `logs` y `larp-startup.log` |
 | Informe de cierres | `data\<título>\crashes.log` y `crash.dmp` |
 
-`<título>` es el identificador del juego, un código de ocho caracteres. Revisa `crash.dmp` y los registros antes de compartirlos: pueden contener datos de tu equipo.
+`<título>` es el identificador del juego, un código de ocho caracteres.
 
 ## Compilar
 
@@ -113,11 +121,11 @@ Necesitas Visual Studio 2022 con C++, el SDK de Windows, Rust (la versión se el
 pwsh -File scripts\compilar-hntr.ps1 -Destino C:\Games\HNTR -Juego 'D:\Juegos\MiJuego'
 ```
 
-Compila, instala en esa carpeta, prepara el juego y borra los archivos intermedios. Conserva tus partidas, ajustes, mods y texturas. El procesador se detecta solo; `-Cpu` lo cambia.
+Compila a medida para tu procesador, instala en esa carpeta, prepara el juego y borra los archivos intermedios. Conserva tus partidas, ajustes, mods y texturas.
 
 ### Componentes que no están en el repositorio
 
-Los necesarios deben estar ya en la carpeta de destino:
+El `.zip` de cada versión ya los trae, menos XeSS. Si compilas, tienen que estar antes en la carpeta de destino:
 
 | Archivo | Origen |
 | --- | --- |
@@ -126,7 +134,7 @@ Los necesarios deben estar ya en la carpeta de destino:
 | `SDL3.dll` | [SDL 3](https://github.com/libsdl-org/SDL/releases) |
 | `bin\fsr\*_dx12.dll` | [AMD FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) |
 | `bin\xess\*.dll` (opcional) | [Intel XeSS](https://github.com/intel/xess/releases) |
-| `bin\fsr\amd_fidelityfx_denoiser_dx12.dll` (opcional, Ray Regeneration) | El mismo SDK, etiqueta `v2.4.0`; [detalle](source/docs/hntr-fsr-y-ray-regeneration.md#dll) |
+| `bin\fsr\amd_fidelityfx_denoiser_dx12.dll` (opcional, Ray Regeneration) | El mismo SDK, etiqueta `v2.4.0`; [detalle](source/docs/hntr-fsr-y-ray-regeneration.md) |
 
 ## Código y documentación
 
@@ -138,7 +146,7 @@ Los necesarios deben estar ya en la carpeta de destino:
 | `source/tools` | Conversor y preparador de texturas |
 | `source/docs` | Documentación. La que no empieza por `hntr-` es heredada, en inglés, y describe otro lanzador |
 
-[Ajustes](source/docs/hntr-ajustes.md) · [Mediciones](source/docs/hntr-mediciones.md) · [Problemas y preguntas](source/docs/hntr-problemas.md) · [Estabilidad](source/docs/hntr-estabilidad.md) · [Latencia](source/docs/hntr-latencia.md) · [FSR y Ray Regeneration](source/docs/hntr-fsr-y-ray-regeneration.md) · [Plan de la 1.3.0](source/docs/hntr-plan-1.3.0.md) · [Reglas para contribuir](source/AGENTS.md)
+[Ajustes](source/docs/hntr-ajustes.md) · [Mediciones](source/docs/hntr-mediciones.md) · [Problemas y preguntas](source/docs/hntr-problemas.md) · [Estabilidad](source/docs/hntr-estabilidad.md) · [Latencia](source/docs/hntr-latencia.md) · [FSR y Ray Regeneration](source/docs/hntr-fsr-y-ray-regeneration.md) · [Reglas para contribuir](source/AGENTS.md)
 
 ## Créditos y licencia
 
