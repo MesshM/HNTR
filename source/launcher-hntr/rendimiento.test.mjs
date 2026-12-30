@@ -23,11 +23,17 @@ test('El texto solo usa etiquetas fijas y números', () => {
 })
 
 test('Diagnóstico solo con ambas lecturas y sin comparar rutas distintas', () => {
-  assert.match(html(p), /Manda la gráfica/)
+  assert.match(html(p), /«privado»: ahí manda la gráfica/)
   const otra = { ...p, id: '20260102-101010', ruta: 'otra' }
   assert.doesNotMatch(html(p, otra), /Segunda menos primera/)
   const con = gpu_pct => html({ ...p, escenas: [{ ...p.escenas[0], gpu_pct }] })
-  assert.match(con(92), /Manda el procesador/)
-  assert.doesNotMatch(con(null), /Manda/)
-  assert.match(html({ id: p.id, valida: false, motivo: 'Cortada' }), /No válida · Cortada/)
+  assert.match(con(92), /ahí manda el procesador/)
+  assert.doesNotMatch(con(null), /ahí manda/)
+  assert.match(html({ id: p.id, valida: false, motivo: 'Cortada' }), /No válida<\/strong><span>Cortada/)
+})
+
+test('Una prueba sin resultado se nombra por la fecha de su carpeta', () => {
+  const salida = html({ id: '20261227-181500', valida: false, motivo: 'Cortada' })
+  assert.match(salida, /27\/12\/26/)
+  assert.doesNotMatch(salida, /UTC|<strong>20261227/)
 })
