@@ -746,8 +746,13 @@ pub fn apply_unfocused_fps(fps: Option<u32>) {
 
 /// Updates foreground focus of the presentation window (`host.rs` `WM_ACTIVATE`).
 pub(crate) fn set_window_focused(focused: bool) {
+    if !focused && let Some(report) = BENCH_FOCUS_LOST.get() {
+        report();
+    }
     commit(|| WINDOW_FOCUSED.swap(focused, Ordering::AcqRel) != focused);
 }
+
+pub static BENCH_FOCUS_LOST: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
 /// Whether the presentation window currently has foreground focus.
 #[inline]

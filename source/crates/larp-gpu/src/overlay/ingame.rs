@@ -121,6 +121,8 @@ pub fn bench_mode(vars: impl IntoIterator<Item = (String, String)>) -> bool {
         !matches!(
             k.as_str(),
             "LARP_BENCH_ROUTE"
+                | "LARP_BENCH_RESULT"
+                | "LARP_BENCH_AUTOSTART"
                 | "LARP_MV_FLICKER"
                 | "LARP_MV_FLICKER_LOG"
                 | "LARP_MV_FLICKER_THRESH"

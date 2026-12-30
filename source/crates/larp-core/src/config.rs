@@ -22,6 +22,11 @@ pub struct Config {
 }
 
 impl Config {
+    /// The persistent root when a launcher supplies no override.
+    pub fn default_data_dir() -> Result<PathBuf> {
+        default_dir("data")
+    }
+
     /// Loads configuration from the environment.
     pub fn load() -> Result<Self> {
         let env_path = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);

@@ -537,6 +537,13 @@ pub fn run(
     unsafe { crate::hooks::install_population(&rva_hash_hex, image.base()) }?;
     // SAFETY: the validated title image, before any title code runs.
     unsafe { crate::guards::install(&rva_hash_hex, image.base()) };
+    // SAFETY: as above.
+    if let Err(why) = unsafe { crate::bench_route::direct::install(&rva_hash_hex, image.base()) } {
+        crate::bench_route::mark_error(&format!("autostart: {why}"));
+        // The thread that writes the result ends with the process.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        return Err(why.context("LARP_BENCH_AUTOSTART"));
+    }
     observe_frames(trace_jobs);
     larp_hle::modules::lifecycle::log_at_exit(larp_hle::hal_bridge::log_exit_summary);
     larp_hle::modules::lifecycle::log_at_exit(crate::subrender::log_a2_first_exit_summary);
