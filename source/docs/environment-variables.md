@@ -104,6 +104,8 @@ The bundled launchers clear unknown inherited `LARP_*` variables and keep allowl
 ### Mods, AMD Workarounds, Performance & Diagnostics
 | Variable | Values | Default | Description |
 |---|---|---|---|
+| `LARP_TRAFFIC_DENSITY` | `0.5`–`1` | `1` | Scales road and parked vehicle density at startup. Invalid values warn and use 1. |
+| `LARP_PED_DENSITY` | `0.5`–`1` | `1` | Scales pedestrian targets and regular and scenario densities at startup. Invalid values warn and use 1. |
 | `LARP_GAME_DIR` | `<folder>` | unset | The user's dump of the title. An empty value is as unset. |
 | `LARP_CACHE_DIR` | `<folder>` | `%LOCALAPPDATA%\larp-epoch3-frontier\cache-v06\` in bundled launchers | Root for derived data, including translated shaders and pipelines. The bundled launchers fall back to `<install>\cache-v06\`. The bare executable uses `%LOCALAPPDATA%\larp\cache` when unset. |
 | `LARP_DATA_DIR` | `<folder>` | unset (`%LOCALAPPDATA%\larp\data`) | Root for persistent local storage — what titles write and must keep (saves, settings), kept separate from the cache, which may be deleted at any time. An empty value is as unset; the launchers set it next to `larp.exe`. |

@@ -16,6 +16,16 @@ pub struct Function {
     pub rip_relative: &'static [usize],
 }
 
+/// The title's population targets and density multipliers.
+#[derive(Debug, Clone, Copy)]
+pub struct Population {
+    pub ped_desired_scale: Function,
+    pub ped_density: Function,
+    pub ped_scenario_density: Function,
+    pub vehicle_density: Function,
+    pub vehicle_parked_density: Function,
+}
+
 /// Streamed buffers on the card as pieces of the layer's buffers
 /// (`larp_gpu` `pieces`, `apps/larp` `pieces.rs`): the title functions
 /// that give a buffer object its GPU address or read one, replaced whole
@@ -1295,6 +1305,7 @@ impl InstanceList {
 pub struct Hooks {
     /// BLAKE3 of the original executable, hex.
     pub blake3: &'static str,
+    pub population: Option<Population>,
     pub pieces: Option<Pieces>,
     pub streamed: Option<StreamedChunks>,
     pub stream_pager: Option<StreamPager>,
@@ -1493,6 +1504,38 @@ const HOOKS: &[Hooks] = &[Hooks {
         default_compare: 0x10_A330,
     }),
     constant_alignments: &[0x4D9_F530, 0x4EE_CCD0, 0x3_78DD, 0x4_C11D, 0x248_D6ED, 0x248_D79D],
+    population: Some(Population {
+        // sub rsp, 48h; vmovaps [rsp+30h], xmm7.
+        ped_desired_scale: Function {
+            rva: 0x4_0580,
+            entry: &[0x48, 0x83, 0xEC, 0x48, 0xC5, 0xF8, 0x29, 0x7C, 0x24, 0x30],
+            rip_relative: &[],
+        },
+        // vmovss xmm0, [rip+disp32] (leaf returning density multiplier in xmm0).
+        ped_density: Function {
+            rva: 0x4ED_4F00,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x78, 0x09, 0xF0, 0x01],
+            rip_relative: &[4],
+        },
+        // vmovss xmm0, [rip+disp32] (leaf returning scenario density multiplier in xmm0).
+        ped_scenario_density: Function {
+            rva: 0xE_9F40,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x3C, 0xB9, 0xCE, 0x06],
+            rip_relative: &[4],
+        },
+        // vmovss xmm0, [rip+disp32] (leaf returning road vehicle density multiplier in xmm0).
+        vehicle_density: Function {
+            rva: 0x513_F300,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x0C, 0x8A, 0x36, 0x05],
+            rip_relative: &[4],
+        },
+        // vmovss xmm0, [rip+disp32] (leaf returning parked vehicle density multiplier in xmm0).
+        vehicle_parked_density: Function {
+            rva: 0x4F5_66A0,
+            entry: &[0xC5, 0xFA, 0x10, 0x05, 0x78, 0x16, 0x55, 0x05],
+            rip_relative: &[4],
+        },
+    }),
     pieces: Some(Pieces {
         create: Function {
             rva: 0x006_DC20,

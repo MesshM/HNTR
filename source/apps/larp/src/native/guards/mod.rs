@@ -11,7 +11,7 @@ mod interior_bounds;
 mod model_check;
 mod page_transitions;
 mod script_rate;
-mod title_code;
+pub(crate) mod title_code;
 mod vehicle_lod_distances;
 mod water_glass;
 

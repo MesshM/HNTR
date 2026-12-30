@@ -534,6 +534,8 @@ pub fn run(
     // SAFETY: the validated title image, before any title code runs.
     unsafe { tree_quality::install_distance(&rva_hash_hex, image.base()) }?;
     // SAFETY: the validated title image, before any title code runs.
+    unsafe { crate::hooks::install_population(&rva_hash_hex, image.base()) }?;
+    // SAFETY: the validated title image, before any title code runs.
     unsafe { crate::guards::install(&rva_hash_hex, image.base()) };
     observe_frames(trace_jobs);
     larp_hle::modules::lifecycle::log_at_exit(larp_hle::hal_bridge::log_exit_summary);
