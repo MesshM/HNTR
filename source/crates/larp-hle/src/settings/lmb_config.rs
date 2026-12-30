@@ -2165,6 +2165,15 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     if doc.get_bool("graphics", "screen_res_textures").unwrap_or(false) {
         push("LARP_SCREEN_RES_TEXTURES", "1".to_owned());
     }
+    for (key, var) in [("traffic_density", "LARP_TRAFFIC_DENSITY"), ("crowd_density", "LARP_PED_DENSITY")] {
+        let scale = match doc.get_str("graphics", key).as_deref().map(str::trim) {
+            Some("90") => "0.9",
+            Some("75") => "0.75",
+            Some("50") => "0.5",
+            _ => continue,
+        };
+        push(var, scale.to_owned());
+    }
     match doc.get_str("graphics", "tree_distance").as_deref().map(str::trim) {
         Some("1.5x") => push("LARP_TREE_DISTANCE", "1.5".to_owned()),
         Some("2x") => push("LARP_TREE_DISTANCE", "2".to_owned()),
@@ -2841,6 +2850,19 @@ vignette = true
         assert_eq!(asked("[graphics]\nscreen_res_textures = true\n"), of([Some("1"), None]));
         assert_eq!(asked("[graphics]\ntree_distance = \"1.5x\"\n"), of([None, Some("1.5")]));
         assert_eq!(asked("[graphics]\ntree_distance = \"2x\"\n"), of([None, Some("2")]));
+    }
+
+    #[test]
+    fn population_percentages_only_set_reduced_densities() {
+        let asked = |text: &str| {
+            let plan = build_startup_plan(&LmbDocument::from_file_text(text), false);
+            ["LARP_TRAFFIC_DENSITY", "LARP_PED_DENSITY"]
+                .map(|var| plan.menu_vars.iter().find(|(key, _)| *key == var).map(|(_, value)| value.clone()))
+        };
+        assert_eq!(asked(""), [None, None]);
+        assert_eq!(asked("[graphics]\ntraffic_density = 100\ncrowd_density = 100"), [None, None]);
+        assert_eq!(asked("[graphics]\ntraffic_density = 90"), [Some("0.9".into()), None]);
+        assert_eq!(asked("[graphics]\ntraffic_density = \"75\"\ncrowd_density = 50"), [Some("0.75".into()), Some("0.5".into())]);
     }
 
     #[test]

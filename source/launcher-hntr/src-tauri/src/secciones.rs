@@ -8,6 +8,7 @@ pub static SECCIONES: &[(&str, &str, &[&str])] = &[
     ("pantalla", "HDR y color", &["display.hdr", "display.hdr_auto", "display.hdr_tonemap", "display.hdr_peak_nits", "display.hdr_paper_white", "display.hdr_brightness", "display.gamma"]),
     ("pantalla", "Fluidez", &["display.vsync", "display.no_tearing", "display.frame_pacing", "display.frame_rate", "display.sync_interval", "display.background_fps", "display.menu_fps_limit"]),
     ("graficos", "Preajuste", &["meta.profile", "meta.console"]),
+    ("graficos", "Población", &["graphics.traffic_density", "graphics.crowd_density"]),
     ("graficos", "Distancia y detalle", &["graphics.view_distance", "graphics.tree_distance", "graphics.tree_tessellation", "graphics.texture_detail", "graphics.texture_bias", "graphics.screen_res_textures", "graphics.aniso_16"]),
     ("graficos", "Sombras", &["graphics.directional_shadow_quality", "graphics.local_shadow_quality", "graphics.soft_shadows", "graphics.hair_tile_shadows"]),
     ("graficos", "Agua y ambiente", &["graphics.water_quality", "graphics.volumetrics_quality", "graphics.heatwave"]),
