@@ -37,6 +37,8 @@ LARP_WATER_GLASS = "1"
 
 Todos se aplican al abrir el juego.
 
+**Preajuste «PC Calidad»** (`[meta] profile = "pc_quality"`): FSR Calidad, generación ×2, casi todo en `ultra`, luz indirecta `high`, sombras del sol `ultra`, sombras de contacto al máximo, texturas de pantalla, árboles ×2 y niebla limpia. El sol con rayos se queda en `low`: más arriba desaparece la mancha de sol de las ventanas. Está ajustado para que una RX 9060 XT no baje de 28 a 30 FPS reales; en otra gráfica, retoca a partir de ahí. Al elegir otro preajuste, las texturas de pantalla, los árboles y la niebla vuelven a su valor de fábrica.
+
 Escalones de «Calidad del trazado de rayos». `custom` respeta los ajustes sueltos; con cualquier otro, el motor pone estos sin cambiar el archivo:
 
 | | `performance` | `balanced` | `quality` | `ultra` |
@@ -60,6 +62,15 @@ Detalle: [latencia](hntr-latencia.md), [estabilidad](hntr-estabilidad.md) y [FSR
 | Texturas para la resolución de la pantalla | Apagado | Medido; sin mejora visible |
 | Distancia de árboles | Apagado | Medido; sin mejora visible |
 | Calidad del trazado de rayos | Personalizada (no cambia nada) | Medido |
+| Preajuste «PC Calidad» | Se elige | Medido con la cámara automática; sin jugar con él |
+| Tráfico y peatones | 100 % | Medidos: al 50 %, 1 FPS real más conduciendo. Sin probar misiones |
+| Niebla limpia | Apagado; «PC Calidad» la enciende | Probada: quita el rayado de la niebla |
+| Prueba de rendimiento (sección Rendimiento) | Se lanza desde el lanzador | Probada desde el motor; el botón, sin probar con el juego |
+| Copia diaria de partidas (siete días) | Activado | Pasa sus pruebas automáticas |
+| Estructura de rayos entera en cada cuadro (`LARP_PTLAS=0`) | Activado | Medido: de 3 a 5 FPS más en el 1 % más lento en campo y centro |
+| Luz indirecta estable (`LARP_GI_STEADY`) | Apagado | Sin coste en FPS; efecto sin mirar |
+| Espejos sin filtrar con Ray Regeneration (`LARP_RR_MIRROR_RAW`) | Apagado | Sin probar en el juego |
+| Primer disparo (`LARP_PREWARM_SHOT`) y caché DXC (`LARP_TRIM_DXC`) | Apagado | Sin probar en el juego |
 | Uso de la gráfica en el contador | Con el contador | Probado |
 | Tope de FPS en pausa y mapa | Apagado | Sin probar |
 | Diagnóstico de cierres de la gráfica | Apagado | Cuesta un 8 % de FPS. Sin un cierre real que analizar |

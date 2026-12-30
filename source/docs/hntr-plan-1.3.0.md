@@ -1,6 +1,6 @@
 # HNTR 1.3.0: plan de rendimiento, calidad y lanzador
 
-Escrito el 29-12-2026 sobre `331b0df` (1.2.0). Nada de lo que sigue está hecho, salvo lo que se dice en [Ya hecho](#ya-hecho).
+Escrito el 29-12-2026 sobre `331b0df` (1.2.0). **Lo que pasó con cada punto está en [Resultado](#resultado).** El resto se deja como se escribió.
 
 **Marcas:** «comprobado» es que se ha abierto el código, el documento o la medida. «Sin medir» es que nadie lo ha medido en HNTR. Las cifras de otros proyectos son suyas y de su equipo.
 
@@ -15,6 +15,7 @@ Escrito el 29-12-2026 sobre `331b0df` (1.2.0). Nada de lo que sigue está hecho,
 - [9. Descartado](#9-descartado)
 - [10. Decisiones pendientes](#10-decisiones-pendientes)
 - [11. Fuentes](#11-fuentes)
+- [Resultado](#resultado)
 
 ## 1. Resumen
 
@@ -486,6 +487,40 @@ Se programa en este orden: fase 0 → fase 1 → 2.1 → 4.2 y 5.3 → 2.2 → l
 - **Microsoft:** [DXR 1.2 y tarjetas](https://devblogs.microsoft.com/directx/?p=12769).
 - **Charlas y guías:** [Metro Exodus](https://developer.download.nvidia.com/video/gputechconf/gtc/2019/presentation/s9985-exploring-ray-traced-future-in-metro-exodus.pdf), GTC 2019; [compactación](https://developer.nvidia.com/blog/tips-acceleration-structure-compaction), NVIDIA; [estructuras por partes](https://devblogs.microsoft.com/directx/clas-ptlas-preview/), Microsoft.
 - **Otros:** [rayos en RDNA 4](https://old.chipsandcheese.com/?p=35892), de Chips and Cheese; [Assassin's Creed Shadows](https://www.realtimerendering.com/advances/s2025/), SIGGRAPH 2025; [licencia de NRD](https://github.com/NVIDIA-RTX/NRD/blob/master/LICENSE.txt).
+
+## Resultado
+
+30-12-2026. «Probado» es en el juego, con `hntr-escenas`, en el equipo de siempre. Cifras en [mediciones](hntr-mediciones.md#hntr-130).
+
+| Punto | Qué pasó | En la 1.3.0 |
+|---|---|---|
+| 0.1–0.4 Medir mejor | Hecho. El reparto del procesador por fases no se llegó a medir | Sí |
+| 1.1 Estructura superior sin actualizar en sitio | Probado, 3+3: campo y centro suben de 3 a 5 FPS en el 1 % más lento. No se ha demostrado por qué ni que evite cierres | Sí, de fábrica |
+| 1.2 y 4.1 Luz indirecta estable | No cuesta FPS (una pasada). El parpadeo no se llegó a mirar | Apagada, solo `LARP_GI_STEADY` |
+| 1.3 a 1.8 Los demás interruptores | Probados, una pasada cada uno: sin mejora | Siguen apagados |
+| 2.1 Tráfico y peatones | Probado: al 50 %, 1 FPS más conduciendo; al 75 % se confunde con la variación | Ajustes, 100 % de fábrica. Sin probar misiones |
+| 2.2 Simulación menos frecuente | Programada y probada, una pasada: sin mejora | No |
+| 2.3 Búferes y contadores | Dependían del reparto del procesador, sin medir | No |
+| 3.1 Lecturas por la cola de copia | La copia cuesta de 0,08 a 0,13 ms: por debajo del mínimo de 0,2 | No |
+| 3.2 Reparto de rayos en paralelo | No está entre los pases que pesan | No |
+| 3.3 Shaders a mano y una muestra de luz | Probados: sin mejora. Un tercero quitaba el sol | No |
+| 3.4 R1 | Hay de 1.000 a 7.500 objetos, no 100.000 | No |
+| 3.4 R2 | No se hizo: obliga a preparar los shaders otra vez | No |
+| 3.4 R3 | Programado y probado: solo se salta del 1 al 3 % de las actualizaciones | No |
+| 3.4 R4 y R5 | Sin datos que los justifiquen | No |
+| 4.2 Espejo de Ray Regeneration | Programado; pasa su prueba en la gráfica. Sin mirar en el juego | Apagado, solo `LARP_RR_MIRROR_RAW` |
+| 4.3 Niebla y humo | Probado: quita el rayado y no se nota en los FPS (una pasada) | Ajuste «Niebla limpia», apagado; «PC Calidad» lo enciende |
+| 4.4 Reflejos del agua | Programado. En el juego no llegó a encenderse: no encuentra la exposición | No |
+| 4.5 Entradas de FSR | Sin hacer | — |
+| 5.1 Primer disparo | Programado, sin probar | Apagado, solo `LARP_PREWARM_SHOT` |
+| 5.2 Caché del controlador | Programado, sin probar | Apagado, solo `LARP_TRIM_DXC` |
+| 5.3 Registro de cierres | Hecho | Sí |
+| 5.4 Precarga con pausa | Sin medir | No |
+| 6 Lanzador | Vidrio, restablecer todo, copia diaria y aviso del antivirus | Sí |
+| 6 bis Prueba de rendimiento | Hecha: siete escenas con multitudes y explosiones | Sí |
+| Sin estar en el plan: «PC Calidad» | Preajuste pedido el 30-12-2026 | Sí |
+
+El objetivo de 35 FPS en el 1 % más lento **no se cumple conduciendo** (unos 28); sí en campo, costa y centro.
 
 ## Ya hecho
 

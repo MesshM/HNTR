@@ -53,8 +53,8 @@ textos! {
     "graphics.screen_res_textures" => "Texturas para tu resolución", "Detalle", "Carga las texturas para la resolución de tu pantalla y no para la interna del escalado. Casi no cuesta FPS; en las pruebas a 1440p no se vio diferencia.";
     "graphics.aniso_16" => "Suelos y paredes nítidos", "16×", "Las texturas se mantienen claras también vistas de lado.";
     "graphics.view_distance" => "Distancia de dibujado", "Horizonte", "Retrasa el cambio a modelos simples. Más distancia: menos saltos a la vista y más carga para el equipo.";
-    "graphics.traffic_density" => "Tráfico", "Vehículos", "Si lo bajas, habrá menos coches circulando y aparcados en la calle. El 100 % mantiene el tráfico original.";
-    "graphics.crowd_density" => "Peatones", "Personas", "Si lo bajas, habrá menos gente en la calle. El 100 % mantiene la cantidad original de peatones.";
+    "graphics.traffic_density" => "Tráfico", "Vehículos", "Si lo bajas, habrá menos coches circulando y aparcados en la calle. El 100 % mantiene el tráfico original.", "Medido conduciendo, con tráfico y peatones al 50 %: 1 FPS real más. Al 75 % apenas se nota.";
+    "graphics.crowd_density" => "Peatones", "Personas", "Si lo bajas, habrá menos gente en la calle. El 100 % mantiene la cantidad original de peatones.", "Medido junto con el tráfico: los dos al 50 % dan 1 FPS real más conduciendo.";
     "graphics.tree_distance" => "Distancia de árboles", "Vegetación", "Los árboles mantienen su modelo detallado hasta más lejos. Casi no cuesta FPS; en las pruebas no se vio diferencia.";
     "graphics.tree_tessellation" => "Relieve de árboles", "Detalle", "Troncos y ramas con más volumen.";
     "graphics.directional_shadow_quality" => "Sombras del sol", "Calidad", "Más definición en las sombras al aire libre.";
