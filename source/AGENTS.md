@@ -70,7 +70,7 @@ cargo check --locked --workspace --all-targets
 
 **Cómo:** con [`scripts/medir-virage.ps1`](scripts/medir-virage.ps1) (PowerShell 7). Necesita HNTR instalado con la caché preparada, y que el usuario sea administrador o del grupo «Usuarios del registro de rendimiento» para contar los FPS mostrados.
 
-Preparación, una vez: copia [`scripts/hntr-corta.toml`](scripts/hntr-corta.toml) a una carpeta de fuera del repositorio y, a su lado, en `zones`, las tres zonas que nombra (de `tracks\zones` de VIrage). Después, desde `source` y con HNTR cerrado:
+Preparación, una vez: copia [`scripts/hntr-corta.toml`](scripts/hntr-corta.toml) a una carpeta de fuera del repositorio y, a su lado, en `zones`, las tres zonas que nombra (de `tracks\zones` de VIrage). Para el recorrido completo por escenas, crea los archivos con [`scripts/crear-recorridos.ps1`](scripts/crear-recorridos.ps1) ([qué cubre](docs/hntr-plan-1.3.0.md#el-recorrido-principal-hntr-escenas)). Después, desde `source` y con HNTR cerrado:
 
 ```powershell
 $corta = 'D:\bench\hntr-corta.toml'
@@ -92,4 +92,4 @@ Reglas:
 - El guion da por no válida una pasada incompleta, con carga ajena, sin foco, con entrada del usuario o con opciones distintas de las pedidas, y la repite una vez. No uses las no válidas.
 - Moviendo solo la cámara no se mide conducir, menús ni combate.
 
-**Cómo anotar:** fecha, commit, controlador, ajustes, variables, recorrido, número de pasadas, y media y 1 % más lento por zona. Marca lo provisional. Las tablas publicadas están en el [README](../README.md#rendimiento); las carpetas de las pasadas no se suben.
+**Cómo anotar:** fecha, commit, controlador, ajustes, variables, recorrido, número de pasadas, y media y 1 % más lento por zona. Marca lo provisional. Las tablas publicadas están en [mediciones](docs/hntr-mediciones.md), con un resumen en el [README](../README.md#rendimiento); las carpetas de las pasadas no se suben.
