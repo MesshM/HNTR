@@ -149,8 +149,19 @@ struct Report {
     error: Option<&'static str>,
 }
 
-fn atomic(path: &Path, value: &Value) -> io::Result<()> {
-    lmb_config::write_atomic_bytes(path, &serde_json::to_vec(value)?)
+/// Whoever reads the old file keeps it from being replaced for a moment.
+fn atomic(path: &Path, value: &Value, tries: u32) -> io::Result<()> {
+    let bytes = serde_json::to_vec(value)?;
+    let mut left = tries;
+    loop {
+        match lmb_config::write_atomic_bytes(path, &bytes) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied && left > 1 => {
+                left -= 1;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            done => return done,
+        }
+    }
 }
 
 /// Longest wait for the first scene when nobody attends.
@@ -194,11 +205,17 @@ impl Report {
         };
         let index = self.index.map_or(0, |i| i + 1);
         let name = self.index.map_or("", |i| self.scenes[i].0.as_str());
-        atomic(
+        let written = atomic(
             &self.dir.join("estado.json"),
             &json!({"fase":phase,"escena":index,
             "escenas":self.scenes.len(),"nombre":name,"avance":self.progress,"error":self.error}),
-        )
+            if done { 100 } else { 3 },
+        );
+        match written {
+            // The next second says it again: a reader in the way must not end the measurement.
+            Err(error) if !done && error.kind() == io::ErrorKind::PermissionDenied => Ok(()),
+            result => result,
+        }
     }
 
     fn event(&mut self, event: Event) -> io::Result<bool> {
@@ -275,7 +292,7 @@ impl Report {
             "valida":self.error.is_none(),"motivo":self.error,"inicio":self.utc,
             "duracion_s":self.start.elapsed().as_secs_f64(),"equipo":equipment,"ajustes":settings,
             "total":total.stats("Total"),"escenas":scenes});
-        atomic(&self.dir.join("resultado.json"), &value)?;
+        atomic(&self.dir.join("resultado.json"), &value, 100)?;
         self.status(true)
     }
 
@@ -453,10 +470,12 @@ mod tests {
         r.event(Event::Scene(0, true)).unwrap();
         r.event(Event::LostFocus).unwrap();
         assert!(r.error.unwrap().contains("foco"));
+        // Kept from replacing it, the measurement goes on and the reader has the whole old one.
         assert_eq!(
             serde_json::from_reader::<_, Value>(old).unwrap()["fase"],
             "cargando"
         );
+        r.status(false).unwrap();
         assert_eq!(read(&r, "estado.json")["fase"], "escena");
         assert_eq!(fs::read_dir(&r.dir).unwrap().count(), 2);
         clean(r);
