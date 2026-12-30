@@ -63,6 +63,7 @@ textos! {
     "graphics.hair_tile_shadows" => "Sombras del pelo", "Personajes", "El pelo se oscurece a sí mismo y gana volumen.";
     "graphics.water_quality" => "Agua", "Calidad", "Olas y superficie más ricas.";
     "graphics.volumetrics_quality" => "Niebla y haces de luz", "Ambiente", "Niebla, humo y rayos de sol más definidos.";
+    "graphics.fog_smooth" => "Niebla limpia", "Ambiente", "Quita el rayado que dejan la niebla y el humo delante de los árboles y otros detalles.", "Medido: no cambia los FPS.";
     "graphics.motion_blur" => "Desenfoque al moverte", "Cine", "Difumina los giros rápidos. Apágalo para ver nítido.";
     "graphics.motion_blur_scale" => "Fuerza del desenfoque", "Cine", "Cuánto se alarga la estela del desenfoque. 1 es lo del juego.";
     "graphics.motion_blur_limit" => "Estela máxima", "Cine", "La estela más larga que se llega a dibujar. 16 es lo del juego.";

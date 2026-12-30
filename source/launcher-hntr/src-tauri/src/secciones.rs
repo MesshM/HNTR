@@ -11,7 +11,7 @@ pub static SECCIONES: &[(&str, &str, &[&str])] = &[
     ("graficos", "Población", &["graphics.traffic_density", "graphics.crowd_density"]),
     ("graficos", "Distancia y detalle", &["graphics.view_distance", "graphics.tree_distance", "graphics.tree_tessellation", "graphics.texture_detail", "graphics.texture_bias", "graphics.screen_res_textures", "graphics.aniso_16"]),
     ("graficos", "Sombras", &["graphics.directional_shadow_quality", "graphics.local_shadow_quality", "graphics.soft_shadows", "graphics.hair_tile_shadows"]),
-    ("graficos", "Agua y ambiente", &["graphics.water_quality", "graphics.volumetrics_quality", "graphics.heatwave"]),
+    ("graficos", "Agua y ambiente", &["graphics.water_quality", "graphics.volumetrics_quality", "graphics.fog_smooth", "graphics.heatwave"]),
     ("graficos", "Efectos de cine", &["graphics.motion_blur", "graphics.motion_blur_scale", "graphics.motion_blur_limit", "graphics.depth_of_field", "graphics.vignette", "graphics.aim_vignette"]),
     ("graficos", "Imagen del juego", &["graphics.taa", "graphics.scaling_mode"]),
     ("escalado", "Escalado", &["graphics.upscaler", "graphics.upscaler_mode", "graphics.sharpening"]),

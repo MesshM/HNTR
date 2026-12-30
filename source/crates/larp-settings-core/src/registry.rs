@@ -311,6 +311,7 @@ registry! {
         CompileSpeed, "graphics", "compile_speed", "Compile threads", Live, UserPersonal, choices!("auto", "max", "high", "low"), "auto", Backend::LauncherOnly;
         VramLimit, "graphics", "vram_limit", "VRAM cap", Live, Quality, choices!("off", "50", "55", "60", "65", "70", "75", "80", "85", "90", "95"), "off", Engine("LARP_CARD_BUDGET_PERCENT");
         RayRegeneration, "graphics", "ray_regeneration", "AMD FSR Ray Regeneration", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_RAY_REGENERATION");
+        FogSmooth, "graphics", "fog_smooth", "Smooth fog", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_FOG_SMOOTH");
         MenuFpsLimit, "display", "menu_fps_limit", "Pause menu and map FPS", Restart, UserPersonal, int(0, 240, 1, "fps"), "0", Engine("LARP_MENU_FPS");
         GpuCrashDetails, "diag", "gpu_crash_details", "Graphics crash details", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_D3D12_DRED");
         SafeMode, "diag", "safe_mode", "Stable mode", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_SAFE_MODE");

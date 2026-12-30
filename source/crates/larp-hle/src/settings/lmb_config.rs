@@ -2159,6 +2159,9 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     if doc.get_bool("graphics", "ray_regeneration").unwrap_or(false) {
         push("LARP_RAY_REGENERATION", "1".to_owned());
     }
+    if doc.get_bool("graphics", "fog_smooth").unwrap_or(false) {
+        push("LARP_FOG_SMOOTH", "1".to_owned());
+    }
     if doc.get_bool("diag", "gpu_crash_details").unwrap_or(false) {
         push("LARP_D3D12_DRED", "1".to_owned());
     }
@@ -2752,6 +2755,16 @@ vignette = true
         }
         let plan = build_startup_plan(&LmbDocument::parse(""), false);
         assert!(plan.menu_vars.iter().all(|(k, _)| *k != "LARP_WATER_DISTURBER_ORDER"));
+    }
+
+    #[test]
+    fn startup_plan_smooths_the_fog_only_when_it_is_saved_on() {
+        let asked = |text: &str| {
+            let plan = build_startup_plan(&LmbDocument::from_file_text(text), false);
+            plan.menu_vars.iter().any(|(key, value)| *key == "LARP_FOG_SMOOTH" && value == "1")
+        };
+        assert!(asked("[graphics]\nfog_smooth = true\n"));
+        assert!(!asked("") && !asked("[graphics]\nfog_smooth = false\n"));
     }
 
     #[test]
