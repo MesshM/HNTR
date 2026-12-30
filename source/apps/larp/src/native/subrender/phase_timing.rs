@@ -167,6 +167,7 @@ pub(crate) fn init(title_base: usize, title_size: usize) -> bool {
                     break;
                 }
                 folder.fold(timing);
+                folder.log_heaviest(timing);
             }
         })
     {
@@ -309,6 +310,32 @@ impl Folder {
         let last_loss = timing.last_dropped_wave.load(Acquire).min(through);
         self.fold_samples(last_loss);
         self.through = through;
+    }
+
+    /// The phases with the most time so far, for runs that never get to the
+    /// report at the exit. The sums only grow: subtract two lines for a stretch.
+    fn log_heaviest(&self, timing: &Timing) {
+        let mut rows: Vec<_> = self.phases.iter().collect();
+        rows.sort_unstable_by_key(|(key, stats)| (std::cmp::Reverse(stats.duration.sum_ns), **key));
+        let line: Vec<String> = rows
+            .iter()
+            .take(24)
+            .map(|(key, stats)| {
+                let task = key.task_fn.wrapping_sub(timing.title_base);
+                format!(
+                    "{}@{task:x} {:.1} {} {}",
+                    key.phase_id,
+                    stats.duration.sum_ns as f64 / 1e6,
+                    stats.invocations,
+                    stats.last_finisher
+                )
+            })
+            .collect();
+        tracing::info!(
+            waves = self.voted_waves,
+            "phase_timing: so far, as phase@task ms calls waves-ended: {}",
+            line.join("; ")
+        );
     }
 
     fn fold_samples(&mut self, last_loss: u64) {
