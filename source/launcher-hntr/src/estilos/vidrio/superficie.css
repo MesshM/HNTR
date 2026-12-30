@@ -1,0 +1,45 @@
+/* Paneles de vidrio y el brillo que sigue al ratón. El desenfoque va en una capa hija
+ * (::before), nunca en la superficie ni anidado. */
+.vidrio, .losa {
+  position: relative;
+  isolation: isolate;
+  border: 1px solid var(--panel-borde);
+  border-radius: 20px;
+  background: var(--panel);
+  box-shadow: 0 22px 48px -28px var(--sombra), inset 0 1px 0 var(--filo);
+}
+.vidrio::before, .listo::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  backdrop-filter: var(--blur);
+}
+/* El filo de luz del canto, más claro arriba a la izquierda. */
+.vidrio::after, .losa::after, .listo::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: linear-gradient(150deg, var(--filo), transparent 32%, transparent 72%, var(--filo));
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+}
+.grupo, .card, .flat-rows, .runtime-row, .preajuste, .home-facts > div { position: relative; isolation: isolate; }
+.brillo { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .25s; }
+.iluminado > .brillo { opacity: 1; }
+.brillo > i { position: absolute; top: -180px; left: -180px; width: 360px; height: 360px; border-radius: 50%; background: radial-gradient(closest-side, var(--luz), transparent); }
+
+/* Con el juego en marcha o la ventana oculta no se gasta gráfica en el vidrio. */
+:root[data-efectos="off"] :is(.vidrio, .losa, .listo)::before { backdrop-filter: none; }
+:root[data-efectos="off"] :is(.vidrio, .losa, .listo, .desp-lista, .hntr-dialogo, .notice, .globo) { background: var(--opaco); backdrop-filter: none; }
+:root[data-efectos="off"] .brillo { display: none; }
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .vidrio, .losa, .listo, .desp-lista, .hntr-dialogo, .notice, .globo { background: var(--opaco); backdrop-filter: none; }
+  :is(.vidrio, .losa, .listo)::before { backdrop-filter: none; }
+  .grupo, .card, .flat-rows, .preajuste, .runtime-row, .home-facts > div { background: var(--opaco); border-color: var(--borde-fuerte); }
+  .brillo { display: none; }
+}

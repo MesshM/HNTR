@@ -1,0 +1,30 @@
+/* Lo que flota sobre el contenido lleva su propio desenfoque: listas, ventanas, avisos y globos. */
+.desp-lista, .hntr-dialogo, .notice, .globo {
+  border: 1px solid var(--panel-borde);
+  background: var(--flotante);
+  color: var(--fg);
+  backdrop-filter: var(--blur);
+  box-shadow: 0 24px 60px -20px rgb(0 0 0 / .45), inset 0 1px 0 var(--filo);
+}
+.desp-lista { position: fixed; margin: 0; padding: 5px; overflow: auto; border-radius: 20px; }
+.desp-lista:popover-open { display: flex; flex-direction: column; gap: 2px; }
+.desp-opcion { flex: none; padding: 7px 13px; border: 1px solid transparent; border-radius: 999px; font-weight: 600; text-align: left; white-space: nowrap; }
+.desp-opcion:focus-visible { outline-offset: -2px; }
+
+.hntr-dialogo { max-width: 420px; margin: auto; padding: 22px; border-radius: 26px; }
+.hntr-dialogo::backdrop { background: rgb(20 8 28 / .45); }
+.hntr-dialogo .runtime-actions { justify-content: flex-end; margin-top: 18px; }
+
+.globo { position: fixed; margin: 0; inset: auto; max-width: 280px; padding: 6px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; pointer-events: none; }
+
+/* La isla de avisos. */
+.notices { position: fixed; top: 80px; left: 16px; right: 16px; z-index: 20; pointer-events: none; }
+.notice { display: flex; align-items: flex-start; gap: 10px; width: fit-content; max-width: min(560px, 100%); margin-left: auto; padding: 7px 8px 7px 7px; border-radius: 24px; pointer-events: auto; transform-origin: top right; }
+.notice-icono { display: grid; flex: none; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--chip); color: var(--chip-fg); }
+.notice-icono svg { width: 18px; height: 18px; }
+.notice-body { min-width: 0; padding-block: 5px; font-weight: 600; overflow-wrap: anywhere; }
+.notice.error { border-color: var(--danger); }
+.notice.error :is(.notice-icono, .notice-body) { color: var(--danger); }
+.notice-close { display: grid; flex: none; place-items: center; width: 30px; height: 30px; margin-top: 1px; border-radius: 50%; }
+.notice-close:hover { background: var(--chip); }
+.notice-close svg { width: 16px; height: 16px; }

@@ -37,6 +37,14 @@
   --sombra: rgb(53 20 74 / .35);
   --filo: rgb(255 255 255 / .9);
   --blur: blur(24px) saturate(150%);
+  --flotante: linear-gradient(135deg, rgb(255 255 255 / .86), rgb(255 255 255 / .74));
+  --neutro: linear-gradient(135deg, rgb(255 255 255 / .88), rgb(255 255 255 / .62) 50%, rgb(255 255 255 / .52));
+  --grupo: rgb(255 255 255 / .34);
+  --tinte: rgb(107 35 131 / .12);
+  --luz: rgb(255 255 255 / .55);
+  --sombra-color: rgb(92 29 114 / .75);
+  --barra: rgb(76 23 96 / .34);
+  --barra-viva: rgb(76 23 96 / .58);
 
   --sky-top: #b99ae0;
   --sky-mid: #f2a9c4;
@@ -54,10 +62,14 @@
 :root[data-theme="ember"] {
   color-scheme: dark;
   --bg: #2a0f45;
-  --fondo: radial-gradient(ellipse 80% 60% at 15% 10%, rgb(232 67 127 / .18), transparent 60%), linear-gradient(145deg, #2a0f45, #1f0a35);
+  --fondo:
+    radial-gradient(ellipse 70% 55% at 12% 8%, rgb(232 67 127 / .24), transparent 60%),
+    radial-gradient(ellipse 60% 55% at 90% 94%, rgb(255 145 80 / .26), transparent 58%),
+    radial-gradient(ellipse 55% 50% at 55% 45%, rgb(140 82 186 / .28), transparent 70%),
+    linear-gradient(145deg, #2a0f45, #1f0a35);
   --fg: #fff4e8;
   --fg-muted: #d9b6dd;
-  --fg-subtle: #b99bc4;
+  --fg-subtle: #cfb6da;
   --titulo: #fff4e8;
   --accent: #ffb64d;
   --accent-fg: #2a0f45;
@@ -65,23 +77,31 @@
   --ok: #6ee7b0;
   --warn: #ffdf7a;
   --danger: #ff9aa8;
-  --panel: #34154f;
-  --panel-borde: #57306f;
+  --panel: linear-gradient(135deg, rgb(84 40 116 / .62), rgb(48 18 76 / .5) 55%, rgb(72 30 100 / .58));
+  --panel-borde: rgb(255 255 255 / .17);
   --opaco: #34154f;
   --tarjeta: rgb(255 255 255 / .04);
-  --tarjeta-borde: #57306f;
-  --control: #431c5e;
-  --control-borde: #6d4487;
-  --capsula: linear-gradient(#5b2a7c, #522570);
-  --elegido: linear-gradient(#6a3290, #54256f);
-  --linea: #4a2663;
+  --tarjeta-borde: rgb(255 255 255 / .14);
+  --control: rgb(255 255 255 / .12);
+  --control-borde: rgb(255 255 255 / .2);
+  --capsula: linear-gradient(rgb(255 255 255 / .2), rgb(255 255 255 / .1));
+  --elegido: linear-gradient(rgb(255 182 77 / .16), rgb(255 182 77 / .03) 45%, rgb(255 165 51 / .12)), rgb(42 15 69 / .66);
+  --linea: rgb(255 255 255 / .11);
   --borde-fuerte: #8a5aa6;
   --apagado: #6d4487;
   --chip: rgb(255 182 77 / .16);
   --chip-fg: #ffd9a3;
   --sombra: rgb(0 0 0 / .5);
-  --filo: rgb(255 255 255 / .07);
-  --blur: none;
+  --filo: rgb(255 255 255 / .22);
+  --blur: blur(24px) saturate(150%);
+  --flotante: linear-gradient(135deg, rgb(74 34 104 / .88), rgb(48 18 76 / .84));
+  --neutro: linear-gradient(135deg, rgb(255 255 255 / .15), rgb(255 255 255 / .07));
+  --grupo: rgb(255 255 255 / .06);
+  --tinte: rgb(255 182 77 / .16);
+  --luz: rgb(255 255 255 / .13);
+  --sombra-color: rgb(255 165 51 / .55);
+  --barra: rgb(255 255 255 / .24);
+  --barra-viva: rgb(255 255 255 / .46);
 
   --sky-top: #5b2180;
   --sky-mid: #e8437f;
