@@ -1,0 +1,111 @@
+/* ----------------------------------------------------------------- botones */
+.btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 18px;
+  border-radius: 999px;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--neutro);
+  box-shadow: 0 0 0 1px var(--control-borde), inset 0 1px 1px var(--filo), 0 3px 10px -6px var(--sombra);
+}
+.btn svg { width: 16px; height: 16px; }
+/* El tinte al pasar el ratón es una capa que solo cambia de opacidad. */
+.btn::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: var(--tinte); opacity: 0; pointer-events: none; transition: opacity .2s; }
+.btn:hover:not(:disabled)::after { opacity: 1; }
+.btn:active:not(:disabled) { transform: scale(.955); }
+.btn:disabled { opacity: .55; }
+.btn.primary { background: var(--principal); color: var(--accent-fg); box-shadow: 0 10px 22px -10px var(--sombra-color), inset 0 1px 1px rgb(255 255 255 / .5), inset 0 -1px 1px rgb(0 0 0 / .18); }
+.btn.primary::after { background: linear-gradient(rgb(255 255 255 / .16), rgb(255 255 255 / .04)); }
+.btn.ghost { background: none; box-shadow: none; }
+.btn.sm { padding: 5px 12px; font-size: 13px; }
+.btn.icon-only { padding: 6px; }
+.btn-launch { min-width: 170px; padding: 11px 36px; font-size: 16px; font-weight: 700; }
+.btn[aria-busy="true"] > * { visibility: hidden; }
+.btn[aria-busy="true"] { color: transparent; }
+.btn[aria-busy="true"]::before { content: ""; position: absolute; top: calc(50% - 8px); left: calc(50% - 8px); width: 16px; height: 16px; border: 2px solid var(--fg); border-right-color: transparent; border-radius: 50%; animation: gira .7s linear infinite; }
+.btn.primary[aria-busy="true"]::before { border-color: var(--accent-fg); border-right-color: transparent; }
+
+/* ------------------------------------------------------------------ campos */
+.input, .desp {
+  width: 100%;
+  padding: 7px 14px;
+  border: 1px solid var(--control-borde);
+  border-radius: 999px;
+  background: var(--neutro);
+  box-shadow: inset 0 1px 1px var(--filo);
+}
+.input::placeholder { color: var(--fg-subtle); }
+.input:focus { background: var(--control); }
+
+.buscador { position: relative; transform: scale(.96); transition: transform .35s var(--resorte); }
+.buscador:focus-within { transform: none; }
+.buscador .input { padding: 9px 34px; }
+.buscador .input:placeholder-shown { padding-right: 10px; }
+.buscador .input::-webkit-search-cancel-button { display: none; }
+.buscador > svg { position: absolute; top: 50%; left: 13px; z-index: 1; width: 15px; height: 15px; transform: translateY(-50%); pointer-events: none; }
+.buscar-borrar { position: absolute; top: calc(50% - 11px); right: 7px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--chip); transition: transform .2s var(--resorte), opacity .2s; }
+.buscar-borrar svg { width: 12px; height: 12px; }
+.buscador .input:placeholder-shown ~ .buscar-borrar { visibility: hidden; opacity: 0; transform: scale(.5); }
+
+.select-wrap { position: relative; width: 210px; }
+.select-wrap > select { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+.desp { display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; }
+.desp > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.desp svg { width: 14px; height: 14px; transition: transform .25s var(--resorte); }
+.desp[aria-expanded="true"] svg { transform: rotate(180deg); }
+.desp:hover:not(:disabled) { border-color: var(--borde-fuerte); }
+.desp:disabled { opacity: .55; }
+
+/* ---------------------------------------- la perilla de vidrio, compartida */
+.perilla-vidrio, .perilla-blanca { position: absolute; inset: 0; border-radius: 999px; transition: opacity .2s ease-out; }
+.perilla-vidrio {
+  opacity: 0;
+  background: linear-gradient(rgb(255 255 255 / .34), rgb(255 255 255 / .06) 45%, rgb(255 255 255 / .28));
+  box-shadow: inset 0 1.25px 1px rgb(0 0 0 / .26), inset 0 -1.5px 1px rgb(255 255 255 / .8), inset 0 0 0 .75px rgb(255 255 255 / .55), 0 4px 10px -2px rgb(0 0 0 / .25);
+}
+.perilla-blanca { background: #fff; box-shadow: 0 3px 9px rgb(0 0 0 / .18), 0 1px 2px rgb(0 0 0 / .14); }
+[data-vivo] .perilla-vidrio { opacity: 1; }
+[data-vivo] .perilla-blanca { opacity: 0; }
+
+/* ------------------------------------------------------------- interruptor */
+.switch { position: relative; display: inline-flex; --p: 0; touch-action: pan-y; }
+.switch:has(input:checked) { --p: 1; }
+.switch input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.switch input:disabled { cursor: default; }
+.switch-track { position: relative; width: 56px; height: 28px; border-radius: 999px; background: var(--apagado); box-shadow: inset 0 1px 3px rgb(0 0 0 / .25); pointer-events: none; }
+.switch-on { position: absolute; inset: 0; border-radius: inherit; background: var(--accent); opacity: var(--p); transition: opacity .25s; }
+.switch-perilla { position: absolute; top: 2px; left: 2px; width: 32px; height: 24px; transform: translateX(calc(var(--p) * 20px)); transition: transform .38s var(--resorte); }
+.switch[data-vivo] .switch-perilla { transform: translateX(calc(var(--p) * 20px)) scale(1.42); }
+.switch[data-arrastre] .switch-perilla { transition-duration: .06s; }
+.switch input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+.switch input:disabled + .switch-track { opacity: .5; }
+
+/* ------------------------------------------------------- control deslizante */
+.slider-control { display: flex; align-items: center; gap: 10px; }
+.slider-readout { min-width: 72px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.vd { position: relative; display: block; width: 170px; height: 28px; container-type: inline-size; --e: 0; --fuera: 0px; }
+.vd .slider-input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0; appearance: none; opacity: 0; cursor: pointer; }
+.vd .slider-input::-webkit-slider-thumb { width: 37px; height: 24px; appearance: none; }
+.vd .slider-input:disabled { cursor: default; }
+.vd-pinta { position: absolute; inset: 0; pointer-events: none; }
+.vd-pista { position: absolute; top: 11px; right: 0; left: 0; height: 6px; overflow: hidden; border-radius: 999px; background: var(--apagado); }
+.vd-llena { position: absolute; inset: 0; background: var(--accent); transform: translateX(calc((var(--p) - 1) * 100%)); }
+.vd-carril { position: absolute; top: 2px; left: 0; width: 37px; height: 24px; transform: translateX(calc(var(--p) * (100cqw - 37px) + var(--fuera))); }
+.vd-perilla { position: absolute; inset: 0; transition: transform .2s var(--resorte); }
+.vd[data-vivo] .vd-perilla { transform: scale(calc(1.4 + var(--e) * .2), calc(1.4 - var(--e) * .14)); }
+.slider-input:focus-visible ~ .vd-pinta .vd-perilla { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 999px; }
+.slider-input:disabled ~ .vd-pinta { opacity: .5; }
+
+/* ------------------------------------------------------- tarjetas elegibles */
+.preajustes { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 8px; }
+.preajuste { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; text-align: left; border: 1px solid var(--tarjeta-borde); border-radius: 18px; background: var(--tarjeta); box-shadow: inset 0 1px 0 var(--filo); transition: transform .3s var(--resorte); }
+.preajuste span { font-size: 12px; color: var(--fg-muted); }
+.preajuste:hover:not(:disabled) { border-color: var(--borde-fuerte); transform: translateY(-2px); }
+.preajuste:active:not(:disabled) { transform: scale(.97); }
+.preajuste[aria-pressed="true"] { border-color: var(--borde-fuerte); background: var(--elegido); box-shadow: 0 10px 20px -12px var(--sombra), inset 0 1px 0 var(--filo); }
+.preajuste[aria-pressed="true"] span { color: var(--fg); }
+.preajuste:disabled { opacity: .7; }

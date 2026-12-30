@@ -1,0 +1,23 @@
+/* La cápsula deslizante y los grupos que la llevan. */
+.con-capsula { position: relative; isolation: isolate; }
+.cap { position: absolute; top: 0; left: 0; opacity: 0; visibility: hidden; transform-origin: 0 0; pointer-events: none; }
+.cap-base { z-index: -1; background: var(--capsula); box-shadow: 0 1px 3px rgb(0 0 0 / .12), 0 6px 16px -7px var(--sombra); }
+/* Encima del texto: la refracción (solo en el canto) y el filo de luz. */
+.cap-lente { z-index: 1; box-shadow: inset 0 1px 0 var(--filo), inset 0 -1px 0 var(--filo), inset 0 0 6px var(--luz); }
+:root[data-lente="on"] .cap-lente { backdrop-filter: var(--lente) saturate(1.3); }
+:root:not([data-lente="on"]) .cap-lente { mask-image: none !important; box-shadow: inset 0 1px 0 var(--filo); }
+.cap-filtro { position: absolute; width: 0; height: 0; overflow: hidden; }
+
+/* Lo elegido es vidrio de color; la cápsula marca lo que se señala. */
+.nav, .segmented { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--grupo); box-shadow: inset 0 0 0 1px var(--control-borde), inset 0 1px 1px var(--filo); }
+.nv, .seg-btn, .seccion-btn { border: 1px solid transparent; border-radius: 999px; font-weight: 600; white-space: nowrap; }
+.nv { padding: 6px 15px; }
+.seg-btn { padding: 5px 15px; }
+.seccion-btn { flex: none; padding: 7px 13px; text-align: left; }
+.nv[aria-selected="true"], .seg-btn[aria-checked="true"], .seccion-btn[aria-selected="true"], .desp-opcion[aria-selected="true"] {
+  color: var(--accent);
+  border-color: var(--filo);
+  background: var(--elegido);
+  box-shadow: 0 6px 14px -8px var(--sombra), inset 0 1px 0 var(--filo);
+}
+@media (max-height: 640px) { .seccion-btn { padding-block: 5px; } }
