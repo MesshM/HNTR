@@ -55,8 +55,11 @@ function Compilar($Carpeta, $Salida, [string[]]$Extra, $Flags, $Tipo = 'release'
         $f = @($Flags -split ' ' | Where-Object { $_ }) + "--remap-path-prefix=$env:USERPROFILE=~" + "--remap-path-prefix=$build=build" + "--remap-path-prefix=$fuente=hntr" + "--remap-path-prefix=$cargoHome=cargo" + '-Clink-arg=/PDBALTPATH:%_PDB%'
         $Extra += '--config', "target.x86_64-pc-windows-msvc.rustflags=[$(($f | ForEach-Object { "'$_'" }) -join ',')]"
     }
+    # Con clang-cl a la vista, larp-hle cambia de descodificador de audio. LLVM es solo para el motor Vulkan.
+    $ruta = $env:PATH
+    $env:PATH = ($ruta -split ';' | Where-Object { $_ -and -not (Test-Path -LiteralPath (Join-Path $_ 'clang-cl.exe') -ErrorAction SilentlyContinue) }) -join ';'
     Push-Location $Carpeta
-    try { cargo build --profile $Tipo --locked -j $Hilos @Extra } finally { Pop-Location; $env:RUSTFLAGS = $null; $env:CARGO_TARGET_DIR = $null }
+    try { cargo build --profile $Tipo --locked -j $Hilos @Extra } finally { Pop-Location; $env:PATH = $ruta; $env:RUSTFLAGS = $null; $env:CARGO_TARGET_DIR = $null }
 }
 
 # libdeflate de NVIDIA, en la versión que usa DirectStorage 1.3.
