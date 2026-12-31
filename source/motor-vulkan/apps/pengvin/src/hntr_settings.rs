@@ -5,7 +5,7 @@
 //! The rules for which rows and choices there are follow `gui/view.rs` and `gui/mod.rs`, which are left out of this
 //! build with the rest of the launcher. The words are WingVIn's Spanish, and `hntr_es.po` for what that lacks.
 //!
-//! Left out: neural rendering (its model is NVIDIA's), folders, and the key bindings, which the pause menu edits.
+//! Left out: WingVIn's start screen (HNTR never shows it), neural rendering (its model is NVIDIA's), folders, and the key bindings, which the pause menu edits.
 
 use std::collections::HashMap;
 use std::process::ExitCode;
@@ -125,6 +125,8 @@ fn has_place(resolved: &Resolved, key: &str) -> bool {
     let fsr_motion_on = display.fsr_motion_available() && display.fsr_motion != FsrMotion::Off;
     let fsr_paces = display.fsr_paced || fsr_motion_on || mfg;
     match key {
+        // HNTR opens the title and always leaves WingVIn's start screen out.
+        "title.splash" => false,
         "game" | "input.key_binds" | "input.mouse_tune" | "title.docked_power" => false,
         key if key.starts_with("paths.") || key.starts_with("display.neural_") => false,
         "display.fsr4_model" => display.upscaler == Upscaler::Fsr4,

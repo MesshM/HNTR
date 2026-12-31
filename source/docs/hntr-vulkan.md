@@ -35,7 +35,7 @@ Con Vulkan elegido, **Ajustes** enseña los del propio motor, en sus grupos: esc
 
 - Se guardan en `vulkan\config.toml`, el mismo archivo que usa su menú de pausa. Lo que cambies en un sitio se ve en el otro.
 - La primera vez empiezan con tu resolución, modo de ventana, HDR, sincronía vertical, escalado, generación y arreglo de la lluvia de DirectX 12. La calidad gráfica no se copia: elige un preajuste o cambia cada opción. Después cada motor lleva los suyos.
-- No salen DLSS (es de NVIDIA), el filtro neuronal (usa un modelo de NVIDIA), las carpetas ni el reparto de teclas, que se cambia en el menú de pausa.
+- No salen la pantalla de inicio de WingVIn (HNTR abre el juego sin ella), DLSS (es de NVIDIA), el filtro neuronal (usa un modelo de NVIDIA), las carpetas ni el reparto de teclas, que se cambia en el menú de pausa.
 
 No le llegan los mods, los preajustes de HNTR, sus arreglos ni el modo estable. «Abrir en modo estable» abre DirectX 12.
 

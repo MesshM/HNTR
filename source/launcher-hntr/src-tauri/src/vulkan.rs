@@ -149,7 +149,7 @@ pub fn medir(root: &Path, dir: &Path, cancelar: &AtomicBool, equipo: serde_json:
     sembrar(root, &store::load_lmb(root)?)?;
     let ajustes = ajustes_de(&consultar(root, Vec::new())?);
     nuevo_registro(root);
-    let mut args = con_juego(&["run", "--json"], &juego);
+    let mut args = abrir_juego(&juego);
     // El juego sin mudo y con su interfaz, como en DirectX 12.
     args.extend(["--bench", "flight", "--set", "audio.mute=false", "--set", "display.hud=true"].map(OsString::from));
     let env = vec![("HNTR_BENCH_RESULT".to_owned(), dir.to_str().context("Ruta no válida")?.to_owned())];
@@ -219,6 +219,13 @@ fn orden(root: &Path, args: impl IntoIterator<Item = OsString>) -> ToolCommand {
         working_dir: dir,
         env: Vec::new(),
     }
+}
+
+/// Abre el juego sin la pantalla de inicio de WingVIn: quien lo abre es HNTR.
+fn abrir_juego(juego: &Path) -> Vec<OsString> {
+    let mut args = con_juego(&["run", "--json"], juego);
+    args.extend(["--set", "title.splash=false"].map(OsString::from));
+    args
 }
 
 fn con_juego(primeros: &[&str], juego: &Path) -> Vec<OsString> {
@@ -413,7 +420,7 @@ pub fn jugar(root: &Path) -> Result<i32> {
     // Lo mismo que deja DirectX 12, para que Inicio enseñe la carga sin saber qué motor es.
     let avance = root.join("logs/prewarm-progress.json");
     let _ = fs::remove_file(&avance);
-    let args = con_juego(&["run", "--json"], &juego);
+    let args = abrir_juego(&juego);
     ejecutar(root, args, &AtomicBool::new(false), &mut |aviso| {
         let datos = match aviso {
             Aviso::Shaders { hecho, total } => serde_json::json!({ "phase": "prewarm", "done": hecho, "total": total }),
@@ -523,6 +530,13 @@ mod tests {
         assert!(respuesta(r#"{"rows":[],"downloads":[]}"#).unwrap().is_ok());
         assert_eq!(respuesta(r#"{"error":"no"}"#).unwrap().unwrap_err(), "no");
         assert!(respuesta(r#"{"event":"note"}"#).is_none() && respuesta("texto").is_none());
+    }
+
+    #[test]
+    fn el_juego_se_abre_sin_la_pantalla_de_wingvin() {
+        let args = abrir_juego(Path::new("juego"));
+        assert!(args.windows(2).any(|a| a[0] == "--set" && a[1] == "title.splash=false"));
+        assert!(args[0] == "run" && args.iter().any(|a| a == "--game"));
     }
 
     #[test]
