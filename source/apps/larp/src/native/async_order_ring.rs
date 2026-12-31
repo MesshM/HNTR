@@ -137,13 +137,14 @@ unsafe fn cmpxchg16b(ptr: *mut u64, exp_lo: u64, exp_hi: u64, new_lo: u64, new_h
     let mut lo = exp_lo;
     let mut hi = exp_hi;
     // LLVM reserves `rbx`, so swap `new_lo` through `rbx` across the instruction just like retail.
+    // The registers are named: left to the compiler, `ptr` can land in `rbx` itself and be gone after the first swap.
     unsafe {
         std::arch::asm!(
-            "xchg {tmp}, rbx",
-            "lock cmpxchg16b xmmword ptr [{ptr}]",
-            "xchg {tmp}, rbx",
-            ptr = in(reg) ptr,
-            tmp = inout(reg) new_lo => _,
+            "xchg r9, rbx",
+            "lock cmpxchg16b xmmword ptr [r8]",
+            "xchg r9, rbx",
+            in("r8") ptr,
+            inout("r9") new_lo => _,
             in("rcx") new_hi,
             inout("rax") lo,
             inout("rdx") hi,
