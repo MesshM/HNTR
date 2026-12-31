@@ -100,6 +100,7 @@ fn retire(scheduler: &Scheduler, mut jobs: Vec<Job>) {
     }
     for job in &mut jobs {
         stats::finished(&job.request, Served::Bridged);
+        job.request.count_read();
         job.request.release_file();
     }
     let mut lanes = scheduler.lock();

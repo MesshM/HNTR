@@ -123,6 +123,68 @@ impl Binding {
     }
 }
 
+/// What the title reads of one archive, packs or not: said when the game closes.
+pub struct Tally {
+    name: String,
+    zlib: AtomicU64,
+    zlib_bytes: AtomicU64,
+    zlib_stored: AtomicU64,
+    plain: AtomicU64,
+    plain_bytes: AtomicU64,
+}
+
+impl Tally {
+    fn new(name: String) -> Self {
+        let zero = || AtomicU64::new(0);
+        Self { name, zlib: zero(), zlib_bytes: zero(), zlib_stored: zero(), plain: zero(), plain_bytes: zero() }
+    }
+
+    /// One piece delivered: `stored` bytes of the archive that are `raw` bytes in the title's memory.
+    pub fn add(&self, zlib: bool, stored: u32, raw: u32) {
+        if zlib {
+            self.zlib.fetch_add(1, Relaxed);
+            self.zlib_bytes.fetch_add(raw.into(), Relaxed);
+            self.zlib_stored.fetch_add(stored.into(), Relaxed);
+        } else {
+            self.plain.fetch_add(1, Relaxed);
+            self.plain_bytes.fetch_add(raw.into(), Relaxed);
+        }
+    }
+
+    fn line(&self) -> Option<(u64, String)> {
+        let [zlib, raw, stored, plain, plain_raw] =
+            [&self.zlib, &self.zlib_bytes, &self.zlib_stored, &self.plain, &self.plain_bytes].map(|a| a.load(Relaxed));
+        let mb = |bytes: u64| bytes as f64 / 1e6;
+        (zlib + plain != 0).then(|| {
+            let console = if self.name.contains("_bvh4") { " console_bvh=true" } else { "" };
+            let line = format!(
+                "rpf_reads: archive={} zlib_pieces={zlib} zlib_stored_mb={:.1} zlib_unpacked_mb={:.1} other_pieces={plain} other_mb={:.1}{console}",
+                self.name, mb(stored), mb(raw), mb(plain_raw)
+            );
+            (raw + plain_raw, line)
+        })
+    }
+}
+
+static TALLIES: Mutex<Vec<Arc<Tally>>> = Mutex::new(Vec::new());
+
+/// The counts of the `.rpf` at `archive`, one for each path.
+pub fn tally(archive: &Path) -> Option<Arc<Tally>> {
+    if !archive.extension().is_some_and(|e| e.eq_ignore_ascii_case("rpf")) {
+        return None;
+    }
+    // From the title's folder on: `pack/core_bvh4/core_bvh4.rpf`, not where it is installed.
+    let path = archive.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    let name = path.rsplit_once("/game/").map_or(path.as_str(), |(_, tail)| tail);
+    let mut all = TALLIES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(known) = all.iter().find(|t| t.name == name) {
+        return Some(known.clone());
+    }
+    let new = Arc::new(Tally::new(name.to_owned()));
+    all.push(new.clone());
+    Some(new)
+}
+
 fn dir() -> Option<&'static Path> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
@@ -135,6 +197,11 @@ fn dir() -> Option<&'static Path> {
 }
 
 pub fn summary() {
+    let mut read: Vec<_> = TALLIES.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(|t| t.line()).collect();
+    read.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, line) in read {
+        tracing::info!("{line}");
+    }
     if dir().is_some() {
         tracing::info!(
             "rpf_packs: hits={} misses={} unpacked_bytes={} stored_bytes={} damaged={}",
@@ -223,6 +290,28 @@ mod tests {
         for line in ["*b\"HNRPF001\"", "HEADER: usize = 64;", "ROW: usize = 16;", "SEGMENT: u64 = 1 << 30;"] {
             assert!(baker.contains(line), "{line}");
         }
+    }
+
+    #[test]
+    fn reads_are_counted_by_archive_and_the_console_structures_are_named() {
+        let at = |name: &str| PathBuf::from(format!(r"C:\Games\x\game\pack\{name}\{name}.rpf"));
+        let bvh = tally(&at("test_bvh4")).unwrap();
+        assert!(bvh.line().is_none(), "nothing read, nothing said");
+        bvh.add(true, 1_000_000, 14_000_000);
+        tally(&at("TEST_BVH4")).unwrap().add(false, 500_000, 500_000);
+        assert_eq!(
+            bvh.line().unwrap(),
+            (
+                14_500_000,
+                "rpf_reads: archive=pack/test_bvh4/test_bvh4.rpf zlib_pieces=1 zlib_stored_mb=1.0 zlib_unpacked_mb=14.0 \
+                 other_pieces=1 other_mb=0.5 console_bvh=true"
+                    .to_owned()
+            )
+        );
+        let other = tally(&at("test_levels")).unwrap();
+        other.add(true, 1, 2);
+        assert!(!other.line().unwrap().1.contains("console_bvh"));
+        assert!(tally(Path::new(r"C:\x\game\a.ttpf")).is_none());
     }
 
     fn header(rows: &[u8], index_at: u64) -> [u8; HEADER] {

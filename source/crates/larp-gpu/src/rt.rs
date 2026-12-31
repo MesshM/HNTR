@@ -122,6 +122,50 @@ pub fn rt_crash_flags() -> (bool, bool) {
 pub(crate) fn log_shutdown_stats() {
     ptlas::log_shutdown();
     async_blas::log_shutdown();
+    let sums = [&FRAMES, &C_DECODE_CALLS, &C_DECODE_TRIANGLES, &C_DECODE_BYTES, &C_DECODE_NS].map(|a| a.load(Ordering::Relaxed));
+    tracing::info!("{}", decode_line(driving_counts()[5], sums));
+}
+
+/// Presents of the title, counted where the present asks [`compacted_count`].
+static FRAMES: AtomicU64 = AtomicU64::new(0);
+/// The packed index buffers of the title converted for the host's builds since the start: the calls that recorded any,
+/// their triangles, the bytes written, and this side's time to record them (the card runs them; positions of the same
+/// call are in the time too).
+static C_DECODE_CALLS: AtomicU64 = AtomicU64::new(0);
+static C_DECODE_TRIANGLES: AtomicU64 = AtomicU64::new(0);
+static C_DECODE_BYTES: AtomicU64 = AtomicU64::new(0);
+static C_DECODE_NS: AtomicU64 = AtomicU64::new(0);
+
+/// The line of the conversions at the end: totals, and each frame's part.
+fn decode_line(lists: u64, [frames, calls, triangles, bytes, ns]: [u64; 5]) -> String {
+    let per = |n: u64| n as f64 / frames.max(1) as f64;
+    format!(
+        "rt_index_decode: frames={frames} lists={lists} calls={calls} triangles={triangles} written_mb={:.1} cpu_ms={:.1} \
+         per_frame: lists={:.2} triangles={:.0} written_kb={:.1} cpu_ms={:.4}",
+        bytes as f64 / 1e6,
+        ns as f64 / 1e6,
+        per(lists),
+        per(triangles),
+        per(bytes) / 1e3,
+        per(ns) / 1e6,
+    )
+}
+
+/// The triangles and bytes that [`decode_job_inputs`] is about to convert.
+#[inline(never)]
+fn decode_work(jobs: &[Job]) -> [u64; 2] {
+    jobs.iter()
+        .filter(|job| !job.top)
+        .flat_map(|job| &job.decodes)
+        .fold([0; 2], |[triangles, bytes], d| [triangles + u64::from(d.2), bytes + decoded_indices(d.2)])
+}
+
+#[inline(never)]
+fn note_decode(work: [u64; 2], began: std::time::Instant) {
+    C_DECODE_CALLS.fetch_add(1, Ordering::Relaxed);
+    C_DECODE_TRIANGLES.fetch_add(work[0], Ordering::Relaxed);
+    C_DECODE_BYTES.fetch_add(work[1], Ordering::Relaxed);
+    C_DECODE_NS.fetch_add(began.elapsed().as_nanos() as u64, Ordering::Relaxed);
 }
 
 /// The pool's size, `LARP_RT_POSITIONS_MB` (MiB, 1 to 4095: a pool offset is a dword),
@@ -1020,9 +1064,10 @@ static REPORTED: [AtomicU64; DRIVING.len()] = [const { AtomicU64::new(0) }; DRIV
 static REPORTING: Mutex<()> = Mutex::new(());
 
 /// Lock-free cumulative RT compaction count for per-present flight-recorder deltas
-/// (avoids acquiring `REPORTING` mutex on the present hot path).
+/// (avoids acquiring `REPORTING` mutex on the present hot path). Counts the present for [`decode_line`].
 #[inline]
 pub(crate) fn compacted_count() -> u64 {
+    FRAMES.fetch_add(1, Ordering::Relaxed);
     C[DRIVING[3]].load(Ordering::Relaxed) + REPORTED[3].load(Ordering::Relaxed)
 }
 
@@ -6596,10 +6641,15 @@ fn record_jobs(
     let mut rt_ranges: Vec<(u64, u64)> = std::mem::take(&mut kept.rt_ranges);
     let mut instances_prepared = InstanceBatch::default();
     let mut cached_ib_resources: Vec<ID3D12Resource> = Vec::new();
+    let decode = decode_work(&jobs);
+    let decode_began = (decode[0] != 0).then(std::time::Instant::now);
     let pre_decode_ordered = decode_job_inputs(
         ready, l, &mut jobs, &mut pre_refused, &mut pre_evicted,
         &mut written_pooled, &mut cached_ib_resources, &mut passes,
     );
+    if let Some(began) = decode_began {
+        note_decode(decode, began);
+    }
     // Top levels: the instances with host addresses, and each instance's copy in the top
     // level's instance array. (Entries stay in job-index order for `next_indexed` below.)
     let mut table_upload = None;
@@ -11573,6 +11623,16 @@ mod live_parts_tests {
         assert!(off1 >= 100 * 8);
         assert_eq!(tot1 % 256, 0);
         assert!(tot1 >= off1 + 50 * 4);
+    }
+
+    #[test]
+    fn the_line_of_index_conversions_gives_totals_and_each_frames_part() {
+        assert_eq!(
+            super::decode_line(400, [10, 20, 30_000, 5_000_000, 2_000_000]),
+            "rt_index_decode: frames=10 lists=400 calls=20 triangles=30000 written_mb=5.0 cpu_ms=2.0 \
+             per_frame: lists=40.00 triangles=3000 written_kb=500.0 cpu_ms=0.2000"
+        );
+        assert!(!super::decode_line(0, [0; 5]).contains("NaN"));
     }
 
     #[test]
