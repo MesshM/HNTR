@@ -34,7 +34,14 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     page_transitions::install(blake3_hex, base);
     model_check::install(blake3_hex, base);
     water_glass::install(blake3_hex, base);
-    script_rate::install(blake3_hex, base);
+    // Before script_rate, which stays out when the script fixes make the mission times follow the frame time: the two
+    // correct the same thing.
+    // SAFETY: by the contract.
+    if unsafe { crate::script_fixes::install(blake3_hex, base) } {
+        tracing::info!("guard: script frame rate left out (LARP_SCRIPT_RATE): the script fixes' mission times do it");
+    } else {
+        script_rate::install(blake3_hex, base);
+    }
 }
 
 /// Once a frame.

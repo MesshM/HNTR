@@ -120,6 +120,10 @@ Estas piezas vienen de [Suspect](https://github.com/DKSus17/Suspect) 3.0.1 (GPL-
 
 - **Geometría descomprimida antes de jugar** (`tools/larp-baker/src/rpf_bake.rs`, `crates/larp-gpu/src/rpf_packs.rs`): la idea de guardar las piezas zlib de los `.rpf` en LZ4 y servirlas por DirectStorage viene de EngineHook 3.3.0 (GPL-3.0-or-later), `crates/enginehook-adapter/src/dstorage/piece_store`. Conversor, formato y códec LZ4 son propios.
 
+## Arreglos de guiones
+
+- **Arreglos de misiones** (`apps/larp/src/native/script_fixes`, `LARP_SCRIPT_FIXES`): de EngineHook 3.3.0 (GPL-3.0-or-later), proyecto EngineHook, `crates/enginehook-adapter/src/script_fixes` (`mod.rs`, `rows.rs`, `time.rs`, `clock.rs`, `tests.rs`, `tests_time.rs`) y `crates/enginehook-adapter/sites/script-fix-rows.toml`, `script-time-rows.toml`, `script-fixes.toml` y `script-time.toml`. Su `NOTICE` y `docs/provenance.tsv` no citan otro origen para estos archivos. Solo van las correcciones que EngineHook trae encendidas; la instalación, las variables y las tablas en Rust son de HNTR.
+
 ## Prueba de rendimiento
 
 - **Arranque directo** (`apps/larp/src/bench_route/direct.rs` e `intro.rs`): los sitios, sus bytes, los guiones que no arrancan y cómo se termina la introducción vienen de `crates/asi/src/title/direct.rs`, `title.rs`, `boot.rs` y `startup.rs` de [VIrage](https://github.com/VIrage-bench/VIrage) 1.0.0, del equipo VIrage-bench y sus colaboradores (GPL-3.0-or-later).
