@@ -1198,11 +1198,12 @@ const AUDITED_ALIAS_PIPELINES: [&str; 27] = [
 
 /// The compute shader that starts the title's explosions: one store of 4 bytes for each of at most 512 elements, at a
 /// place it reads from the title's own record, which nothing in the shader bounds. Reading it does not prove that it
-/// stays out of the constants, so it is not one of [`AUDITED_ALIAS_PIPELINES`]: [`FireMode`] is to measure.
+/// stays out of the constants, so it is not one of [`AUDITED_ALIAS_PIPELINES`]: [`FireMode::Check`] looked instead at 31 uses
+/// of a run (31-12-2026), and none stored in a pool.
 const FIRE_PIPELINE: &str = "[compute e99d19aac5b0bcb4]";
 
-/// `LARP_AUDITED_FIRE=1` (off by default): [`FIRE_PIPELINE`] counts as audited, and its first use no longer retires the
-/// pools of constants until the game closes. `check`: the same, and [`fire`] looks at where each use stores.
+/// `LARP_AUDITED_FIRE` (on by default): [`FIRE_PIPELINE`] counts as audited, and its first use does not retire the pools
+/// of constants until the game closes. `0`: it does, as before 1.4.0. `check`: on, and [`fire`] looks at where each use stores.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FireMode {
     Off,
@@ -1215,7 +1216,7 @@ fn fire_mode() -> FireMode {
     *MODE.get_or_init(|| {
         let mode = parse_fire_mode(std::env::var("LARP_AUDITED_FIRE").ok().as_deref());
         if mode != FireMode::Off {
-            tracing::warn!(?mode, "cpu constants: the explosions' shader e99d19aac5b0bcb4 counts as audited, not proven (LARP_AUDITED_FIRE)");
+            tracing::info!(?mode, "cpu constants: the explosions' shader e99d19aac5b0bcb4 counts as audited (LARP_AUDITED_FIRE=0 turns it off)");
         }
         mode
     })
@@ -1223,9 +1224,9 @@ fn fire_mode() -> FireMode {
 
 fn parse_fire_mode(value: Option<&str>) -> FireMode {
     match value.map(str::trim) {
-        Some("1") => FireMode::Audited,
+        Some("0" | "off" | "false" | "no") => FireMode::Off,
         Some("check") => FireMode::Check,
-        _ => FireMode::Off,
+        _ => FireMode::Audited,
     }
 }
 
@@ -1862,14 +1863,14 @@ mod cpu_constant_store_tests {
     }
 
     #[test]
-    fn the_explosions_shader_keeps_the_pools_only_when_it_is_asked() {
+    fn the_explosions_shader_keeps_the_pools_unless_it_is_turned_off() {
         assert!(!AUDITED_ALIAS_PIPELINES.contains(&FIRE_PIPELINE));
         use FireMode::*;
-        for (value, mode) in [(None, Off), (Some("0"), Off), (Some(""), Off), (Some("yes"), Off), (Some(" 1 "), Audited), (Some("check"), Check)] {
+        for (value, mode) in [(None, Audited), (Some(" 0 "), Off), (Some("off"), Off), (Some(""), Audited), (Some("1"), Audited), (Some("check"), Check)] {
             assert_eq!(parse_fire_mode(value), mode, "{value:?}");
         }
-        let name = concat!(module_path!(), "::the_explosions_shader_keeps_the_pools_only_when_it_is_asked");
-        crate::cardmem::isolated_gpu_test_env(name, None, &[("LARP_AUDITED_FIRE", Some("1"))], || {
+        let name = concat!(module_path!(), "::the_explosions_shader_keeps_the_pools_unless_it_is_turned_off");
+        crate::cardmem::isolated_gpu_test_env(name, None, &[("LARP_AUDITED_FIRE", None)], || {
             test_cpu_constant_pools(BASE);
             for site in both_routes(StoreWriter { pipeline: FIRE_PIPELINE, can_store: true }) {
                 note_bounded_constant_store(site, BASE, 0x5000, true);
