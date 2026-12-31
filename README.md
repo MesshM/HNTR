@@ -16,7 +16,7 @@ Windows 11 · DirectX 12 · FSR · Trazado de rayos</p>
 
 HNTR ejecuta en Windows 11 un título de Xbox Series (GDK) del que ya tengas una copia. Nada de perfiles genéricos: está pensado, ajustado y medido en una Radeon RDNA 4.
 
-**43 FPS reales de media en ciudad, costa y casa, a 1440p con HDR**, en una RX 9060 XT. Son los que dibuja el motor, antes de generar cuadros. [Todas las medidas](#rendimiento).
+**Entre 38 y 49 FPS reales de media según la escena, a 1440p con HDR**, en una RX 9060 XT. Son los que dibuja el motor, antes de generar cuadros. [Todas las medidas](#rendimiento).
 
 > **No incluye ningún archivo del juego.** Tienes que aportar tu propia copia legal.
 
@@ -24,8 +24,10 @@ HNTR ejecuta en Windows 11 un título de Xbox Series (GDK) del que ya tengas una
 
 - **Hecho para AMD.** FSR para escalar, generación de cuadros ×2, Anti-Lag 2 y, si quieres experimentar, los reflejos con IA de Ray Regeneration.
 - **Trazado de rayos sin volverte loco.** Un solo ajuste con cuatro escalones: Rendimiento, Equilibrado, Calidad y Ultra.
+- **«PC Calidad» de un clic.** Casi todo en Ultra, ajustado para no bajar de unos 28 FPS reales conduciendo por la ciudad.
+- **Mide tu equipo.** Una prueba con multitudes, tormenta, persecución y explosiones que se lanza desde el propio lanzador.
 - **Todo preparado antes de jugar.** Convierte el juego una vez y deja listos los shaders y las texturas para tu gráfica.
-- **Cuida tu partida.** Copias y restauración desde el lanzador, protecciones contra cierres conocidos y un modo estable para cuando algo falla.
+- **Cuida tu partida.** Una copia automática por cada día de juego, restauración desde el lanzador, protecciones contra cierres conocidos y un modo estable para cuando algo falla.
 - **Un lanzador que se entiende.** Buscador, una explicación en cada opción y dos temas.
 - **Sin letra pequeña.** Cada opción que se ha medido dice lo que cuesta, y los fallos conocidos [están escritos](source/docs/hntr-problemas.md#defectos-conocidos).
 - **Una sola carpeta.** Ajustes, partidas, mods y registros juntos. Muévela entera cuando quieras.
@@ -73,18 +75,15 @@ Antes de adjuntar `crash.dmp` o un registro, revísalo: puede contener datos de 
 
 Radeon RX 9060 XT de 16 GB y Ryzen 7 5700X, a 2560×1440 con HDR, FSR Calidad y generación ×2. Son **FPS reales**, sin contar los generados.
 
-| Recorrido | FPS reales | 1 % más lento |
-| --- | --- | --- |
-| Ciudad, costa y casa | **43,2** | 34,0 |
-| Conducción rápida (150 y 220 km/h) | **38,5** | 27,5 |
+| Escena | FPS reales | 1 % más lento | Con «PC Calidad» |
+| --- | --- | --- | --- |
+| Costa | **49,1** | 42,8 | 45,9 / 40,1 |
+| Campo con niebla | **41,9** | 37,6 | 40,4 / 36,7 |
+| Centro de noche | **42,9** | 37,3 | 39,9 / 34,7 |
+| Interior | **43,4** | 32,6 | 43,3 / 33,3 |
+| Ciudad, conduciendo | **37,6** | 28,3 | 37,2 / 28,8 |
 
-| Trazado de rayos | FPS reales | 1 % más lento |
-| --- | --- | --- |
-| Equilibrado | 42,9 | 33,1 |
-| Calidad | 42,9 | 33,5 |
-| Ultra | 40,2 | 28,3 |
-
-Son recorridos automáticos con la cámara, hechos con la 1.2.0 compilada a medida para Zen 3. [El método, todas las tablas y lo que falta por probar](source/docs/hntr-mediciones.md).
+La base es el preajuste PS5 Pro con FSR Calidad y algún extra (seis pasadas); «PC Calidad», una pasada. Son recorridos automáticos con la cámara, con HNTR compilado a medida para Zen 3. [El método, todas las tablas y lo que falta por probar](source/docs/hntr-mediciones.md).
 
 ## Teclas
 

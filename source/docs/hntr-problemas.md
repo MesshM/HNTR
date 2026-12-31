@@ -19,13 +19,13 @@ Antes de compartir `crash.dmp` o un registro, revísalo: puede contener datos de
 
 ## Defectos conocidos
 
-- **Cierre de la gráfica sin causa conocida** (`0x887A0006`): ocurrió una vez con la 1.1.0, jugando. No se sabe si es de HNTR, del controlador o del equipo. Ver [problemas frecuentes](#problemas-frecuentes) para encender el diagnóstico.
+- **Cierre de la gráfica sin causa conocida** (`0x887A0006`): ocurrió una vez con la 1.1.0, jugando, y otra al medir la 1.3.0 con «PC Calidad», a los 42 segundos de abrir el juego. No depende de `LARP_PTLAS`, que ya estaba apagado. No se sabe si es de HNTR, del controlador o del equipo. Ver [problemas frecuentes](#problemas-frecuentes) para encender el diagnóstico.
 - **Sombras lejanas completas con rayos** (`rt_distant_full`, experimental, en F10): con el sol bajo dibujan bloques rectangulares de luz a lo lejos. Ningún escalón las enciende.
 - **Sombras del sol con rayos en `Medium` o más** (ajustes sueltos): desaparece la mancha de sol que entra por una ventana (visto en la 1.1.0). Los escalones de «Calidad del trazado de rayos» las dejan en `Low`.
 - **Objetos que aparecen de golpe mientras carga** tras un salto de posición: muros, árboles y hierba. No hay ajuste que lo corrija. No se ha visto conduciendo ni a pie, porque no se ha capturado así.
 - **Sombras de coches que desaparecen de un cuadro al siguiente** al acercarse a la cámara, visto con la cámara automática de VIrage (1.1.0). Causa sin comprobar.
 - **Ray Regeneration estropea un reflejo:** en un cristal que hace de espejo, de día, la ventana reflejada sale apagada, violeta y con bordes rotos. Se repite siempre. Cuesta además un 17 % de FPS reales (de 43,6 a 36,1).
-- **El 1 % más lento no llega a 35 FPS reales** en la ciudad (33) ni en los recorridos rápidos (28 a 29).
+- **El 1 % más lento no llega a 35 FPS reales** conduciendo por la ciudad (unos 28) ni en interiores (unos 33).
 - **Tirones a gran velocidad:** en el recorrido a 220 km/h el peor cuadro llegó a 59 ms, frente a 25 a 46 ms en el resto.
 - **`bindings.ini` no se aplica.**
 - **El contador pasó de simple a completo** dos veces sin intención aparente. Sin confirmar si fue una pulsación de F9.

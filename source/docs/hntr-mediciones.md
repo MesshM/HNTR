@@ -22,6 +22,38 @@ El equipo y los ajustes son los mismos en las medidas de la 1.1.0 y de la 1.2.0.
 
 ## Rendimiento
 
+### HNTR 1.3.0
+
+Medido el 30-12-2026 con VIrage 1.0.0 y el recorrido `hntr-escenas` ([qué tiene](hntr-plan-1.3.0.md#el-recorrido-principal-hntr-escenas)), con el motor previo al publicado: lo que se quitó después estaba apagado.
+
+**No se puede comparar con las tablas de la 1.2.0:** cambian el recorrido y los ajustes. Aquí la base es el preajuste PS5 Pro con FSR Calidad, texturas de pantalla, árboles ×2, sol con rayos `Medium` y más opciones en `High`; a 2560×1440 con HDR y generación ×2.
+
+FPS reales, media / 1 % más lento. Entre paréntesis, mínimo y máximo del 1 % más lento.
+
+| Configuración | Pasadas | Costa | Campo | Centro | Interior | Ciudad, conduciendo |
+|---|---|---|---|---|---|---|
+| **1.3.0** | 6 | 49,1 / 42,8 (42,2–43,4) | 41,9 / 37,6 (37,3–37,7) | 42,9 / 37,3 (36,6–37,9) | 43,4 / 32,6 (30,9–34,1) | 37,6 / 28,3 (26,7–29,1) |
+| Con la estructura de rayos de la 1.2.0 (`LARP_PTLAS=1`) | 3 | 48,9 / 42,8 (42,6–42,9) | 41,1 / 34,9 (34,7–35,0) | 42,0 / 32,4 (31,8–32,9) | 43,0 / 32,6 (31,9–33,0) | 37,6 / 28,4 (28,3–28,5) |
+| Tráfico y peatones al 75 % | 4 | 49,3 / 43,1 (42,7–43,5) | 42,1 / 37,8 (37,8–37,9) | 43,2 / 37,6 (36,6–38,3) | 43,6 / 33,4 (32,2–34,5) | 38,1 / 28,9 (28,5–29,4) |
+| Tráfico y peatones al 50 % | 3 | 49,5 / 43,0 (42,5–43,3) | 42,3 / 37,9 (37,7–38,2) | 44,1 / 38,1 (37,8–38,4) | 43,7 / 33,3 (31,3–34,8) | 38,7 / 29,4 (29,2–29,7) |
+| Preajuste «PC Calidad» | 1 | 45,9 / 40,1 | 40,4 / 36,7 | 39,9 / 34,7 | 43,3 / 33,3 | 37,2 / 28,8 |
+| Niebla limpia | 1 | 49,1 / 42,9 | 41,9 / 37,4 | 42,8 / 36,9 | 43,4 / 32,4 | 37,6 / 28,3 |
+
+- **La mejora está en los peores momentos del campo y del centro:** de 34,9 a 37,6 y de 32,4 a 37,3. En la ciudad no cambia nada.
+- **Una sola pasada** no demuestra diferencias de 1 o 2 FPS: las filas de «PC Calidad» y de la niebla son orientativas.
+- Tres de las pasadas de la base y del tráfico llevan nota: entre un 5,1 y un 6,8 % de procesador ajeno, cuando el límite de VIrage es 5.
+
+Prueba propia `hntr-completo`, con multitudes, tormenta, persecución y 14 explosiones. Una pasada de cada:
+
+| Configuración | Todo | Multitud a mediodía | Multitud de noche con lluvia | Persecución |
+|---|---|---|---|---|
+| Base | 37,5 / 26,1 | 38,7 / 32,8 | 40,7 / 27,1 | 35,0 / 25,5 |
+| «PC Calidad» | 36,7 / 27,0 | 37,1 / 31,3 | 39,4 / 27,7 | 34,5 / 26,3 |
+
+**Un cierre de la gráfica.** De los tres intentos con «PC Calidad» en esta prueba, uno se cerró a los 42 segundos (`0x887A0006`), otro terminó y el tercero no llegó a arrancar porque el juego estaba abierto. En el resto de pasadas del día no hubo ninguno. La causa no se conoce.
+
+**Sin probar:** los 34 minutos seguidos que sí se pasaron con la 1.2.0, jugar misiones con menos tráfico y el botón de la prueba de rendimiento con el juego de verdad.
+
 ### HNTR 1.2.0
 
 Medido el 29-12-2026 con VIrage. Los **FPS reales** son los cuadros que dibuja el motor del juego, sin los generados. Media de las pasadas y, entre paréntesis, mínimo y máximo.

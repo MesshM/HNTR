@@ -16,7 +16,7 @@ Windows 11 · DirectX 12 · FSR · Ray tracing</p>
 
 HNTR runs, on Windows 11, an Xbox Series (GDK) title you already own a copy of. No generic profiles: it is designed, tuned and measured on an RDNA 4 Radeon.
 
-**43 real FPS on average across city, coast and indoor scenes, at 1440p with HDR**, on an RX 9060 XT. Those are frames drawn by the engine, before frame generation. [See the numbers](#performance).
+**Between 38 and 49 real FPS on average depending on the scene, at 1440p with HDR**, on an RX 9060 XT. Those are frames drawn by the engine, before frame generation. [See the numbers](#performance).
 
 > **No game files are included.** You need your own legal copy.
 
@@ -24,8 +24,10 @@ HNTR runs, on Windows 11, an Xbox Series (GDK) title you already own a copy of. 
 
 - **Made for AMD.** FSR upscaling, ×2 frame generation, Anti-Lag 2 and, if you like to experiment, AI reflections with Ray Regeneration.
 - **Ray tracing without the headache.** One setting with four levels: Performance, Balanced, Quality and Ultra.
+- **One-click “PC Calidad” (PC Quality) preset.** Almost everything on Ultra, tuned to stay above roughly 28 real FPS while driving through the city.
+- **Benchmark your own PC.** Crowds, a storm, a chase and explosions, started from the launcher itself.
 - **Ready before you play.** It converts the game once and prepares shaders and textures for your GPU.
-- **Looks after your save.** Backup and restore from the launcher, protections against known crashes, and a stable mode for when something goes wrong.
+- **Looks after your save.** One automatic backup per day of play, restore from the launcher, protections against known crashes, and a stable mode for when something goes wrong.
 - **A launcher you can understand.** Search, an explanation for every option and two themes. The launcher is in Spanish for now.
 - **No small print.** Every option we have measured says what it costs, and known issues [are written down](source/docs/hntr-problemas.md#defectos-conocidos) (in Spanish).
 - **One folder.** Settings, saves, mods and logs together. Move it whenever you want.
@@ -73,18 +75,15 @@ Check `crash.dmp` and any log before attaching them: they may contain data from 
 
 16 GB Radeon RX 9060 XT and Ryzen 7 5700X, at 2560×1440 with HDR, FSR Quality and ×2 frame generation. These are **real FPS**, not counting generated frames.
 
-| Route | Real FPS | 1% low |
-| --- | --- | --- |
-| City, coast and house | **43.2** | 34.0 |
-| Fast driving (150 and 220 km/h) | **38.5** | 27.5 |
+| Scene | Real FPS | 1% low | With “PC Calidad” |
+| --- | --- | --- | --- |
+| Coast | **49.1** | 42.8 | 45.9 / 40.1 |
+| Foggy countryside | **41.9** | 37.6 | 40.4 / 36.7 |
+| Downtown at night | **42.9** | 37.3 | 39.9 / 34.7 |
+| Indoors | **43.4** | 32.6 | 43.3 / 33.3 |
+| City, driving | **37.6** | 28.3 | 37.2 / 28.8 |
 
-| Ray tracing | Real FPS | 1% low |
-| --- | --- | --- |
-| Balanced | 42.9 | 33.1 |
-| Quality | 42.9 | 33.5 |
-| Ultra | 40.2 | 28.3 |
-
-These are automatic camera routes, run with a 1.2.0 build compiled specifically for Zen 3. [Method, full tables and what is still untested](source/docs/hntr-mediciones.md) (in Spanish).
+The baseline is the PS5 Pro preset with FSR Quality and a few extras (six runs); “PC Calidad” is a single run. These are automatic camera routes, with HNTR compiled specifically for Zen 3. [Method, full tables and what is still untested](source/docs/hntr-mediciones.md) (in Spanish).
 
 ## Keys
 
