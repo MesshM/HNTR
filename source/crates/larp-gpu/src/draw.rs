@@ -8984,6 +8984,7 @@ impl State {
                 _ => None,
             });
         }
+        let fire_check = p.stages.first().and_then(|s| crate::heapfeed::fire::before(list, s.shader.hash.as_str()));
         if x > crate::indirect::PART && let Some((param, dword)) = p.group_base {
             // More than the host runs in one dimension: in parts.
             // SAFETY: an open list with everything set; the parameter
@@ -9008,6 +9009,9 @@ impl State {
                 self.flicker_batch_cull(list, p, Some([x, y, z]), None);
             }
             self.run_uber(list, Some(p), true, || unsafe { list.list().Dispatch(x, y, z) });
+        }
+        if let Some(before) = fire_check {
+            crate::heapfeed::fire::after(list, before);
         }
         fog::when_enabled(fog::enabled(), || self.after_fog(list, p));
         if window_cull {
@@ -14641,6 +14645,11 @@ impl State {
         }
         let count_resource = counter.as_ref().map(|(s, _)| &s.buffer);
         let count_offset = counter.as_ref().map_or(0, |(s, at)| s.offset(*at));
+        let fire_check = if kind == DISPATCH {
+            p.stages.first().and_then(|s| crate::heapfeed::fire::before(list, s.shader.hash.as_str()))
+        } else {
+            None
+        };
         // SAFETY: an open list with everything set; the scratch buffer and
         // host copies are kept alive by the list, and the signature is cached.
         if let Some(((param, dword), n_parts)) = &parts {
@@ -14692,6 +14701,9 @@ impl State {
                 // ExecuteIndirect CONSTANT overwrote `param` on the GPU.
                 self.sent.forget(false, param);
             }
+        }
+        if let Some(before) = fire_check {
+            crate::heapfeed::fire::after(list, before);
         }
         if kind == DISPATCH {
             fog::when_enabled(fog::enabled(), || self.after_fog(list, p));

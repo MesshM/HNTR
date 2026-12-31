@@ -1045,6 +1045,7 @@ pub(crate) fn log_constant_slab() {
         uncertified_fed_snapshots = uncertified_fed_snapshots(),
         "frame heap constant slab"
     );
+    fire::summary();
 }
 
 pub(crate) fn certified_alias_views() -> u64 {
@@ -1197,28 +1198,216 @@ const AUDITED_ALIAS_PIPELINES: [&str; 27] = [
 
 /// The compute shader that starts the title's explosions: one store of 4 bytes for each of at most 512 elements, at a
 /// place it reads from the title's own record, which nothing in the shader bounds. Reading it does not prove that it
-/// stays out of the constants, so it is not one of [`AUDITED_ALIAS_PIPELINES`]: [`fire_audited`] is to measure.
+/// stays out of the constants, so it is not one of [`AUDITED_ALIAS_PIPELINES`]: [`FireMode`] is to measure.
 const FIRE_PIPELINE: &str = "[compute e99d19aac5b0bcb4]";
 
 /// `LARP_AUDITED_FIRE=1` (off by default): [`FIRE_PIPELINE`] counts as audited, and its first use no longer retires the
-/// pools of constants until the game closes.
-fn fire_audited() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = parse_fire_audited(std::env::var("LARP_AUDITED_FIRE").ok().as_deref());
-        if on {
-            tracing::warn!("cpu constants: the explosions' shader e99d19aac5b0bcb4 counts as audited, not proven (LARP_AUDITED_FIRE=1)");
+/// pools of constants until the game closes. `check`: the same, and [`fire`] compares the pools around each use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FireMode {
+    Off,
+    Audited,
+    Check,
+}
+
+fn fire_mode() -> FireMode {
+    static MODE: OnceLock<FireMode> = OnceLock::new();
+    *MODE.get_or_init(|| {
+        let mode = parse_fire_mode(std::env::var("LARP_AUDITED_FIRE").ok().as_deref());
+        if mode != FireMode::Off {
+            tracing::warn!(?mode, "cpu constants: the explosions' shader e99d19aac5b0bcb4 counts as audited, not proven (LARP_AUDITED_FIRE)");
         }
-        on
+        mode
     })
 }
 
-fn parse_fire_audited(value: Option<&str>) -> bool {
-    value.map(str::trim) == Some("1")
+fn parse_fire_mode(value: Option<&str>) -> FireMode {
+    match value.map(str::trim) {
+        Some("1") => FireMode::Audited,
+        Some("check") => FireMode::Check,
+        _ => FireMode::Off,
+    }
+}
+
+/// `LARP_AUDITED_FIRE=check`: copies the pools of constants on the card before and after each run of the explosions'
+/// shader, in its own list, and compares the two when the list has run. A difference is a write between the two copies:
+/// the shader's, or another queue's at that moment. Its pool is retired then, as without the switch.
+pub(crate) mod fire {
+    use super::*;
+    use crate::barriers::Wait;
+    use crate::host::HostList;
+    use windows::Win32::Graphics::Direct3D12::D3D12_RANGE;
+
+    const HASH: &str = "e99d19aac5b0bcb4";
+    const LONGEST_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    /// Uses compared, uses not compared, bytes compared, bytes that differ.
+    static SEEN: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+    /// One comparison at a time: each takes twice the pools' size.
+    struct Turn(bool);
+
+    impl Turn {
+        fn take() -> Option<Self> {
+            (!BUSY.swap(true, Ordering::AcqRel)).then_some(Self(false))
+        }
+    }
+
+    impl Drop for Turn {
+        fn drop(&mut self) {
+            if !self.0 {
+                SEEN[1].fetch_add(1, Ordering::Relaxed);
+            }
+            BUSY.store(false, Ordering::Release);
+        }
+    }
+
+    /// A pool, and where its bytes are in the heap and in each half of the read back.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(super) struct Part {
+        pub(super) pool: usize,
+        pub(super) va: u64,
+        pub(super) len: u64,
+        pub(super) at: u64,
+    }
+
+    pub(crate) struct Before {
+        copy: ID3D12Resource,
+        parts: Vec<Part>,
+        half: u64,
+        turn: Turn,
+    }
+
+    /// The published pools that lie in the heap, one after the other, and their bytes in all.
+    pub(super) fn parts(pools: impl Iterator<Item = Option<(u64, u64)>>, heap: (u64, u64)) -> (Vec<Part>, u64) {
+        let mut at = 0;
+        let mut out = Vec::new();
+        for (pool, range) in pools.enumerate() {
+            let Some((from, to)) = range else { continue };
+            let (va, end) = (from.max(heap.0), to.min(heap.1));
+            if va < end {
+                out.push(Part { pool, va, len: end - va, at });
+                at += (end - va).next_multiple_of(256);
+            }
+        }
+        (out, at)
+    }
+
+    /// How many bytes differ, and the first one's place.
+    pub(super) fn differences(before: &[u8], after: &[u8]) -> Option<(usize, usize)> {
+        const STEP: usize = 4096;
+        let (mut count, mut first) = (0, None);
+        for (k, (a, b)) in before.chunks(STEP).zip(after.chunks(STEP)).enumerate() {
+            if a != b {
+                for (i, _) in a.iter().zip(b).enumerate().filter(|(_, (a, b))| a != b) {
+                    first.get_or_insert(k * STEP + i);
+                    count += 1;
+                }
+            }
+        }
+        first.map(|first| (count, first))
+    }
+
+    fn copy(list: &HostList, heap: (&ID3D12Resource, u64), parts: &[Part], to: &ID3D12Resource, half: u64) {
+        crate::barriers::flush(list);
+        crate::barriers::wait(list, Wait::BufferCopyBefore);
+        for part in parts {
+            // SAFETY: an open list; `parts` lie in the heap and `to` holds two halves of them.
+            unsafe { list.list().CopyBufferRegion(to, half + part.at, heap.0, part.va - heap.1, part.len) };
+        }
+        crate::barriers::wait(list, Wait::BufferCopyAfter);
+        crate::barriers::flush(list);
+        // The barrier the title states next is not one over nothing: the copies, and the run they surround.
+        list.mark_work();
+    }
+
+    /// Before the program `hash` runs on `list`: what [`after`] wants, where there is anything to compare.
+    #[inline]
+    pub(crate) fn before(list: &HostList, hash: &str) -> Option<Before> {
+        (hash == HASH && fire_mode() == FireMode::Check).then(|| start(list)).flatten()
+    }
+
+    #[cold]
+    fn start(list: &HostList) -> Option<Before> {
+        let Some(turn) = Turn::take() else {
+            SEEN[1].fetch_add(1, Ordering::Relaxed);
+            return None;
+        };
+        let (heap, from, bytes) = card_buffer()?;
+        let (parts, half) = parts(CPU_CONSTANTS.iter().map(|range| range.get().copied()), (from, from + bytes));
+        if parts.is_empty() {
+            return None;
+        }
+        let copy_to = crate::host::host()?.read_back_buffer(crate::hostmem::Pool::ReadBack, half * 2)?;
+        copy(list, (&heap, from), &parts, &copy_to, 0);
+        Some(Before { copy: copy_to, parts, half, turn })
+    }
+
+    /// After it, on the same list.
+    #[cold]
+    pub(crate) fn after(list: &HostList, before: Before) {
+        let Some((heap, from, _)) = card_buffer() else { return };
+        copy(list, (&heap, from), &before.parts, &before.copy, before.half);
+        list.keep(&before.copy);
+        list.after_signal(move |fence| {
+            let compare = move || {
+                let began = std::time::Instant::now();
+                while !fence.is_complete() {
+                    if began.elapsed() > LONGEST_WAIT {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                compare(before);
+            };
+            _ = std::thread::Builder::new().name("constants check".into()).spawn(compare);
+        });
+    }
+
+    fn compare(mut before: Before) {
+        let bytes = (before.half * 2) as usize;
+        let mut data = std::ptr::null_mut();
+        // SAFETY: a live read back of that many bytes, whose copies the fence has passed.
+        if unsafe { before.copy.Map(0, Some(&D3D12_RANGE { Begin: 0, End: bytes }), Some(&mut data)) }.is_err() || data.is_null() {
+            return;
+        }
+        // SAFETY: mapped above; nothing writes it any more.
+        let (old, new) = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), bytes) }.split_at(before.half as usize);
+        let mut compared = 0;
+        for part in &before.parts {
+            let here = part.at as usize..(part.at + part.len) as usize;
+            compared += part.len;
+            if let Some((count, first)) = differences(&old[here.clone()], &new[here]) {
+                SEEN[3].fetch_add(count as u64, Ordering::Relaxed);
+                decertify_cpu_constants(part.pool);
+                tracing::error!(
+                    pool = part.pool,
+                    address = format_args!("{:#x}", part.va + first as u64),
+                    bytes = count,
+                    "cpu constants check: a pool changed on the card while the explosions' shader ran, the pool is retired"
+                );
+            }
+        }
+        // SAFETY: mapped above, and nothing was written.
+        unsafe { before.copy.Unmap(0, Some(&D3D12_RANGE { Begin: 0, End: 0 })) };
+        before.turn.0 = true;
+        SEEN[0].fetch_add(1, Ordering::Relaxed);
+        SEEN[2].fetch_add(compared, Ordering::Relaxed);
+        summary();
+    }
+
+    /// The counts so far; nothing without `check`.
+    pub(super) fn summary() {
+        if fire_mode() == FireMode::Check {
+            let [compared, missed, bytes, differ] = SEEN.each_ref().map(|n| n.load(Ordering::Relaxed));
+            tracing::info!(uses_compared = compared, uses_missed = missed, bytes_compared = bytes, bytes_differ = differ, "cpu constants check");
+        }
+    }
 }
 
 fn is_audited_pipeline(pipeline: &str) -> bool {
-    AUDITED_ALIAS_PIPELINES.contains(&pipeline) || pipeline == FIRE_PIPELINE && fire_audited()
+    AUDITED_ALIAS_PIPELINES.contains(&pipeline) || pipeline == FIRE_PIPELINE && fire_mode() != FireMode::Off
 }
 
 impl StoreWriter<'_> {
@@ -1603,10 +1792,26 @@ mod cpu_constant_store_tests {
     }
 
     #[test]
+    fn the_check_compares_the_pools_in_the_heap_and_finds_the_first_change() {
+        use fire::{Part, differences, parts};
+        let pools = [Some((0x1000, 0x1100)), None, Some((0x3000, 0x3010)), Some((0x9000, 0x9100)), Some((0x7f00, 0x8100))];
+        let (found, bytes) = parts(pools.into_iter(), (0x1000, 0x8000));
+        let part = |pool, va, len, at| Part { pool, va, len, at };
+        assert_eq!(found, [part(0, 0x1000, 0x100, 0), part(2, 0x3000, 0x10, 0x100), part(4, 0x7f00, 0x100, 0x200)]);
+        assert_eq!(bytes, 0x300);
+        let old = vec![7u8; 10_000];
+        let mut new = old.clone();
+        assert_eq!(differences(&old, &new), None);
+        (new[5000], new[9999]) = (8, 9);
+        assert_eq!(differences(&old, &new), Some((2, 5000)));
+    }
+
+    #[test]
     fn the_explosions_shader_keeps_the_pools_only_when_it_is_asked() {
         assert!(!AUDITED_ALIAS_PIPELINES.contains(&FIRE_PIPELINE));
-        for (value, on) in [(None, false), (Some("0"), false), (Some(""), false), (Some("yes"), false), (Some(" 1 "), true)] {
-            assert_eq!(parse_fire_audited(value), on, "{value:?}");
+        use FireMode::*;
+        for (value, mode) in [(None, Off), (Some("0"), Off), (Some(""), Off), (Some("yes"), Off), (Some(" 1 "), Audited), (Some("check"), Check)] {
+            assert_eq!(parse_fire_mode(value), mode, "{value:?}");
         }
         let name = concat!(module_path!(), "::the_explosions_shader_keeps_the_pools_only_when_it_is_asked");
         crate::cardmem::isolated_gpu_test_env(name, None, &[("LARP_AUDITED_FIRE", Some("1"))], || {
