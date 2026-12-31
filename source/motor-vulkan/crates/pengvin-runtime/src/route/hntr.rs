@@ -442,10 +442,10 @@ impl Report {
         None
     }
 
-    /// A frame the title rendered was presented; the generated ones are only in the count of what AMD's library shows.
+    /// A frame the title rendered was presented; the generated ones are only in the count of frames shown.
     fn frame(&mut self, at_ns: u64) {
         let Some(k) = self.current.filter(|_| self.flying && at_ns >= self.from_ns) else { return };
-        let shown = pengvin_win32::vk_thunk::dll_presents();
+        let shown = pengvin_vk::upscaler::hntr_shown();
         let Some((last, count)) = self.previous.replace((at_ns, shown)) else { return };
         let ms = at_ns.saturating_sub(last) as f32 / 1e6;
         if ms > 0.0 {

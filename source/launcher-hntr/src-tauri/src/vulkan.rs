@@ -103,6 +103,8 @@ fn semilla(cfg: &LmbConfig) -> Vec<String> {
         format!("display.fullscreen={}", valor(cfg, "display", "window_mode") != "windowed"),
         format!("display.hdr={}", encendido(cfg, "display", "hdr")),
         format!("display.vsync={}", encendido(cfg, "display", "vsync")),
+        // El mismo arreglo de Vodka en los dos motores. Aquel lo trae apagado y entonces apenas llueve.
+        format!("title.free_roam_rain={}", encendido(cfg, "graphics", "rain_fix")),
     ];
     let resolucion = valor(cfg, "display", "resolution");
     let es_tamano = resolucion.split_once('x').is_some_and(|(an, al)| an.parse::<u32>().is_ok() && al.parse::<u32>().is_ok());
@@ -495,7 +497,7 @@ mod tests {
     #[test]
     fn pasa_los_ajustes_con_los_nombres_del_otro_motor() {
         let pares = con("[display]\nresolution = \"2560x1440\"\nhdr = true\nwindow_mode = \"fullscreen\"\n\n[graphics]\nupscaler = \"fsr\"\nupscaler_mode = \"perf\"\nfg_backend = \"auto\"\nfg_multiplier = \"2x\"\n");
-        for par in ["display.output=2560x1440", "display.hdr=true", "display.fullscreen=true", "display.upscaler=fsr4", "display.upscaler_quality=performance", "display.frame_generation=fsr"] {
+        for par in ["display.output=2560x1440", "display.hdr=true", "display.fullscreen=true", "display.upscaler=fsr4", "display.upscaler_quality=performance", "display.frame_generation=fsr", "title.free_roam_rain=true"] {
             assert!(pares.iter().any(|p| p == par), "{par} en {pares:?}");
         }
     }

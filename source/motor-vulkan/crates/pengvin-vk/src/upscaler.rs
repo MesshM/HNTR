@@ -67,6 +67,11 @@ pub(crate) fn paced() {
     PACED.fetch_add(1, Ordering::Relaxed);
 }
 
+/// HNTR's benchmark: frames shown so far, generated ones included. AMD's library or our own pacing hands them over.
+pub fn hntr_shown() -> u64 {
+    pengvin_win32::vk_thunk::dll_presents() + PACED.load(Ordering::Relaxed)
+}
+
 pub(crate) fn generation_state() -> (crate::vk::framegen::FrameGen, u64) {
     crate::vk::dlssg::state().unwrap_or_else(crate::vk::framegen::state)
 }
