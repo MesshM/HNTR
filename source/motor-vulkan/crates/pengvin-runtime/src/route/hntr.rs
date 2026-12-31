@@ -255,7 +255,9 @@ pub(super) fn tick(n: &Natives<'_>, k: usize, t: f32) {
         run.clocks += 1;
     }
     while let Some(&(when, hash)) = zone.weather.get(run.weathers) && when <= at {
-        call(n, Native::SetWeatherType, &[u64::from(hash), 1, 0, 1, f(0.0), 0, 0], 0);
+        // Held at once. The other engine hands it to the title's schedule, but the flight has held a sunny day by now
+        // (`benchmark_conditions`), and that one would stay.
+        n.set_weather(hash);
         run.weathers += 1;
     }
     let (people, traffic) = (last_at(&zone.people, at), last_at(&zone.traffic, at));
