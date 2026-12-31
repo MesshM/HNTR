@@ -350,6 +350,7 @@ impl NativeLaunch {
             );
         }
         for (key, directory) in [
+            ("LARP_RPF_PACKS", root.join(native_setup::RPF_PACKS_DIR)),
             ("LARP_FSR_PATH", root.join("bin/fsr")),
             ("LARP_XESS_PATH", root.join("bin/xess")),
         ] {

@@ -135,6 +135,7 @@ textos! {
     "addons.vice_city_pack" => "Vice City Pack", "Tu contenido", "Actívalo solo si lo compraste.";
     "graphics.movies" => "Vídeos al arrancar", "Arranque", "«No» te lleva antes al juego. Las escenas de la historia se ven igual.";
     "graphics.prewarm_tier" => "Preparación al abrir", "Sin tirones", "Más preparación: arranque más lento y menos parones jugando.";
+    "graphics.prepared_pieces" => "Geometría preparada", "Procesador", "Usa la geometría, las animaciones y las rutas ya descomprimidas en la carpeta packs-rpf, si existe. Apagada, el juego las descomprime mientras juegas.";
     "graphics.compile_speed" => "Velocidad de preparación", "Procesador", "«Máximo» termina antes y deja menos procesador libre.";
 
     // Avanzado y experimental

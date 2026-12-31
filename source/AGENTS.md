@@ -35,12 +35,25 @@ Valen para personas y agentes. Las rutas son relativas a `source/`.
 - Di siempre qué se ha probado en el juego y qué solo con pruebas automáticas.
 - No se sube nada a GitHub ni se publica una versión sin que lo pida el dueño del repositorio.
 
+## Agentes: quién compila y quién mide
+
+Decisión del dueño del repositorio, 30-12-2026. **Ninguna sesión crea compilaciones de prueba.**
+
+- **Solo el orquestador compila**, y solo la versión que se va a instalar: une las ramas, compila una vez con `scripts/compilar-hntr.ps1` y la instala en `C:\Games\HNTR`. Si no te han dicho que eres el orquestador, no lo eres.
+- **Las demás sesiones entregan código:** commits en su rama y su copia de trabajo. No ejecutan `cargo build`, `cargo test`, `cargo run`, `pnpm build` ni `compilar-hntr.ps1`, no hacen ejecutables ni versiones aparte y no instalan nada.
+- Pueden usar `cargo check` del paquete que tocan, porque no crea ningún programa: con `CARGO_TARGET_DIR` en `C:\Games\HNTR\build\check-<rama>`, nunca mientras exista `C:\Users\Public\inv\v5\MIDIENDO`, y borrando esa carpeta al entregar.
+- Un arreglo sigue llevando su prueba automática escrita. La sesión dice que no la ha ejecutado.
+- **La única prueba de rendimiento es la del lanzador** («Rendimiento → Empezar prueba»), sobre la versión instalada, y la pasa el orquestador. Ni VIrage ni guiones propios, salvo que el dueño lo pida.
+- Una versión instrumentada para grabar el perfil (PGO) solo la hace el orquestador, y una sola vez por versión.
+
 ## Agentes: contexto y relevo
 
 - **Manda la ventana de contexto**, no el uso diario o semanal del plan. Ese uso se mira solo de pasada y no decide cuánto trabajo se hace ni cuándo se para.
 - Al **70 %** de contexto, cada chat escribe su relevo en un archivo: qué está hecho, qué falta, dónde está cada cosa, decisiones tomadas y siguiente paso.
 - Antes de llegar al **80 %** se abre, sin preguntar, un chat nuevo que lo sustituye y que empieza leyendo ese archivo. Vale también para el orquestador, que además vigila a los chats que ha abierto y los releva igual.
 - El chat relevado no sigue trabajando: dos chats nunca tocan los mismos archivos.
+- El relevo usa **el mismo modelo y el mismo nivel de pensamiento** que el chat al que sustituye.
+- En Codex y Antigravity sí se vigila el uso de su plan: antes de cada encargo se mira cuánto queda y no se agota.
 - Si la aplicación no deja abrir el chat en ese momento, se deja el relevo escrito, se le dice al usuario y se sigue con pasos pequeños.
 
 ## Compilar e instalar
@@ -58,6 +71,8 @@ pwsh -File scripts\compilar-hntr.ps1 -Destino C:\Games\HNTR
 
 ## Pruebas automáticas
 
+Solo las ejecuta quien el dueño del repositorio diga; ver [quién compila y quién mide](#agentes-quién-compila-y-quién-mide).
+
 ```powershell
 cargo check --locked --workspace --all-targets
 ```
@@ -71,6 +86,8 @@ cargo check --locked --workspace --all-targets
 - Las pruebas en la gráfica de FSR y Ray Regeneration están en [su documento](docs/hntr-fsr-y-ray-regeneration.md#pruebas-en-la-tarjeta).
 
 ## Medir rendimiento
+
+**Hoy se mide solo con la prueba del lanzador** ([regla](#agentes-quién-compila-y-quién-mide)). Lo que sigue es para cuando el usuario pida VIrage.
 
 **Cuándo:** solo cuando lo pida el usuario. Hace falta antes de encender algo por defecto o de publicar una cifra.
 

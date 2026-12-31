@@ -18,6 +18,8 @@ pub const FACTORY1: GUID = GUID::from_u128(0x1e0da17e_b6d9_4c17_91b0_e57ae9bda12
 pub const NONE: u8 = 0;
 pub const GDEFLATE: u8 = 1;
 pub const CUSTOM_0: u8 = 0x80;
+/// LZ4 blocks of the prepared pieces (`rpf_packs`); `CUSTOM_0` is zlib.
+pub const CUSTOM_LZ4: u8 = 0x81;
 pub const SELECT_CUSTOM: u32 = 1;
 pub const DEST_IN_UPLOAD_HEAP: u32 = 1;
 pub const CUSTOM_QUEUE1: GUID = GUID::from_u128(0x0d47c6c9_e61a_4706_93b4_68bfe3f4aa4a);

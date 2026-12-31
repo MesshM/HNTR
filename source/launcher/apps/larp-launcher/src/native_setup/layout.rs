@@ -3,6 +3,8 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub const PACKS_DIR: &str = "packs";
+/// Geometry, animations and navigation unpacked before the game (`larp-baker rpf-bake`).
+pub const RPF_PACKS_DIR: &str = "packs-rpf";
 pub const TOOLS_DIR: &str = "tools";
 pub const RELEASE_MANIFEST: &str = "release-manifest.json";
 pub const SHADER_EPOCH_FIELD: &str = "shader_cache_epoch";

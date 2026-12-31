@@ -137,7 +137,11 @@ fn memory(job: &Job) -> Option<pc::Read> {
     let archive = state.archive()?;
     match r.options {
         0 => archive.read_request(r.offset, r.source_size, r.source_size, false),
-        ZLIB => archive.read_request(r.offset, r.source_size, r.destination_size, true),
+        ZLIB => state
+            .rpf
+            .as_ref()
+            .and_then(|rpf| rpf.read(r.offset, r.destination_size))
+            .or_else(|| archive.read_request(r.offset, r.source_size, r.destination_size, true)),
         _ => None,
     }
 }

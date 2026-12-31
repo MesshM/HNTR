@@ -167,9 +167,10 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
         let id = FileId::new(&name, archive.size, archive.last_write_time);
         let record_path = if pc_recording() { direct_record_path(host_path) } else { None };
         let txp = larp_gpu::ttpf_packs::bind(host_path, &archive);
+        let rpf = larp_gpu::rpf_packs::bind(host_path, &archive);
         let file = Instance::create(
             Object::new("dstorage file", &FILE_VTABLE),
-            File { source: FileSource::Direct(archive), id: Some(id), record_path, txp },
+            File { source: FileSource::Direct(archive), id: Some(id), record_path, txp, rpf },
         );
         return put(out, file);
     }
@@ -420,6 +421,8 @@ struct File {
     id: Option<FileId>,
     record_path: Option<Box<str>>,
     txp: Option<std::sync::Arc<larp_gpu::ttpf_packs::Binding>>,
+    /// The archive's pieces that were unpacked before the game.
+    rpf: Option<std::sync::Arc<larp_gpu::rpf_packs::Binding>>,
 }
 
 enum FileSource {
@@ -440,6 +443,7 @@ impl File {
             id,
             record_path: None,
             txp: None,
+            rpf: None,
         }
     }
 

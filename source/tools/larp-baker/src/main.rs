@@ -15,6 +15,7 @@ use clap::{Parser, Subcommand};
 use larp_baker::gdeflate::DEFAULT_LEVEL;
 use larp_baker::oracle::{run_compression_benchmark, run_full_oracle_matrix};
 use larp_baker::pack;
+use larp_baker::rpf_bake;
 use larp_baker::shader_audit::run_shader_audit;
 use larp_baker::store::{Compression, NvTexStoreReader};
 use larp_baker::texture_bake::crawl_request_log;
@@ -111,6 +112,21 @@ enum Command {
         decode_verify: bool,
         #[arg(long, help = "Re-read and verify the complete sealed pack")]
         verify_after_write: bool,
+    },
+    /// Unpack the zlib pieces of every `.rpf` archive under a game directory and keep them as LZ4.
+    RpfBake {
+        #[arg(long)]
+        game_dir: PathBuf,
+        #[arg(long)]
+        out_dir: PathBuf,
+        #[arg(long, help = "Only archives whose relative path contains this text, or matches it as a * and ? pattern")]
+        only: Option<String>,
+        #[arg(long, help = "Leave out these archives (may be given more than once)")]
+        skip: Vec<String>,
+        #[arg(long, help = "Worker threads; defaults to every core")]
+        threads: Option<usize>,
+        #[arg(long, help = "Make parts again that are already whole and current")]
+        force: bool,
     },
     /// Bake Xbox tiled/BCPack/zlib textures into a Phase 3 Route A `NVTEX1` final-form linear-BCn store.
     StoreBake {
@@ -249,6 +265,18 @@ fn main() -> Result<()> {
             Ok(())
         }
         Command::VerifyTtpf { game_dir, only } => verify_ttpf(&game_dir, only.as_deref()),
+        Command::RpfBake { game_dir, out_dir, only, skip, threads, force } => {
+            let options = rpf_bake::Options { only, skip, threads, force };
+            let began = std::time::Instant::now();
+            let r = rpf_bake::bake(&game_dir, &out_dir, &options, &|done, total, bytes| {
+                println!("RPF_PROGRESS {done} {total} {bytes} {}", began.elapsed().as_secs());
+            })?;
+            println!(
+                "rpf-bake PASS archives={} segments={} kept={} pieces={} source_bytes={} raw_bytes={} packed_bytes={} seconds={}",
+                r.archives, r.segments, r.kept, r.pieces, r.source_bytes, r.raw_bytes, r.packed_bytes, began.elapsed().as_secs()
+            );
+            Ok(())
+        }
         Command::TtpfBake {
             game_dir,
             out_dir,

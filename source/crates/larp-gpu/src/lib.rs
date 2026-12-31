@@ -24,6 +24,8 @@ pub mod title_address;
 pub mod m6_host;
 pub mod pc_dstorage;
 pub mod pc_bindless;
+mod lz4;
+pub mod rpf_packs;
 pub mod ttpf_packs;
 pub mod uma_harvest;
 pub mod framewaits;

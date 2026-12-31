@@ -116,6 +116,10 @@ Estas piezas vienen de [Suspect](https://github.com/DKSus17/Suspect) 3.0.1 (GPL-
 
 - **Distancia de árboles** (`apps/larp/src/run/tree_quality.rs`): la causa de los árboles que desaparecen y la idea de las pruebas del gancho entero vienen de Coroq (GPL-3.0-or-later), archivo `apps/coroq-engine/src/hooks/tree_detail.rs`.
 
+## Preparación
+
+- **Geometría descomprimida antes de jugar** (`tools/larp-baker/src/rpf_bake.rs`, `crates/larp-gpu/src/rpf_packs.rs`): la idea de guardar las piezas zlib de los `.rpf` en LZ4 y servirlas por DirectStorage viene de EngineHook 3.3.0 (GPL-3.0-or-later), `crates/enginehook-adapter/src/dstorage/piece_store`. Conversor, formato y códec LZ4 son propios.
+
 ## Prueba de rendimiento
 
 - **Arranque directo** (`apps/larp/src/bench_route/direct.rs` e `intro.rs`): los sitios, sus bytes, los guiones que no arrancan y cómo se termina la introducción vienen de `crates/asi/src/title/direct.rs`, `title.rs`, `boot.rs` y `startup.rs` de [VIrage](https://github.com/VIrage-bench/VIrage) 1.0.0, del equipo VIrage-bench y sus colaboradores (GPL-3.0-or-later).

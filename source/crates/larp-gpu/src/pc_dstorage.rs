@@ -101,6 +101,11 @@ fn summary() {
         gdeflate_queue1()
     );
     crate::ttpf_packs::summary();
+    crate::rpf_packs::summary();
+}
+/// Prepared blocks that did not unpack; each was served by its archive.
+pub(crate) fn lz4_failures() -> u64 {
+    custom::LZ4_FAILURES.load(Relaxed)
 }
 fn wide(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain([0]).collect()
@@ -331,6 +336,9 @@ impl Read {
     pub fn size(&self) -> u32 {
         self.entry.decoded
     }
+    pub(crate) fn stored(&self) -> u32 {
+        self.entry.stored
+    }
 }
 
 impl Archive {
@@ -345,6 +353,14 @@ impl Archive {
             return None;
         }
         Some(Read { entry, file: self.file.clone() })
+    }
+
+    /// A prepared LZ4 block of this file (`rpf_packs`), unpacked by the custom queue.
+    pub(crate) fn read_lz4(&self, offset: u64, stored: u32, decoded: u32) -> Option<Read> {
+        let entry = Entry { offset, stored, decoded, codec: CUSTOM_LZ4 };
+        let fits = stored != 0 && decoded != 0 && offset.checked_add(stored.into())? <= self.size;
+        (fits && fits_staging(&entry, staging_bytes()) && CUSTOM_READY.get() == Some(&true))
+            .then(|| Read { entry, file: self.file.clone() })
     }
 
     /// Positioned raw reads for worker fallbacks, including BCPack inputs.

@@ -11,6 +11,7 @@ const INVALID_DATA: i32 = 0x8007_000d_u32 as i32;
 const OUT_OF_MEMORY: i32 = 0x8007_000e_u32 as i32;
 const NOT_IMPLEMENTED: i32 = 0x8000_4001_u32 as i32;
 const SCRATCH_LIMIT: usize = 8 << 20;
+pub(super) static LZ4_FAILURES: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(test)]
 pub(super) static UPLOAD_COPIES: AtomicU64 = AtomicU64::new(0);
@@ -165,7 +166,7 @@ impl Decoder {
     }
 
     fn decode(&mut self, r: CustomRequest) -> Result<(), i32> {
-        if r.codec != CUSTOM_0 {
+        if !matches!(r.codec, CUSTOM_0 | CUSTOM_LZ4) {
             return Err(NOT_IMPLEMENTED);
         }
         if r.src.is_null()
@@ -182,7 +183,7 @@ impl Decoder {
         let len = r.dst_size as usize;
         if r.flags & DEST_IN_UPLOAD_HEAP == 0 {
             let dest = unsafe { std::slice::from_raw_parts_mut(r.dst.cast(), len) };
-            return inflate_exact(&mut self.state, source, dest);
+            return unpack_exact(&mut self.state, r.codec, source, dest);
         }
         let mut large = Vec::new();
         let scratch = if len <= SCRATCH_LIMIT {
@@ -194,12 +195,26 @@ impl Decoder {
         scratch.try_reserve(len).map_err(|_| OUT_OF_MEMORY)?;
         // SAFETY: `MaybeUninit<u8>` requires no initialization and capacity >= len.
         unsafe { scratch.set_len(len) };
-        inflate_exact(&mut self.state, source, scratch)?;
+        unpack_exact(&mut self.state, r.codec, source, scratch)?;
         unsafe { std::ptr::copy_nonoverlapping(scratch.as_ptr().cast::<u8>(), r.dst, len) };
         #[cfg(test)]
         UPLOAD_COPIES.fetch_add(1, Relaxed);
         Ok(())
     }
+}
+
+fn unpack_exact(state: &mut zlib_rs::Inflate, codec: u8, source: &[u8], dest: &mut [MaybeUninit<u8>]) -> Result<(), i32> {
+    if codec != CUSTOM_LZ4 {
+        return inflate_exact(state, source, dest);
+    }
+    if crate::lz4::unpack(source, dest) {
+        return Ok(());
+    }
+    let n = LZ4_FAILURES.fetch_add(1, Relaxed) + 1;
+    if n.is_power_of_two() {
+        tracing::warn!(count = n, "rpf_packs: a damaged block, its archive serves it");
+    }
+    Err(INVALID_DATA)
 }
 
 fn inflate_exact(
@@ -226,6 +241,32 @@ fn inflate_exact(
                     && (state.total_in() as usize != input || written != output) => {}
             _ => return Err(INVALID_DATA),
         }
+    }
+}
+
+#[test]
+fn a_prepared_block_is_unpacked_and_a_damaged_one_refused() {
+    let raw: Vec<u8> = (0..9000u32).map(|i| (i / 5) as u8).collect();
+    let mut stored = Vec::new();
+    crate::lz4::Packer::new().pack(&raw, &mut stored);
+    let mut decoder = Decoder::new();
+    for flags in [0, DEST_IN_UPLOAD_HEAP] {
+        let mut dst = vec![0xa5u8; raw.len()];
+        let request = |src: &[u8], dst: &mut [u8]| CustomRequest {
+            id: 3,
+            codec: CUSTOM_LZ4,
+            reserved: [0; 3],
+            flags,
+            src_size: src.len() as u64,
+            src: src.as_ptr(),
+            dst_size: dst.len() as u64,
+            dst: dst.as_mut_ptr(),
+        };
+        assert_eq!(decoder.run(request(&stored, &mut dst)).result, 0);
+        assert_eq!(dst, raw);
+        let mut bad = stored.clone();
+        bad[40] ^= 1;
+        assert_eq!(decoder.run(request(&bad, &mut dst)).result, INVALID_DATA);
     }
 }
 

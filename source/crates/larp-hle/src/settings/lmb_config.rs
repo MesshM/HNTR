@@ -2162,6 +2162,9 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     if doc.get_bool("graphics", "fog_smooth").unwrap_or(false) {
         push("LARP_FOG_SMOOTH", "1".to_owned());
     }
+    if doc.get_bool("graphics", "prepared_pieces") == Some(false) {
+        push("LARP_PREPARED_PIECES", "0".to_owned());
+    }
     if doc.get_bool("diag", "gpu_crash_details").unwrap_or(false) {
         push("LARP_D3D12_DRED", "1".to_owned());
     }
@@ -2755,6 +2758,16 @@ vignette = true
         }
         let plan = build_startup_plan(&LmbDocument::parse(""), false);
         assert!(plan.menu_vars.iter().all(|(k, _)| *k != "LARP_WATER_DISTURBER_ORDER"));
+    }
+
+    #[test]
+    fn startup_plan_leaves_the_prepared_pieces_only_when_they_are_saved_off() {
+        let off = |text: &str| {
+            let plan = build_startup_plan(&LmbDocument::from_file_text(text), false);
+            plan.menu_vars.iter().any(|(key, value)| *key == "LARP_PREPARED_PIECES" && value == "0")
+        };
+        assert!(off("[graphics]\nprepared_pieces = false\n"));
+        assert!(!off("") && !off("[graphics]\nprepared_pieces = true\n"));
     }
 
     #[test]

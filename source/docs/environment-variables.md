@@ -157,6 +157,8 @@ The bundled launchers clear unknown inherited `LARP_*` variables and keep allowl
 | `LARP_ASYNC_BLAS` | `0`, `1` | `0` | Allow eligible dynamic BLAS batches on the compute queue independently of PTLAS. |
 | `LARP_RAM_TRIM` | `0`, `1` | `0` | Trim cold read-only driver cache mappings in the background while pipeline compilation is idle. |
 | `LARP_TRIM_DXC` | `0`, `1` | `0` | Include AMD\DxcCache in the existing trimmer. Requires `LARP_RAM_TRIM=1`. |
+| `LARP_RPF_PACKS` | `<folder>` | set by the launcher when `packs-rpf` exists | Folder of the archive pieces that `larp-baker rpf-bake` unpacked before the game (LZ4). Needs `LARP_PC_DSTORAGE=1`. A pack made from another copy of an archive is refused, and a missing or damaged piece is read from the archive. |
+| `LARP_PREPARED_PIECES` | `0`, `1` | `1` | `0` leaves `LARP_RPF_PACKS` unused (`[graphics] prepared_pieces = false`). |
 | `LARP_PREWARM_SHOT` | `0`, `1` | `0` | Derive up to 64 missing single-target D16 mesh recipes from the saved pipeline catalog, including in essential prewarm. Existing quad-mask rules still apply. |
 | `LARP_RT_PAINT_BOUNDED` | `0`, `1` (also `off`/`false`/`no`/`none`) | `1` | Use bounded stride-64 paint views in ray tracing resolve compute passes. Out-of-bounds reads return zero. |
 | `LARP_LOCAL_SHADOW_ISOLATION` | `0`, `1` (also `off`/`false`/`no`/`none`) | `1` | Redirect sporadic auxiliary clears and depth-only draws on a recurring 1024×1024 D16 local shadow map to private depth storage. Repeated clears back off after four frames. |
