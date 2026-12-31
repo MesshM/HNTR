@@ -198,7 +198,7 @@ pub mod resource;
 pub mod root;
 pub mod rootsize;
 mod rt;
-pub use host::{adapter_info, host_started, log_native_fence_wait_summary, log_startup_commit};
+pub use host::{adapter_info, graphics_caught_up, host_started, log_native_fence_wait_summary, log_startup_commit};
 pub mod sysprobe;
 pub mod sampler;
 pub mod shader_cache;

@@ -254,6 +254,7 @@ fn observe_frames(trace_jobs: bool) {
         larp_gpu::qa_remote::set_inbox_seq(larp_hle::settings::inbox::last_inbox_seq());
         crate::guards::frame();
         crate::cpu_timing::frame();
+        crate::early_submit::frame();
         if TRACE_JOBS {
             crate::tupdate_trace::frame(interval, draws);
         } else {
@@ -540,6 +541,7 @@ pub fn run(
     unsafe { crate::guards::install(&rva_hash_hex, image.base()) };
     crate::cpu_timing::start(crate::rt_gather::install(&rva_hash_hex, image.base()));
     crate::batch_fill::install(&rva_hash_hex, image.base());
+    crate::early_submit::install(&rva_hash_hex, image.base());
     crate::empty_effects::install(&rva_hash_hex, image.base());
     // SAFETY: as above.
     if let Err(why) = unsafe { crate::bench_route::direct::install(&rva_hash_hex, image.base()) } {

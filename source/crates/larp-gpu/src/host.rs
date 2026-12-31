@@ -31938,6 +31938,19 @@ pub(crate) fn capture_timestamp_freq(queue: usize) -> u64 {
     }).unwrap_or(0))
 }
 
+/// The last signal of the graphics queue, when the card has run everything sent to that queue; `None` while it has not, or
+/// while something sent has no signal behind it yet. Work that is still being prepared is not seen.
+pub fn graphics_caught_up() -> Option<u64> {
+    let host = host()?;
+    if host.unsignalled[crate::queues::GRAPHICS].load(Ordering::Acquire) {
+        return None;
+    }
+    let sent = host.signalled[crate::queues::GRAPHICS].load(Ordering::Acquire);
+    // SAFETY: a plain query of the queue's live fence.
+    let done = unsafe { host.fences[crate::queues::GRAPHICS].GetCompletedValue() };
+    (done != u64::MAX && done >= sent).then_some(sent)
+}
+
 pub(crate) fn capture_completed(queue: usize) -> u64 {
     host().map_or(0, |h| unsafe { h.fences[queue].GetCompletedValue() })
 }

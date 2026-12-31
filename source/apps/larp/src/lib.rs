@@ -22,6 +22,8 @@ mod direct;
 mod cpu_guard;
 #[path = "native/cpu_timing.rs"]
 mod cpu_timing;
+#[path = "native/early_submit.rs"]
+mod early_submit;
 #[path = "native/empty_effects.rs"]
 mod empty_effects;
 #[path = "native/char_graph.rs"]
