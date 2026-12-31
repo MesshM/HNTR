@@ -460,7 +460,8 @@ fn main() -> Result<()> {
             rendimiento::listar_pruebas, rendimiento::borrar_prueba, restablecer,
             inicio, leer_ajustes, cambiar_ajuste, jugar, progreso, copias, crear_copia, restaurar_copia,
             lista_mods, alternar_mod, instalar_mods, abrir_carpeta, registro,
-            preparar::preparar, preparar::cancelar_preparacion
+            preparar::preparar, preparar::cancelar_preparacion,
+            preparar::espacio, preparar::preparar_geometria, preparar::borrar_geometria
         ])
         .on_window_event(|ventana, evento| {
             let tauri::WindowEvent::CloseRequested { api, .. } = evento else { return };

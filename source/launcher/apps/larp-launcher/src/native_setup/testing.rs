@@ -518,6 +518,11 @@ impl ToolRunner for FakeTools {
             (Tool::TextureBaker, "verify-pack") => self.verify_pack(&mut call),
             (Tool::ShaderBaker, "bake") => self.bake_shaders(&mut call),
             (Tool::ShaderBaker, "verify") => self.verify_shaders(&mut call),
+            (Tool::TextureBaker, "rpf-bake") => {
+                call.out("RPF_PROGRESS 1 2 100 1");
+                call.out("RPF_PROGRESS 2 2 200 2");
+                done()
+            }
             (Tool::PipelineCompiler, "precompile") => {
                 *self.pipeline_env.borrow_mut() = command.env.clone();
                 call.out("precompile: 5 recipes listed, 4 chosen, 1 already compiled, 3 to compile, 1 without shaders");

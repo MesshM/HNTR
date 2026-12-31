@@ -1,5 +1,6 @@
 use super::*;
 
+mod geometry;
 mod journal;
 mod layout;
 mod names;
@@ -17,6 +18,7 @@ pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 
+pub use geometry::*;
 pub use journal::*;
 pub use layout::*;
 pub use names::*;
@@ -50,6 +52,7 @@ pub enum SetupStage {
     BakingShaders,
     VerifyingShaders,
     CompilingPipelines,
+    PreparingGeometry,
     Complete,
 }
 

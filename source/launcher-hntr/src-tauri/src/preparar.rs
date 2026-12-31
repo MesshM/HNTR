@@ -1,8 +1,9 @@
 //! Conversión del juego, shaders y texturas con la misma biblioteca que usa el arranque.
 use crate::{App, Salida, texto};
 use larp_launcher::native_setup::{
-    PipelineOutcome, ProcessRunner, SetupCancelled, SetupProgress, SetupRequest, ShaderMode, bake_texture_packs,
-    compile_pipelines, prepare_core, prepare_pipelines_enabled, recorded_source,
+    GEOMETRY_BYTES, PipelineOutcome, ProcessRunner, SetupCancelled, SetupProgress, SetupRequest, ShaderMode,
+    bake_geometry, bake_texture_packs, compile_pipelines, delete_geometry, disk_use, prepare_core,
+    prepare_pipelines_enabled, recorded_source,
 };
 use larp_launcher::{discover, launch};
 use serde::Serialize;
@@ -68,6 +69,77 @@ fn pipelines(
         }
     };
     Ok(aviso.map(|motivo| format!("Todo listo, pero no se compilaron todos los pipelines; el juego lo hará al abrir. {motivo}")))
+}
+
+/// «Sistema → Espacio».
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Espacio {
+    texturas: u64,
+    geometria: u64,
+    shaders: u64,
+    libre: Option<u64>,
+    /// Lo que ocupa la geometría entera, aproximado.
+    geometria_entera: u64,
+}
+
+#[tauri::command(async)]
+pub fn espacio(app: State<'_, App>) -> Espacio {
+    let uso = disk_use(&app.root);
+    Espacio {
+        texturas: uso.textures,
+        geometria: uso.geometry,
+        shaders: uso.shaders,
+        libre: uso.free,
+        geometria_entera: GEOMETRY_BYTES,
+    }
+}
+
+#[tauri::command(async)]
+pub fn borrar_geometria(app: State<'_, App>) -> Salida<()> {
+    let _guard = app.guardar.lock().unwrap();
+    app.libre().and_then(|()| delete_geometry(&app.root)).map_err(texto)
+}
+
+/// Como «Preparar», con su barra y su pausa: avisa con `preparar` y acaba con `preparado`.
+#[tauri::command(async)]
+pub fn preparar_geometria(handle: AppHandle, app: State<'_, App>) -> Salida<()> {
+    let _guard = app.guardar.lock().unwrap();
+    let origen = recorded_source(&app.root).ok_or("Prepara antes el juego.")?;
+    if app.jugando.load(Ordering::SeqCst) {
+        return Err("Cierra el juego antes de preparar los archivos.".into());
+    }
+    if app.preparando.swap(true, Ordering::SeqCst) {
+        return Err("La preparación ya está en marcha.".into());
+    }
+    app.cancelar.store(false, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let app = handle.state::<App>();
+        let pedido = peticion(&app.root, &origen);
+        let mut avisar = |p: SetupProgress| {
+            let _ = handle.emit("preparar", Paso::from(p));
+        };
+        launch::launcher_log(&app.root, "Preparando la geometría (packs-rpf)");
+        let fin = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            bake_geometry(&pedido, &ProcessRunner, &app.cancelar, &mut avisar)
+        }))
+        .unwrap_or_else(|_| Err(anyhow::anyhow!("La preparación falló de forma inesperada.")));
+        app.preparando.store(false, Ordering::SeqCst);
+        let error = fin.err().map(|e| {
+            if e.is::<SetupCancelled>() {
+                return "Preparación en pausa. Al seguir, continúa donde quedó.".into();
+            }
+            let detalle = format!("{e:#}");
+            launch::launcher_log(&app.root, &format!("Geometría: {detalle}"));
+            if detalle.contains("not enough room") {
+                "No hay sitio: deben quedar 40 GB libres. Lo preparado se conserva.".into()
+            } else {
+                crate::falta_archivo(&app.root).unwrap_or_else(|| texto(e))
+            }
+        });
+        let _ = handle.emit("preparado", error);
+    });
+    Ok(())
 }
 
 #[tauri::command(async)]
