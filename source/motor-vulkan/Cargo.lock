@@ -529,13 +529,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "blake3-reference"
-version = "0.3.3"
-dependencies = [
- "blake3",
-]
-
-[[package]]
 name = "block-buffer"
 version = "0.10.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -637,52 +630,6 @@ name = "bytes"
 version = "1.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
-
-[[package]]
-name = "cac-body-pure"
-version = "0.1.0"
-
-[[package]]
-name = "cac-core"
-version = "0.1.0"
-
-[[package]]
-name = "cac-dxgi-pure"
-version = "0.1.0"
-
-[[package]]
-name = "cac-font"
-version = "0.1.0"
-
-[[package]]
-name = "cac-garment"
-version = "0.1.0"
-dependencies = [
- "cac-body-pure",
- "miniz_oxide 0.8.9",
- "png",
- "serde_json",
-]
-
-[[package]]
-name = "cac-input-pure"
-version = "0.1.0"
-
-[[package]]
-name = "cac-render"
-version = "0.1.0"
-
-[[package]]
-name = "cac-ui"
-version = "0.1.0"
-dependencies = [
- "cac-body-pure",
- "cac-core",
- "cac-font",
- "cac-render",
- "image-webp",
- "miniz_oxide 0.8.9",
-]
 
 [[package]]
 name = "calloop"
@@ -791,13 +738,6 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
  "rand_core 0.10.1",
-]
-
-[[package]]
-name = "cheat-menu"
-version = "0.1.0"
-dependencies = [
- "pengvin-mod",
 ]
 
 [[package]]
@@ -3392,23 +3332,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "larp-formats"
-version = "0.3.3"
-
-[[package]]
-name = "larp-mods"
-version = "0.3.3"
-dependencies = [
- "blake3-reference",
- "larp-formats",
- "larp-mods",
- "serde",
- "tempfile",
- "toml",
- "zlib-rs",
-]
-
-[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3521,14 +3444,6 @@ name = "litrs"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
-
-[[package]]
-name = "lobo-claus"
-version = "1.0.1"
-dependencies = [
- "libc",
- "pengvin-mod",
-]
 
 [[package]]
 name = "lock_api"
@@ -5008,15 +4923,6 @@ name = "pengvin-mod"
 version = "0.3.3"
 
 [[package]]
-name = "pengvin-mod-sdk"
-version = "0.3.3"
-dependencies = [
- "anyhow",
- "clap",
- "object",
-]
-
-[[package]]
 name = "pengvin-nvml"
 version = "0.3.3"
 
@@ -5546,13 +5452,6 @@ name = "r-efi"
 version = "6.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
-
-[[package]]
-name = "radio-volume"
-version = "0.1.1"
-dependencies = [
- "pengvin-mod",
-]
 
 [[package]]
 name = "rand"
@@ -6717,19 +6616,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620"
 
 [[package]]
-name = "spotify-radio"
-version = "0.1.0"
-dependencies = [
- "cc",
- "pkg-config",
- "spotify-radio-legacy-sdk",
-]
-
-[[package]]
-name = "spotify-radio-legacy-sdk"
-version = "0.2.3"
-
-[[package]]
 name = "sqlite-wasm-rs"
 version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7573,45 +7459,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "villain-wear"
-version = "0.2.5-hotfix"
-dependencies = [
- "blake3-reference",
- "cac-body-pure",
- "cac-core",
- "cac-garment",
- "cac-input-pure",
- "cac-render",
- "cac-ui",
- "larp-mods",
- "libc",
- "miniz_oxide 0.8.9",
- "pengvin-mod",
- "zlib-rs",
-]
-
-[[package]]
-name = "vise"
-version = "0.3.3"
-dependencies = [
- "cc",
- "image",
- "kodecs-opus",
- "pengvin-mod",
- "serde_json",
- "tiff",
- "vise-bridge",
-]
-
-[[package]]
-name = "vise-bridge"
-version = "0.3.3"
-dependencies = [
- "pengvin-mod",
- "serde_json",
-]
-
-[[package]]
 name = "vtable"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7726,13 +7573,6 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
-]
-
-[[package]]
-name = "wasted-extender"
-version = "1.10.0"
-dependencies = [
- "pengvin-mod",
 ]
 
 [[package]]

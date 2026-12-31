@@ -208,8 +208,20 @@ Exit codes: 10 a tool failed, 12 missing requirement, 14 another update holds th
     Shaders {
         #[command(flatten)]
         config: run::Config,
+        /// Events as one JSON object per line on stdout, as `run --json` gives them (HNTR's launcher).
+        #[arg(long)]
+        json: bool,
         #[command(subcommand)]
         command: ShadersCommand,
+    },
+    /// Copy the saves of another folder into this one's. The other folder is only read, and what is replaced here is kept
+    /// under `saves-before-import` (HNTR's launcher).
+    ImportSaves {
+        #[command(flatten)]
+        config: run::Config,
+        /// The folder to take them from.
+        #[arg(long, value_name = "DIR")]
+        from: PathBuf,
     },
     /// Map and bind a title executable without running it.
     Bind {
@@ -636,7 +648,7 @@ fn dispatch(command: Command) -> Result<ExitCode> {
         #[cfg(feature = "profiling")]
         Command::Profiling(cli) => return profiling::run(cli),
         Command::Light(cli) => light::read(cli)?,
-        Command::Shaders { config, command } => {
+        Command::Shaders { config, json, command } => {
             let command = match command {
                 ShadersCommand::Compile { first_uses } => run::Shaders::Compile { first_uses },
                 ShadersCommand::Alone { which, spirv } => run::Shaders::Alone { which, spirv },
@@ -657,7 +669,15 @@ fn dispatch(command: Command) -> Result<ExitCode> {
                     return Ok(ExitCode::SUCCESS);
                 }
             };
-            return Ok(run::shaders(&config, command));
+            return Ok(run::shaders(&config, command, json));
+        }
+        Command::ImportSaves { config, from } => {
+            let resolved = resolved(&config)?;
+            let game = game(&resolved)?;
+            let stamp = run::clock::compact(run::clock::now());
+            let done = pengvin_hle::modules::import_saves(game.path(), &resolved.settings.paths.saves, &from, &stamp)?;
+            println!("{} imported, {} unchanged, {} failed", done.imported, done.unchanged, done.failed);
+            return Ok(if done.failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE });
         }
         Command::Bind { config, exe, imports } => {
             let resolved = resolved(&config)?;

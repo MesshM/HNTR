@@ -1101,8 +1101,8 @@ pub enum Shaders {
     Alone { which: String, spirv: Option<PathBuf> },
 }
 
-pub fn shaders(config: &Config, command: Shaders) -> ExitCode {
-    let reporter = Reporter::new(false);
+pub fn shaders(config: &Config, command: Shaders, json: bool) -> ExitCode {
+    let reporter = Reporter::new(json);
     let asked = match config.asked(None, None) {
         Ok(asked) => asked,
         Err(failure) => return refused(&reporter, &[failure]),

@@ -3,20 +3,11 @@ resolver = "3"
 members = [
     "crates/*",
     "apps/*",
-    "mods/cheat-menu",
-    "mods/lobo-claus",
-    "mods/radio-volume",
-    "mods/spotify-radio",
-    "mods/sdk",
-    "mods/villain-wear",
-    "mods/villain-wear/cac-menu/*",
-    "mods/vise",
-    "mods/vise-bridge",
-    "mods/wasted-extender",
+    # HNTR: sin los mods de WingVIn.
 ]
 # Fixtures are standalone crates built on demand by integration tests;
 # the example mods stay standalone to demonstrate out-of-tree native mod builds.
-exclude = ["tests/fixtures", "mods/example-mod", "mods/phone-app"]
+exclude = ["tests/fixtures"]
 
 [workspace.package]
 version = "0.3.3"
