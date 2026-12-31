@@ -64,6 +64,8 @@ mod rt_gather;
 #[cfg(test)]
 #[path = "native/flag_child.rs"]
 mod flag_child;
+#[path = "native/script_fixes/mod.rs"]
+mod script_fixes;
 #[path = "native/spawn_spot.rs"]
 mod spawn_spot;
 #[path = "native/subrender.rs"]
