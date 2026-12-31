@@ -138,11 +138,7 @@ pub(super) fn fill(slots: &[Slot], clock: &Clock) {
             == 1
         {
             let place = &SLOTS[usize::from(slot.number)];
-            place.store(
-                slot.rule
-                    .bits(slot.constant, place.load(Ordering::Relaxed), clock),
-                Ordering::Relaxed,
-            );
+            place.store(slot.rule.bits(slot.constant, clock), Ordering::Relaxed);
         }
     }
 }

@@ -46,8 +46,8 @@ fn run(rows: &[Row], groups: Groups, code: &mut [u8]) -> Vec<(usize, bool)> {
 #[test]
 fn the_rows_that_ship() {
     let count = |group| ROWS.iter().filter(|row| row.group == group).count();
-    assert_eq!(Group::ALL.map(count), [31, 18, 18, 42, 2, 2, 1]);
-    assert_eq!(ROWS.len(), 114);
+    assert_eq!(Group::ALL.map(count), [31, 18, 18, 39, 2, 2, 1]);
+    assert_eq!(ROWS.len(), 111);
     assert!(
         ROWS.windows(2).all(|w| w[0].script <= w[1].script),
         "sorted by script"
@@ -176,6 +176,27 @@ fn two_rows_of_one_function_do_not_depend_on_each_other_and_a_group_off_writes_n
     assert_eq!(second[0x1002..0x1004], [0xB1, 0xB2]);
 }
 
+#[test]
+fn a_script_gets_all_of_its_changes_or_none() {
+    let original = code(0x2000);
+    let rows = [
+        row(Group::LostLines, SCRIPT, &original, 0x800, &[0xA1, 0xA2]),
+        row(Group::FullPicks, SCRIPT, &original, 0x1000, &[0xB1, 0xB2]),
+    ];
+    // The second row's function is another: the first, which fits, is not written either.
+    let mut kept = original.clone();
+    kept[0x1000 + 31] ^= 1;
+    let other = kept.clone();
+    assert_eq!(run(&rows, Groups::all(), &mut kept), [(1, false)]);
+    assert!(kept == other);
+    // With that row's group off, only the groups that are on have to fit.
+    assert_eq!(
+        run(&rows, Groups::default().with(Group::LostLines), &mut kept),
+        [(0, true)]
+    );
+    assert_eq!(kept[0x800..0x802], [0xA1, 0xA2]);
+}
+
 /// A program object whose code is `code`.
 fn program(name: u32, code: &mut [u8]) -> [u64; 0x28] {
     let mut object = [0u64; 0x28];
@@ -273,7 +294,7 @@ fn after(rate: f64, frames: usize) -> Clock {
 }
 
 fn float(rule: Rule, constant: f32, clock: &Clock) -> f32 {
-    f32::from_bits(rule.bits(constant, 0, clock))
+    f32::from_bits(rule.bits(constant, clock))
 }
 
 #[test]
@@ -290,7 +311,7 @@ fn at_30_frames_a_second_every_shipped_slot_is_the_scripts_own_constant() {
             {
                 let plain = rule.plain(*constant);
                 assert_eq!(
-                    rule.bits(*constant, plain, &clock),
+                    rule.bits(*constant, &clock),
                     plain,
                     "slot {number} at {rate} after {frames}"
                 );
@@ -311,8 +332,8 @@ fn a_count_lasts_as_long_at_every_rate() {
         let clock = after(rate, 9000);
         assert_eq!(
             (
-                Rule::Count.bits(10.0, 0, &clock),
-                Rule::Count.bits(100.0, 0, &clock)
+                Rule::Count.bits(10.0, &clock),
+                Rule::Count.bits(100.0, &clock)
             ),
             (ten, hundred),
             "{rate}"
@@ -326,18 +347,9 @@ fn one_long_frame_is_one_long_frame_of_the_wait() {
     let mut clock = after(120.0, 1000);
     clock.add(1.0 / 15.0);
     (0..10).for_each(|_| clock.add(1.0 / 120.0));
-    assert_eq!(Rule::Count.bits(10.0, 0, &clock), 33);
+    assert_eq!(Rule::Count.bits(10.0, &clock), 33);
     (0..40).for_each(|_| clock.add(1.0 / 120.0));
-    assert_eq!(Rule::Count.bits(10.0, 0, &clock), 40);
-}
-
-#[test]
-fn a_mark_stands_still_while_the_rate_wavers() {
-    let clock = after(120.0, 1000);
-    assert_eq!(Rule::Mark.bits(20.0, 20, &clock), 80);
-    assert_eq!(Rule::Mark.bits(20.0, 76, &clock), 76);
-    assert_eq!(Rule::Mark.bits(20.0, 72, &clock), 72);
-    assert_eq!(Rule::Mark.bits(20.0, 71, &clock), 80);
+    assert_eq!(Rule::Count.bits(10.0, &clock), 40);
 }
 
 #[test]
@@ -368,7 +380,7 @@ fn what_is_no_step_is_left_out() {
     for step in [0.0, -1.0, f32::NAN, f32::INFINITY, 1.0] {
         clock.add(step);
     }
-    assert_eq!(Rule::Count.bits(10.0, 0, &clock), 40);
+    assert_eq!(Rule::Count.bits(10.0, &clock), 40);
 }
 
 #[test]
@@ -525,7 +537,7 @@ fn everything_goes_in_whole_or_not_at_all() {
     image.write(CONSTRUCT.at + 5, &[0x48, 0x83, 0xC4, 0x28, 0xC3]);
 
     // SAFETY: as above.
-    assert_eq!(unsafe { place(image.base, Groups::all()) }, Ok(114));
+    assert_eq!(unsafe { place(image.base, Groups::all()) }, Ok(111));
     let after_placing = all();
     assert_ne!(after_placing[0], shipped[0], "the store calls ours");
     assert_ne!(after_placing[1], shipped[1], "the frame calls ours");

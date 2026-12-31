@@ -4,8 +4,8 @@
 //!
 //! The title reads, unpacks and links a script itself; the hook is the one call that builds the program, before
 //! anything can run it. A change is data ([`rows`]): a few new bytes in place of as many old ones, made only if the
-//! whole function around them is the one it was written for. A script of another version stays as it is. A constant
-//! that counts updates can follow the frame time ([`time`]).
+//! whole function around them is the one it was written for. A script gets all of its changes or, if it is another
+//! version, none. A constant that counts updates can follow the frame time ([`time`]).
 //!
 //! Off unless `LARP_SCRIPT_FIXES=1`; `LARP_SCRIPT_FIXES_ONLY=group,group` puts in those groups alone.
 //!
@@ -153,32 +153,34 @@ impl Row {
     }
 }
 
-/// Writes the rows of the groups that are on, all of one script, into its `code`. Each is compared with the code as the
-/// title loaded it, before the first write; one that does not fit writes nothing. `told` hears the place of each row in
-/// `rows` and whether it was written.
+/// Writes the rows of the groups that are on, all of one script, into its `code`: all of them or none. Each is first
+/// compared with the code as the title loaded it; if one does not fit, the script is another version and nothing of it
+/// is written. `told` then hears that one row's place in `rows` and `false`, else each written row's and `true`.
 fn apply(rows: &[Row], groups: Groups, code: &mut [u8], mut told: impl FnMut(usize, bool)) {
-    let fit: Vec<bool> = rows
+    if let Some(other) = rows
         .iter()
-        .map(|row| groups.has(row.group) && row.fits(code))
-        .collect();
-    for (i, (row, fits)) in rows.iter().zip(fit).enumerate() {
-        if !groups.has(row.group) {
-            continue;
-        }
-        if fits {
-            for edit in row.edits {
-                code[edit.at..edit.at + edit.to.len()].copy_from_slice(edit.to);
-                if let Some(slot) = edit.slot {
-                    time::used(slot);
-                }
+        .position(|row| groups.has(row.group) && !row.fits(code))
+    {
+        told(other, false);
+        return;
+    }
+    for (i, row) in rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| groups.has(row.group))
+    {
+        for edit in row.edits {
+            code[edit.at..edit.at + edit.to.len()].copy_from_slice(edit.to);
+            if let Some(slot) = edit.slot {
+                time::used(slot);
             }
         }
-        told(i, fits);
+        told(i, true);
     }
 }
 
-/// Applies the changes of `all` (sorted by script) to the program at `program`. `told` hears the place of each row in
-/// `all` and whether it was written.
+/// Applies the changes of `all` (sorted by script) to the program at `program`. `told` hears as in [`apply`], with the
+/// rows' places in `all`.
 ///
 /// # Safety
 /// `program` is a constructed program object that nothing else uses yet.
@@ -232,8 +234,8 @@ fn say(i: usize, fits: bool) {
         );
     } else {
         tracing::warn!(
-            "script fixes: {group} left out of script {script:#010x}, its function at {function:#x} is another version; \
-             the script stays as it is"
+            "script fixes: script {script:#010x} stays as it is, none of its changes is made: its function at \
+             {function:#x} ({group}) is another version"
         );
     }
 }

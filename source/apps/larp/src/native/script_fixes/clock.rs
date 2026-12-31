@@ -16,11 +16,9 @@ const FRAMES: usize = 8192;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Rule {
     /// A limit a counter of updates is compared with (`>=`, `>`): as many of the last frames as fill the same time.
-    /// One slow frame is one long frame of the wait, not the end of it.
+    /// One slow frame is one long frame of the wait, not the end of it. Never for a limit compared with `==`: it can
+    /// fall below the counter when the frame rate drops (EngineHook's `mark` rule, left out here).
     Count,
-    /// A count the script compares with `==`: as [`Rule::Count`], but it moves only when it is off by more than an
-    /// eighth, so the counter does not step over it from one frame to the next.
-    Mark,
     /// Added or taken off in every update.
     Step,
     /// The share of the way to a target that every update goes.
@@ -34,9 +32,7 @@ impl Rule {
     #[cfg(test)]
     pub(super) fn admits(self, constant: f32) -> bool {
         match self {
-            Rule::Count | Rule::Mark => {
-                (1.0..=500.0).contains(&constant) && constant.fract() == 0.0
-            }
+            Rule::Count => (1.0..=500.0).contains(&constant) && constant.fract() == 0.0,
             Rule::Step => constant.is_finite() && constant != 0.0,
             Rule::Share => constant > 0.0 && constant < 1.0,
             Rule::Power => constant.is_finite() && constant > 0.0,
@@ -46,31 +42,22 @@ impl Rule {
     /// The 32 bits the script itself would load.
     pub(super) fn plain(self, constant: f32) -> u32 {
         match self {
-            Rule::Count | Rule::Mark => constant as u32,
+            Rule::Count => constant as u32,
             Rule::Step | Rule::Share | Rule::Power => constant.to_bits(),
         }
     }
 
-    /// The 32 bits to load in this frame; `before` are those of the last one.
-    pub(super) fn bits(self, constant: f32, before: u32, clock: &Clock) -> u32 {
+    /// The 32 bits to load in this frame.
+    pub(super) fn bits(self, constant: f32, clock: &Clock) -> u32 {
         let k = f64::from(constant);
-        let count = || {
-            let frames = clock.frames(k * CONSOLE_STEP);
-            if (f64::from(frames) - k).abs() <= k * SAME {
-                constant as u32
-            } else {
-                frames
-            }
-        };
         let frames = clock.step / CONSOLE_STEP;
         let value = match self {
-            Rule::Count => return count(),
-            Rule::Mark => {
-                let now = count();
-                return if now.abs_diff(before) > before / 8 {
-                    now
+            Rule::Count => {
+                let frames = clock.frames(k * CONSOLE_STEP);
+                return if (f64::from(frames) - k).abs() <= k * SAME {
+                    constant as u32
                 } else {
-                    before
+                    frames
                 };
             }
             _ if (frames - 1.0).abs() <= SAME => k,

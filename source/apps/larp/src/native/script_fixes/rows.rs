@@ -3,6 +3,10 @@
 //!
 //! Made from EngineHook's `sites/script-fix-rows.toml` and `sites/script-time-rows.toml` (GPL-3.0-or-later), with
 //! only the fixes EngineHook has on as shipped. Sorted by script.
+//!
+//! Left out too: its three rows with a limit the script compares with `==` (scripts 0x238addf2, 0x704bf457 and
+//! 0xae520239; 6 instructions). Such a limit that follows the frame time can fall below the script's counter when the
+//! frame rate drops, and the script would then wait for ever.
 
 use super::clock::{Rule, Slot};
 use super::{Edit, Group, Row, digest};
@@ -18,14 +22,8 @@ pub(super) const SLOTS: &[Slot] = &[
     Slot { number: 6, rule: Rule::Step, constant: 0.003 },
     Slot { number: 7, rule: Rule::Step, constant: 0.0035 },
     Slot { number: 8, rule: Rule::Step, constant: 0.004 },
-    Slot { number: 12, rule: Rule::Mark, constant: 100.0 },
-    Slot { number: 13, rule: Rule::Mark, constant: 200.0 },
-    Slot { number: 14, rule: Rule::Mark, constant: 300.0 },
-    Slot { number: 15, rule: Rule::Count, constant: 300.0 },
     Slot { number: 16, rule: Rule::Count, constant: 500.0 },
     Slot { number: 17, rule: Rule::Count, constant: 180.0 },
-    Slot { number: 21, rule: Rule::Mark, constant: 45.0 },
-    Slot { number: 22, rule: Rule::Mark, constant: 15.0 },
     Slot { number: 23, rule: Rule::Count, constant: 15.0 },
     Slot { number: 24, rule: Rule::Count, constant: 21.0 },
     Slot { number: 25, rule: Rule::Count, constant: 30.0 },
@@ -114,9 +112,6 @@ pub(super) const ROWS: &[Row] = &[
             Edit { at: 0x5d6, to: b"\xef\x4d\x1c\x94\xa7\xb6", slot: Some(37) },
             Edit { at: 0x60a, to: b"\xef\x4d\x1c\x94\xa7\xb6", slot: Some(37) },
         ] },
-    Row { group: Group::ScriptTime, script: 0x238addf2, code_len: 49113, function: 0x8ba2, function_len: 743,
-        digest: digest("89384782fd0486857a6eb3cf308b5cf5edd3be525bc5c14f0d4b0b46770b39bf"),
-        edits: &[Edit { at: 0x8e55, to: b"\xe8\x5e\xcc", slot: Some(21) }] },
     Row { group: Group::LostLines, script: 0x2ecb03a7, code_len: 15411, function: 0x2960, function_len: 4180,
         digest: digest("7a3772f26ee588920acc75659c6b1dca67a84148485d31d99f7cffd1ca742c67"),
         edits: &[Edit { at: 0x3070, to: b"\x57\x14", slot: None }] },
@@ -183,14 +178,6 @@ pub(super) const ROWS: &[Row] = &[
         edits: &[
             Edit { at: 0x9e0e1, to: b"\xe8\x5e\x85", slot: Some(0) },
             Edit { at: 0x9e0f7, to: b"\xe8\x5e\x85", slot: Some(0) },
-        ] },
-    Row { group: Group::ScriptTime, script: 0x704bf457, code_len: 48297, function: 0xa092, function_len: 1299,
-        digest: digest("3caf42ab0f09e48bb77c0c975f9d04dde0f9a36afc61f136283abf46903612e2"),
-        edits: &[
-            Edit { at: 0xa46d, to: b"\xe8\x5e\x39", slot: Some(12) },
-            Edit { at: 0xa478, to: b"\xe8\x5e\xa4", slot: Some(13) },
-            Edit { at: 0xa483, to: b"\xef\x4d\x03\x94\xa7\xb6", slot: Some(14) },
-            Edit { at: 0xa582, to: b"\xef\x4d\x6e\x94\xa7\xb6", slot: Some(15) },
         ] },
     Row { group: Group::MissionMixups, script: 0x713fd424, code_len: 89842, function: 0x12e85, function_len: 2775,
         digest: digest("49718996ec029eb7e5e971678ee1517591a20a7d02b628dcec4aed8d8eb4f763"),
@@ -326,9 +313,6 @@ pub(super) const ROWS: &[Row] = &[
     Row { group: Group::LostLines, script: 0xac68011a, code_len: 18300, function: 0x37f3, function_len: 3977,
         digest: digest("f9acf3861dbfff27b32b2a17287e61a5d32270120b856e210031099a2dd47afa"),
         edits: &[Edit { at: 0x4011, to: b"\x57\x14", slot: None }] },
-    Row { group: Group::ScriptTime, script: 0xae520239, code_len: 96175, function: 0x15520, function_len: 230,
-        digest: digest("92cc739f8807eec649431553372329064de49c4e98dfd876ceecd91f324acfd3"),
-        edits: &[Edit { at: 0x155c0, to: b"\xe8\x5e\x2b", slot: Some(22) }] },
     Row { group: Group::ScriptTime, script: 0xb4a14a2f, code_len: 339698, function: 0x8456, function_len: 1051,
         digest: digest("fd6a0aceb526c5320f93eb36550c8607b999d4314b356a6dccf8229cd4b1650a"),
         edits: &[

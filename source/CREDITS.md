@@ -122,7 +122,7 @@ Estas piezas vienen de [Suspect](https://github.com/DKSus17/Suspect) 3.0.1 (GPL-
 
 ## Arreglos de guiones
 
-- **Arreglos de misiones** (`apps/larp/src/native/script_fixes`, `LARP_SCRIPT_FIXES`): de EngineHook 3.3.0 (GPL-3.0-or-later), proyecto EngineHook, `crates/enginehook-adapter/src/script_fixes` (`mod.rs`, `rows.rs`, `time.rs`, `clock.rs`, `tests.rs`, `tests_time.rs`) y `crates/enginehook-adapter/sites/script-fix-rows.toml`, `script-time-rows.toml`, `script-fixes.toml` y `script-time.toml`. Su `NOTICE` y `docs/provenance.tsv` no citan otro origen para estos archivos. Solo van las correcciones que EngineHook trae encendidas; la instalación, las variables y las tablas en Rust son de HNTR.
+- **Arreglos de misiones** (`apps/larp/src/native/script_fixes`, `LARP_SCRIPT_FIXES`): de EngineHook 3.3.0 (GPL-3.0-or-later), proyecto EngineHook, `crates/enginehook-adapter/src/script_fixes` (`mod.rs`, `rows.rs`, `time.rs`, `clock.rs`, `tests.rs`, `tests_time.rs`) y `crates/enginehook-adapter/sites/script-fix-rows.toml`, `script-time-rows.toml`, `script-fixes.toml` y `script-time.toml`. Su `NOTICE` y `docs/provenance.tsv` no citan otro origen para estos archivos. Solo van las correcciones que EngineHook trae encendidas, menos las tres que comparan por igualdad un tiempo que seguiría los FPS (su regla `mark`); la instalación, las variables y las tablas en Rust son de HNTR.
 
 ## Prueba de rendimiento
 
