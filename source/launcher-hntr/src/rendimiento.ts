@@ -9,6 +9,8 @@ interface Medida {
 }
 export interface Prueba {
   id: string; valida: boolean; motivo: string; inicio: string; version_hntr: string; ruta: string
+  /** Solo lo pone Vulkan. */
+  motor?: string
   ajustes: { resolucion_salida: string; resolucion_interna: string; escalador: string; generacion: string; rt_quality: string; hdr: boolean; ray_regeneration: boolean }
   total: Medida; escenas: (Medida & { nombre: string })[]
 }
@@ -24,9 +26,11 @@ export function diferencia(a: Medida, b: Medida): string {
   return `Media ${signo(media)} FPS · 1 % más lento ${signo(bajo)} FPS`
 }
 
+const motor = (p: Prueba) => p.motor === 'Vulkan' ? 'Vulkan' : 'DirectX 12'
+
 // Only numbers and fixed labels cross the clipboard boundary.
 export function resumen(p: Prueba): string {
-  return ['HNTR · Recorrido completo v1', real(p.total),
+  return [`HNTR · ${motor(p)} · Recorrido completo v1`, real(p.total),
     ...p.escenas.map((e, i) => `Escena ${i + 1} · ${real(e)}`),
     ...(p.total.mostrados_fps == null ? [] : [`Con generación · ${n(p.total.mostrados_fps)} FPS mostrados`])].join('\n')
 }
@@ -39,7 +43,7 @@ function cuando(p: Prueba): string {
 
 function ajustes(p: Prueba): string {
   const a = p.ajustes
-  return [`HNTR ${p.version_hntr}`, `${a.resolucion_interna} → ${a.resolucion_salida}`, a.escalador,
+  return [`HNTR ${p.version_hntr}`, motor(p), `${a.resolucion_interna} → ${a.resolucion_salida}`, a.escalador,
     a.generacion === 'No' ? 'Sin generación' : `Generación ${a.generacion}`,
     `RT ${a.rt_quality === 'custom' ? 'personalizado' : a.rt_quality}`, `HDR ${a.hdr ? 'sí' : 'no'}`,
     `Regeneración de rayos ${a.ray_regeneration ? 'sí' : 'no'}`].join(' · ')
@@ -57,7 +61,7 @@ export function frase(p: Prueba): { texto: string; datos: string } {
 }
 
 export function vista(esc: (v: unknown) => string, boton: (a: string, t: string, c?: string, extra?: string) => string,
-  lista: Prueba[], seleccion: string[], impedimento: string): string {
+  lista: Prueba[], seleccion: string[], impedimento: string, vulkan: boolean): string {
   const ficha = (p: Prueba) => `<div class="ficha"><strong>${esc(cuando(p))}${p.valida ? '' : ' · No válida'}</strong><span>${esc(p.valida ? ajustes(p) : p.motivo)}</span></div>`
   const [p, q] = seleccion.map(id => lista.find(x => x.id === id))
   let contenido = ''
@@ -88,6 +92,7 @@ export function vista(esc: (v: unknown) => string, boton: (a: string, t: string,
   } else if (p) contenido = `<section role="alert" class="card">${ficha(p)}</section>`
   return `<section class="card"><div><h3>Recorrido completo · unos 7 minutos</h3>
     <p>El juego se abre, recorre siete escenas y se cierra solo. No toques el PC ni cambies de ventana.</p>
+    <p>Mide el motor elegido, <strong>${vulkan ? 'Vulkan' : 'DirectX 12'}</strong>, con sus ajustes. Los dos pasan por las mismas escenas; cada uno parte de una partida distinta.</p>
     <p>Tus partidas y ajustes no se tocan.</p>
     <strong>Hay explosiones y luces que destellan.</strong></div>
     ${boton('medir','Empezar prueba','primary', impedimento ? 'disabled' : '')}<span role="status">${esc(impedimento)}</span></section>

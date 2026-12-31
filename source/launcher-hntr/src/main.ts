@@ -452,8 +452,9 @@ function pintarPruebas(): void {
     return
   }
   const impedimento = datos.jugando || externo ? 'Cierra el juego para empezar.' :
-    datos.preparando || !datos.listo ? 'Prepara el juego en Inicio.' : externo == null ? 'Comprobando…' : ''
-  panel.innerHTML = vista(esc, boton, pruebas, elegidas, impedimento)
+    datos.vulkan && !datos.vulkan.listo ? 'Prepara Vulkan en Inicio.' :
+    datos.preparando || !datos.vulkan && !datos.listo ? 'Prepara el juego en Inicio.' : externo == null ? 'Comprobando…' : ''
+  panel.innerHTML = vista(esc, boton, pruebas, elegidas, impedimento, !!datos.vulkan)
   vestir(panel)
 }
 

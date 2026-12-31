@@ -234,6 +234,61 @@ fn pedir_cancelar(dir: &Path) -> Result<()> {
     }
 }
 
+/// Nombre, tamaño y fecha de cada partida de Vulkan: si cambian, la prueba las ha tocado.
+fn huella_partidas(dir: &Path) -> Vec<(std::path::PathBuf, u64, Option<std::time::SystemTime>)> {
+    let mut lista = vec![];
+    for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+        match e.metadata() {
+            Ok(m) if m.is_dir() => lista.extend(huella_partidas(&e.path())),
+            Ok(m) => lista.push((e.path(), m.len(), m.modified().ok())),
+            Err(_) => {}
+        }
+    }
+    lista.sort();
+    lista
+}
+
+fn procesador() -> String {
+    let mut nombre = Vec::new();
+    for hoja in 0x8000_0002..=0x8000_0004 {
+        let r = std::arch::x86_64::__cpuid(hoja);
+        for palabra in [r.eax, r.ebx, r.ecx, r.edx] {
+            nombre.extend(palabra.to_le_bytes());
+        }
+    }
+    String::from_utf8_lossy(&nombre).trim_matches('\0').trim().to_owned()
+}
+
+/// El nombre de la carpeta es la hora UTC en que empezó: `20261231-211432`.
+fn hora(id: &str) -> String {
+    let p = |a: usize, b: usize| id.get(a..b).unwrap_or("00");
+    format!("{}-{}-{}T{}:{}:{}Z", p(0, 4), p(4, 6), p(6, 8), p(9, 11), p(11, 13), p(13, 15))
+}
+
+fn ejecutar_vulkan(app: &App, dir: &Path) -> Result<()> {
+    let partidas = crate::vulkan::carpeta(&app.root).join("saves");
+    let antes = huella_partidas(&partidas);
+    let equipo = app.hardware();
+    let equipo = json!({"grafica": equipo.gpu.unwrap_or_default(), "controlador": "RADV, el de HNTR",
+        "procesador": procesador(), "ram_mb": equipo.ram_mib});
+    let inicio = hora(&dir.file_name().unwrap_or_default().to_string_lossy());
+    let (cancelar, fin) = (std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicBool::new(false));
+    let hecho = std::thread::scope(|s| {
+        s.spawn(|| {
+            while !fin.load(Ordering::Relaxed) {
+                cancelar.store(dir.join("cancelar").exists(), Ordering::Relaxed);
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+        });
+        let hecho = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::vulkan::medir(&app.root, dir, &cancelar, equipo, inicio)));
+        fin.store(true, Ordering::Relaxed);
+        hecho.unwrap_or_else(|_| Err(anyhow::anyhow!("Fallo del lanzador.")))
+    });
+    ensure!(antes == huella_partidas(&partidas), "Las partidas de Vulkan cambiaron durante la prueba.");
+    ensure!(!dir.join("cancelar").exists(), "Prueba cancelada.");
+    hecho
+}
+
 fn ejecutar(app: &App, dir: &Path) -> Result<()> {
     let title = app.title_id();
     let antes = saves::save_fingerprints(&app.root, &title)?;
@@ -285,17 +340,20 @@ pub fn empezar_prueba(handle: AppHandle, app: State<'_, App>) -> Salida<String> 
     (|| {
         habilitada()?;
         let _guard = app.guardar.lock().unwrap();
-        ensure!(!crate::vulkan::elegido(&app.root), "La prueba mide el motor de DirectX 12. Elígelo en Ajustes → Avanzado → API gráfica.");
+        // Mide el motor elegido, con sus ajustes.
+        let vulkan = crate::vulkan::elegido(&app.root);
         let _lock = app.reservar()?;
-        ensure!(
-            matches!(
-                native_setup::setup_status(&app.root),
-                native_setup::SetupStatus::Ready
-            ),
-            "Prepara primero el juego."
-        );
-        let origen = native_setup::recorded_source(&app.root).context("Falta el juego.")?;
-        native_setup::require_texture_bake(&app.root, &origen)?;
+        if !vulkan {
+            ensure!(
+                matches!(
+                    native_setup::setup_status(&app.root),
+                    native_setup::SetupStatus::Ready
+                ),
+                "Prepara primero el juego."
+            );
+            let origen = native_setup::recorded_source(&app.root).context("Falta el juego.")?;
+            native_setup::require_texture_bake(&app.root, &origen)?;
+        }
         let mut activa = app.prueba.lock().unwrap();
         ensure!(activa.is_none(), "Ya hay una prueba en marcha.");
         let id = saves::timestamp_slug();
@@ -312,7 +370,7 @@ pub fn empezar_prueba(handle: AppHandle, app: State<'_, App>) -> Salida<String> 
         std::thread::spawn(move || {
             let app = handle.state::<App>();
             let fin =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ejecutar(&app, &dir)))
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| if vulkan { ejecutar_vulkan(&app, &dir) } else { ejecutar(&app, &dir) }))
                     .unwrap_or_else(|_| Err(anyhow::anyhow!("Se interrumpió la prueba.")));
             let mut activa = app.prueba.lock().unwrap();
             if let Err(e) = fin {
@@ -383,6 +441,12 @@ mod tests {
         assert_eq!(historial(d.path(), Some(&a))?.len(), 2);
         assert!(!fecha("../20260101-120000"));
         Ok(())
+    }
+
+    #[test]
+    fn la_hora_sale_del_nombre_de_la_carpeta() {
+        assert_eq!(hora("20261231-211432"), "2026-12-31T21:14:32Z");
+        assert!(!procesador().is_empty());
     }
 
     #[test]

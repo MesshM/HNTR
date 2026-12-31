@@ -135,6 +135,78 @@ fn usa_fsr(cfg: &LmbConfig) -> bool {
     valor(cfg, "graphics", "upscaler") == "fsr"
 }
 
+/// La prueba completa con este motor: las siete escenas de DirectX 12, leídas del mismo archivo (`route/hntr.rs`).
+/// El motor deja `estado.json`, `cuadros.csv` y `medida.json` en `dir`; aquí se les añade el equipo y los ajustes.
+/// Juega con una copia temporal del guardado automático.
+pub fn medir(root: &Path, dir: &Path, cancelar: &AtomicBool, equipo: serde_json::Value, inicio: String) -> Result<()> {
+    launch::ensure_idle(root)?;
+    let _cerrojo = larp_launcher::lock(root, ".launcher-start.lock").context("HNTR está abriendo el juego. Prueba otra vez.")?;
+    instalado(root)?;
+    ensure!(preparado(root), "Prepara Vulkan en Inicio.");
+    let juego = recorded_source(root).context("Elige antes la carpeta del juego.")?;
+    sembrar(root, &store::load_lmb(root)?)?;
+    let ajustes = ajustes_de(&consultar(root, Vec::new())?);
+    nuevo_registro(root);
+    let mut args = con_juego(&["run", "--json"], &juego);
+    // El juego sin mudo y con su interfaz, como en DirectX 12.
+    args.extend(["--bench", "flight", "--set", "audio.mute=false", "--set", "display.hud=true"].map(OsString::from));
+    let env = vec![("HNTR_BENCH_RESULT".to_owned(), dir.to_str().context("Ruta no válida")?.to_owned())];
+    let codigo = ejecutar_con(root, args, env, cancelar, &mut |_| {})?;
+    let mut medida: serde_json::Value = serde_json::from_slice(
+        &fs::read(dir.join("medida.json")).with_context(|| format!("El juego se cerró antes de terminar ({codigo})."))?,
+    )?;
+    completar(&mut medida, ajustes, equipo, inicio);
+    fs::write(dir.join("resultado.json"), medida.to_string())?;
+    Ok(())
+}
+
+fn completar(medida: &mut serde_json::Value, mut ajustes: serde_json::Value, equipo: serde_json::Value, inicio: String) {
+    for clave in ["resolucion_interna", "resolucion_salida"] {
+        ajustes[clave] = medida[clave].take();
+    }
+    // Sin generación, lo que se muestra es lo que se dibuja.
+    if ajustes["generacion"] == "No" {
+        let igual = |m: &mut serde_json::Value| m["mostrados_fps"] = m["media_fps"].clone();
+        igual(&mut medida["total"]);
+        medida["escenas"].as_array_mut().into_iter().flatten().for_each(igual);
+    }
+    medida["version_formato"] = 1.into();
+    medida["ruta"] = "hntr_completo_v1".into();
+    medida["motor"] = "Vulkan".into();
+    medida["version_hntr"] = env!("CARGO_PKG_VERSION").into();
+    medida["inicio"] = inicio.into();
+    medida["equipo"] = equipo;
+    medida["ajustes"] = ajustes;
+}
+
+/// Los ajustes de la prueba, con los nombres que usa la de DirectX 12.
+fn ajustes_de(lista: &serde_json::Value) -> serde_json::Value {
+    let valor = |clave: &str| {
+        let fila = lista["rows"].as_array().into_iter().flatten().find(|f| f["key"] == clave);
+        fila.and_then(|f| f["value"].as_str()).unwrap_or_default().trim_matches('"').to_owned()
+    };
+    let escalador = match valor("display.upscaler").as_str() {
+        "fsr4" => "FSR 4".into(),
+        "fsr3" => "FSR 3".into(),
+        "xess" => "XeSS".into(),
+        "off" => "Sin escalado".into(),
+        "title" => "El del juego".into(),
+        otro => otro.to_owned(),
+    };
+    let generacion = match valor("display.frame_generation").as_str() {
+        "off" | "" => "No".into(),
+        cual => format!("{} {}x", if cual == "fsr" { "FSR" } else { cual }, match valor("display.frame_generation_frames").as_str() {
+            "" => "2".to_owned(),
+            n => n.to_owned(),
+        }),
+    };
+    let rayos = if valor("display.ray_tracing") == "on" { valor("display.ray_tracing_quality") } else { valor("display.ray_tracing") };
+    serde_json::json!({
+        "escalador": escalador, "generacion": generacion, "rt_quality": rayos,
+        "hdr": valor("display.hdr") == "true", "ray_regeneration": valor("display.ray_regeneration") == "true",
+    })
+}
+
 fn orden(root: &Path, args: impl IntoIterator<Item = OsString>) -> ToolCommand {
     let dir = carpeta(root);
     ToolCommand {
@@ -232,12 +304,16 @@ fn leer(linea: &str) -> Option<Aviso> {
 
 /// Ejecuta el motor, guarda todo lo que dice en `logs\vulkan.log` y da el código con el que sale.
 fn ejecutar(root: &Path, args: Vec<OsString>, cancelar: &AtomicBool, ver: &mut dyn FnMut(Aviso)) -> Result<i32> {
+    ejecutar_con(root, args, Vec::new(), cancelar, ver)
+}
+
+fn ejecutar_con(root: &Path, args: Vec<OsString>, env: Vec<(String, String)>, cancelar: &AtomicBool, ver: &mut dyn FnMut(Aviso)) -> Result<i32> {
     let logs = root.join("logs");
     fs::create_dir_all(&logs)?;
     let mut registro = fs::OpenOptions::new().create(true).append(true).open(logs.join("vulkan.log"))?;
     let mut rechazo = None;
     let mut ultima = String::new();
-    let fin = ProcessRunner.run(&orden(root, args), cancelar, &mut |salida, linea| {
+    let fin = ProcessRunner.run(&ToolCommand { env, ..orden(root, args) }, cancelar, &mut |salida, linea| {
         let _ = writeln!(registro, "{linea}");
         if salida == ToolStream::Stderr && !linea.trim().is_empty() {
             ultima = linea.to_owned();
@@ -249,6 +325,9 @@ fn ejecutar(root: &Path, args: Vec<OsString>, cancelar: &AtomicBool, ver: &mut d
         }
     })?;
     let codigo = fin.code.unwrap_or(-1);
+    if rechazo.as_deref().is_some_and(|m| m.contains("story autosave")) {
+        anyhow::bail!("La prueba empieza en tu guardado automático y en Vulkan no hay ninguno. Copia tus partidas o juega hasta el primero.");
+    }
     if let Some(motivo) = rechazo {
         anyhow::bail!("{motivo}");
     }
@@ -442,6 +521,23 @@ mod tests {
         assert!(respuesta(r#"{"rows":[],"downloads":[]}"#).unwrap().is_ok());
         assert_eq!(respuesta(r#"{"error":"no"}"#).unwrap().unwrap_err(), "no");
         assert!(respuesta(r#"{"event":"note"}"#).is_none() && respuesta("texto").is_none());
+    }
+
+    #[test]
+    fn la_medida_se_completa_como_la_de_directx() {
+        let lista = serde_json::json!({ "rows": [
+            { "key": "display.upscaler", "value": "\"fsr4\"" }, { "key": "display.frame_generation", "value": "\"off\"" },
+            { "key": "display.ray_tracing", "value": "\"on\"" }, { "key": "display.ray_tracing_quality", "value": "\"console\"" },
+            { "key": "display.hdr", "value": "true" },
+        ] });
+        let ajustes = ajustes_de(&lista);
+        assert_eq!((ajustes["escalador"].as_str(), ajustes["rt_quality"].as_str()), (Some("FSR 4"), Some("console")));
+        assert!(ajustes["hdr"] == true && ajustes["ray_regeneration"] == false);
+        let escena = serde_json::json!({ "media_fps": 40.0, "mostrados_fps": null });
+        let mut medida = serde_json::json!({ "resolucion_interna": "1696x960", "resolucion_salida": "2560x1440", "total": escena, "escenas": [escena] });
+        completar(&mut medida, ajustes, serde_json::json!({}), "2026-12-31T21:14:32Z".into());
+        assert_eq!((medida["ajustes"]["resolucion_interna"].as_str(), medida["motor"].as_str()), (Some("1696x960"), Some("Vulkan")));
+        assert!(medida["total"]["mostrados_fps"] == 40.0 && medida["escenas"][0]["mostrados_fps"] == 40.0);
     }
 
     #[test]
