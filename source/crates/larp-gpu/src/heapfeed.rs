@@ -1201,7 +1201,17 @@ impl StoreWriter<'_> {
     }
 }
 
-impl ConstantStoreSite<'_> {
+impl<'a> ConstantStoreSite<'a> {
+    /// Its kind, the pipeline's name and the slot, for the log.
+    fn named(self) -> (&'static str, Option<&'a str>, Option<u8>) {
+        match self {
+            Self::TableUav { writer, slot } => ("table_uav", Some(writer.pipeline), Some(slot)),
+            Self::RootUav { pipeline, slot } => ("root_uav", Some(pipeline), Some(slot)),
+            Self::ShadowWrite { writer } => ("shadow_write", writer.map(|writer| writer.pipeline), None),
+            Self::Directory => ("directory", None, None),
+        }
+    }
+
     fn is_audited(&self) -> bool {
         match self {
             Self::TableUav { writer, .. } => writer.is_audited(),
@@ -1275,26 +1285,38 @@ pub(crate) fn note_root_constant_store(site: ConstantStoreSite<'_>, va: u64, hea
     }
 }
 
+/// Said once for each pool: from here to the end of the session its constants are copied on the card at every draw.
+#[cold]
+fn log_retired_pools(site: ConstantStoreSite<'_>, pools: u8) {
+    let (kind, shaders, _) = site.named();
+    tracing::warn!(
+        frame = crate::frame::current(),
+        kind,
+        shaders = shaders.unwrap_or("unknown"),
+        pools,
+        "cpu constants: fast pools retired until the game closes, draws are slower from here"
+    );
+}
+
 #[cold]
 fn record_constant_store(site: ConstantStoreSite<'_>, va: u64, len: u64, pools: u8, reach: ConstantStoreReach) {
     let alias = reach != ConstantStoreReach::Bounded;
     if reach == (ConstantStoreReach::Alias { is_audited: true }) {
         CERTIFIED_ALIAS_VIEWS.fetch_add(1, Ordering::Relaxed);
     } else {
+        let retired = pools & !pool_decertified_mask();
         for slot in 0..CPU_CONSTANTS.len() {
             if pools & (1 << slot) != 0 {
                 decertify_cpu_constants(slot);
             }
         }
+        if retired != 0 {
+            log_retired_pools(site, retired);
+        }
         let count = if alias { &CERTIFIED_ALIAS_UNAUDITED } else { &CERTIFIED_STORE_OVERLAPS };
         count.fetch_add(1, Ordering::Relaxed);
     }
-    let (kind, shaders, slot) = match site {
-        ConstantStoreSite::TableUav { writer, slot } => ("table_uav", Some(writer.pipeline), Some(slot)),
-        ConstantStoreSite::RootUav { pipeline, slot } => ("root_uav", Some(pipeline), Some(slot)),
-        ConstantStoreSite::ShadowWrite { writer } => ("shadow_write", writer.map(|writer| writer.pipeline), None),
-        ConstantStoreSite::Directory => ("directory", None, None),
-    };
+    let (kind, shaders, slot) = site.named();
     let pipeline_hash = shaders.map(|name| blake3::hash(name.as_bytes()));
     let key = ConstantStoreLog { kind, pipeline_hash, slot, va, len, shadow_alias: slot.is_none() && alias };
     {
@@ -1450,6 +1472,14 @@ mod cpu_constant_store_tests {
     const WRITER: StoreWriter<'_> = StoreWriter { pipeline: AUDITED, can_store: true };
     const TABLE: ConstantStoreSite<'_> = ConstantStoreSite::TableUav { writer: WRITER, slot: 3 };
     const ROOT: ConstantStoreSite<'_> = ConstantStoreSite::RootUav { pipeline: AUDITED, slot: 7 };
+
+    #[test]
+    fn a_retired_pool_is_said_with_its_shader() {
+        assert_eq!(TABLE.named(), ("table_uav", Some(AUDITED), Some(3)));
+        assert_eq!(ROOT.named(), ("root_uav", Some(AUDITED), Some(7)));
+        assert_eq!(ConstantStoreSite::ShadowWrite { writer: Some(WRITER) }.named(), ("shadow_write", Some(AUDITED), None));
+        assert_eq!(ConstantStoreSite::Directory.named(), ("directory", None, None));
+    }
 
     fn both_routes(writer: StoreWriter<'_>) -> [ConstantStoreSite<'_>; 2] {
         [ConstantStoreSite::TableUav { writer, slot: 0 }, ConstantStoreSite::ShadowWrite { writer: Some(writer) }]
