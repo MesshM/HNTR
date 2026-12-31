@@ -34,12 +34,14 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_IO_PRIORITY_HINT_INFO, FileIoPriorityHintInfo, IoPriorityHintLow, SetFileInformationByHandle,
 };
 
+mod ahead;
 mod bridge;
 mod destinations;
 mod key;
 mod stats;
 mod volume;
 
+pub(crate) use ahead::save_chosen;
 use key::{FastMap, FileId, pc_key};
 use stats::{Phase, Served, Stamp};
 
@@ -170,7 +172,15 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
         let rpf = larp_gpu::rpf_packs::bind(host_path, &archive);
         let file = Instance::create(
             Object::new("dstorage file", &FILE_VTABLE),
-            File { source: FileSource::Direct(archive), id: Some(id), record_path, txp, rpf, tally: larp_gpu::rpf_packs::tally(host_path) },
+            File {
+                source: FileSource::Direct(archive),
+                id: Some(id),
+                record_path,
+                txp,
+                rpf,
+                tally: larp_gpu::rpf_packs::tally(host_path),
+                seat: ahead::seat(host_path),
+            },
         );
         return put(out, file);
     }
@@ -425,6 +435,8 @@ struct File {
     rpf: Option<std::sync::Arc<larp_gpu::rpf_packs::Binding>>,
     /// What the title reads of the archive, for the log at the end.
     tally: Option<std::sync::Arc<larp_gpu::rpf_packs::Tally>>,
+    /// The archive's number for the reads brought ahead of a load.
+    seat: Option<u32>,
 }
 
 enum FileSource {
@@ -447,6 +459,7 @@ impl File {
             txp: None,
             rpf: None,
             tally: None,
+            seat: None,
         }
     }
 
@@ -479,6 +492,9 @@ impl File {
         match &self.source {
             FileSource::Direct(file) => {
                 check_file_range(offset, out.len(), file.size).map_err(|hr| (0, hr))?;
+                if ahead::fill(self.seat, offset, out) {
+                    return Ok(());
+                }
                 file.read_into(offset, out).then_some(()).ok_or((0, INVALID_DATA))
             }
             FileSource::Buffered(file) => {
@@ -663,8 +679,11 @@ fn publish_status(entry: &AtomicI32, hr: HRESULT) {
     entry.store(hr, Ordering::Release);
     if status_wait_enabled() {
         STATUS_EPOCH.fetch_add(1, Ordering::Release);
-        // SAFETY: STATUS_EPOCH is a process-lifetime, aligned atomic.
-        unsafe { windows_sys::Win32::System::Threading::WakeByAddressAll(STATUS_EPOCH.as_ptr().cast()) };
+        let epoch: *const c_void = STATUS_EPOCH.as_ptr().cast();
+        if !larp_core::direct_wait::wake(epoch, u32::MAX) {
+            // SAFETY: STATUS_EPOCH is a process-lifetime, aligned atomic.
+            unsafe { windows_sys::Win32::System::Threading::WakeByAddressAll(epoch) };
+        }
     }
 }
 
@@ -706,10 +725,13 @@ impl Poll {
     }
 }
 fn wait_epoch(observed: u32) {
+    // SAFETY: STATUS_EPOCH is a process-lifetime, aligned atomic, and `observed` outlives the call.
     unsafe {
-        windows_sys::Win32::System::Threading::WaitOnAddress(
-            STATUS_EPOCH.as_ptr().cast(), (&raw const observed).cast(), 4, 1,
-        );
+        let epoch: *const c_void = STATUS_EPOCH.as_ptr().cast();
+        let held: *const c_void = (&raw const observed).cast();
+        if larp_core::direct_wait::wait(epoch, held, 4, 1).is_none() {
+            windows_sys::Win32::System::Threading::WaitOnAddress(epoch, held, 4, 1);
+        }
     }
 }
 fn sleep_due(poll: &mut Poll, render_thread: bool, rva: usize, ready: bool, epoch: u32) -> Option<u32> {
@@ -984,6 +1006,7 @@ pub fn warm_start(title_dir: &std::path::Path) {
             larp_gpu::overlay::ingame::queue_storage_warning();
         }
         larp_gpu::pc_dstorage::warm_start_for_volume(storage.reason().is_some());
+        ahead::start();
     }
 }
 

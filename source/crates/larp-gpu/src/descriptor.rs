@@ -3077,8 +3077,11 @@ impl Drop for Writing<'_> {
         // (zero extra instructions over `lock xadd` on x86-64; fast path sees `waiters == 0`).
         self.0.sequence.fetch_add(1, SeqCst);
         if self.0.waiters.load(SeqCst) != 0 {
-            // SAFETY: the address is a stable, naturally aligned stripe word.
-            unsafe { windows::Win32::System::Threading::WakeByAddressAll(self.0.sequence.as_ptr().cast()) };
+            let word: *const std::ffi::c_void = self.0.sequence.as_ptr().cast();
+            if !larp_core::direct_wait::wake(word, u32::MAX) {
+                // SAFETY: the address is a stable, naturally aligned stripe word.
+                unsafe { windows::Win32::System::Threading::WakeByAddressAll(word) };
+            }
         }
     }
 }
@@ -3408,14 +3411,17 @@ fn read_record_on_stripe<const N: usize>(handle: u64, yield_mode: bool, stripe: 
                 TEST_READER_WAITS.set(TEST_READER_WAITS.get().saturating_add(1));
                 hit_test_checkpoint(&TEST_BEFORE_WAIT);
             }
+            let word: *const std::ffi::c_void = stripe.sequence.as_ptr().cast();
+            let held: *const std::ffi::c_void = (&raw const before).cast();
             // SAFETY: both addresses name live, aligned 8-byte words.
-            let wait_res = unsafe {
-                windows::Win32::System::Threading::WaitOnAddress(
-                    stripe.sequence.as_ptr().cast(), (&raw const before).cast(), size_of::<u64>(), Some(1),
-                )
+            let timed_out = unsafe {
+                match larp_core::direct_wait::wait(word, held, size_of::<u64>(), 1) {
+                    Some(woken) => !woken,
+                    None => windows::Win32::System::Threading::WaitOnAddress(word, held, size_of::<u64>(), Some(1)).is_err(),
+                }
             };
             stripe.waiters.fetch_sub(1, Ordering::SeqCst);
-            if wait_res.is_err() {
+            if timed_out {
                 // Timed out waiting on this odd sequence: allow the bounded 1 ms Sleep fallback.
                 timed_out_seq = Some(before);
                 spurious_seq = None;

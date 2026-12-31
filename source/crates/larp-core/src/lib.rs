@@ -6,6 +6,8 @@
 //! * [`logging`]: one tracing setup for all binaries.
 
 pub mod config;
+#[cfg(windows)]
+pub mod direct_wait;
 pub mod i18n;
 pub mod logging;
 pub mod pad;

@@ -70,13 +70,18 @@ fn requeue(lane: &mut Lane, job: Job) {
 }
 
 pub(super) fn retry(scheduler: &Scheduler, jobs: Vec<Job>) {
+    pc::record_fallbacks(jobs.len());
+    hand_over(scheduler, jobs);
+}
+
+/// Gives `jobs` to the workers, all of one lane.
+fn hand_over(scheduler: &Scheduler, jobs: Vec<Job>) {
     if jobs.is_empty() {
         return;
     }
     let mut lanes = scheduler.lock();
     let lane = lanes.lanes.get_mut(&jobs[0].lane).unwrap();
     if !lane.closed {
-        pc::record_fallbacks(jobs.len());
         for job in jobs {
             requeue(lane, job);
         }
@@ -235,9 +240,23 @@ fn txp_claim(job: &Job, hold: &mips::Hold) -> Option<Arc<ttpf_packs::Claim>> {
     ttpf_packs::route(source, hold, r.offset, r.destination_size)
 }
 
+/// Whether the bytes of a read of an archive came to RAM ahead of the load. The read is written down for the next one.
+fn is_here(job: &Job) -> bool {
+    let r = &job.request;
+    if r.options & !ZLIB != 0 || r.source_size == 0 {
+        return false;
+    }
+    r.file_source().is_some_and(|file| {
+        // SAFETY: a file object held by this request.
+        let state = &unsafe { &*file }.state;
+        ahead::note(state.seat, r.offset, r.source_size)
+    })
+}
+
 fn dispatch(scheduler: &'static Scheduler, jobs: Vec<Job>) {
     let mut mem = Memory::default();
     let mut misses = Vec::new();
+    let mut here = Vec::new();
     for job in jobs {
         if let Some(Destination::Buffer(hold)) = &job.into
             && let Some(claim) = txp_claim(&job, hold)
@@ -252,6 +271,10 @@ fn dispatch(scheduler: &'static Scheduler, jobs: Vec<Job>) {
                     retry(scheduler, vec![job]);
                 }
             }));
+            continue;
+        }
+        if is_here(&job) {
+            here.push(job);
             continue;
         }
         if let Some(read) = memory(&job)
@@ -271,6 +294,7 @@ fn dispatch(scheduler: &'static Scheduler, jobs: Vec<Job>) {
             misses.push(job);
         }
     }
+    hand_over(scheduler, here);
     retry(scheduler, misses);
     mem.submit(scheduler);
 }

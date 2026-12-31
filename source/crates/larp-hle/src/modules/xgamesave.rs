@@ -1189,6 +1189,9 @@ fn read(c: &Container, names: Option<Vec<String>>) -> Result<Vec<(String, Vec<u8
         .map_err(|e| io_error(&c.dir, &e))?
         .ok_or(BLOB_NOT_FOUND)?;
     let names = names.unwrap_or_else(|| version.blobs.clone());
+    if c.name.starts_with("SARC") && names.iter().any(|name| name == "Save Game Data") {
+        super::dstorage::save_chosen();
+    }
     names
         .into_iter()
         .map(|name| {

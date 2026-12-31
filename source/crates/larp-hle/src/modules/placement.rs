@@ -475,18 +475,36 @@ fn binds_frame_threads() -> bool {
 }
 
 const THREAD_PRIORITY_ABOVE_NORMAL: i32 = 1;
+const THREAD_PRIORITY_HIGHEST: i32 = 2;
 const THREAD_PRIORITY_ERROR_RETURN: i32 = i32::MAX;
 const RAISED_FRAME_THREADS: [&str; 2] = ["larp-relay", "larp-land"];
 
-fn raised_frame_thread_priority(name: Option<&str>, current: i32) -> Option<i32> {
+fn raised_frame_thread_priority(name: Option<&str>, current: i32, first: bool) -> Option<i32> {
     let named = name.is_some_and(|name| RAISED_FRAME_THREADS.contains(&name));
-    (named && current != THREAD_PRIORITY_ERROR_RETURN && current < THREAD_PRIORITY_ABOVE_NORMAL)
-        .then_some(THREAD_PRIORITY_ABOVE_NORMAL)
+    let wanted = if first { THREAD_PRIORITY_HIGHEST } else { THREAD_PRIORITY_ABOVE_NORMAL };
+    (named && current != THREAD_PRIORITY_ERROR_RETURN && current < wanted).then_some(wanted)
+}
+
+/// `LARP_CARD_THREADS_FIRST=1` (off): the threads that hand the card its work go before all of the title's, not only
+/// before the ordinary ones. A card that waits for a list stands still; a title thread that waits for a processor for a
+/// moment does not hold a frame.
+///
+/// From WingVIn 0.1.22 (`crates/pengvin-linux/src/thread_windows.rs`, `Class::Present`), by maxwell_wingvin and the
+/// PengVIn contributors, GPL-3.0-or-later.
+fn card_threads_first() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("LARP_CARD_THREADS_FIRST").is_ok_and(|v| v.trim() == "1");
+        if on {
+            tracing::info!("thread placement: the card's threads go first (LARP_CARD_THREADS_FIRST)");
+        }
+        on
+    })
 }
 
 fn raise_relay_and_land(thread: *mut c_void) {
     let get = host!("kernel32.dll", "GetThreadPriority": extern "system" fn(*mut c_void) -> i32);
-    let Some(priority) = raised_frame_thread_priority(std::thread::current().name(), get(thread)) else {
+    let Some(priority) = raised_frame_thread_priority(std::thread::current().name(), get(thread), card_threads_first()) else {
         return;
     };
     let set = host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32);
@@ -494,7 +512,7 @@ fn raise_relay_and_land(thread: *mut c_void) {
         tracing::warn!(
             thread = std::thread::current().name(),
             error = %std::io::Error::last_os_error(),
-            "thread placement: could not raise a submission thread to ABOVE_NORMAL"
+            "thread placement: could not raise a submission thread"
         );
     }
 }
@@ -1745,15 +1763,20 @@ mod relay_priority_tests {
     #[test]
     fn only_relay_and_land_are_raised_and_never_lowered() {
         for name in ["larp-relay", "larp-land"] {
-            assert_eq!(raised_frame_thread_priority(Some(name), 0), Some(THREAD_PRIORITY_ABOVE_NORMAL));
-            assert_eq!(raised_frame_thread_priority(Some(name), -2), Some(THREAD_PRIORITY_ABOVE_NORMAL));
-            assert_eq!(raised_frame_thread_priority(Some(name), 1), None);
-            assert_eq!(raised_frame_thread_priority(Some(name), 2), None);
-            assert_eq!(raised_frame_thread_priority(Some(name), 15), None);
-            assert_eq!(raised_frame_thread_priority(Some(name), THREAD_PRIORITY_ERROR_RETURN), None);
+            assert_eq!(raised_frame_thread_priority(Some(name), 0, false), Some(THREAD_PRIORITY_ABOVE_NORMAL));
+            assert_eq!(raised_frame_thread_priority(Some(name), -2, false), Some(THREAD_PRIORITY_ABOVE_NORMAL));
+            assert_eq!(raised_frame_thread_priority(Some(name), 1, false), None);
+            assert_eq!(raised_frame_thread_priority(Some(name), 2, false), None);
+            assert_eq!(raised_frame_thread_priority(Some(name), 1, true), Some(THREAD_PRIORITY_HIGHEST));
+            assert_eq!(raised_frame_thread_priority(Some(name), 2, true), None);
+            for first in [false, true] {
+                assert_eq!(raised_frame_thread_priority(Some(name), 15, first), None);
+                assert_eq!(raised_frame_thread_priority(Some(name), THREAD_PRIORITY_ERROR_RETURN, first), None);
+            }
         }
         for name in [None, Some("larp-late-wait"), Some("larp-relayx"), Some("larp-mip-sent"), Some("")] {
-            assert_eq!(raised_frame_thread_priority(name, 0), None);
+            assert_eq!(raised_frame_thread_priority(name, 0, false), None);
+            assert_eq!(raised_frame_thread_priority(name, 0, true), None);
         }
     }
 

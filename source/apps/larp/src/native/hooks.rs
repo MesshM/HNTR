@@ -928,6 +928,15 @@ unsafe extern "system" {
     fn WakeByAddressSingle(address: *const std::ffi::c_void);
 }
 
+/// Wakes the worker that sleeps on its awake word, in the way [`sysdep_worker_wait`] sleeps.
+fn wake_worker(awake: &AtomicU32) {
+    let word: *const std::ffi::c_void = awake.as_ptr().cast();
+    if !larp_core::direct_wait::wake(word, 1) {
+        // SAFETY: the address is only a key.
+        unsafe { WakeByAddressSingle(word) };
+    }
+}
+
 fn job_futex_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
@@ -1405,7 +1414,7 @@ pub(crate) mod worker_events {
         let wake = match r {
             Some(r) => signal_v2(r, a, |handle| unsafe { SetEvent(handle) }),
             None => {
-                unsafe { super::WakeByAddressSingle(a.as_ptr().cast()) };
+                super::wake_worker(a);
                 Wake::Kernel
             }
         };
@@ -1726,7 +1735,7 @@ pub(crate) mod worker_events {
         {
             return signal(r, a, |handle| unsafe { SetEvent(handle) });
         }
-        unsafe { super::WakeByAddressSingle(a.as_ptr().cast()) };
+        super::wake_worker(a);
         true
     }
 
@@ -3783,12 +3792,10 @@ pub(crate) extern "system" fn sysdep_worker_wait(slot: usize) {
             return;
         }
         let zero: u32 = 0;
-        let _ = WaitOnAddress(
-            (awake as *const std::sync::atomic::AtomicU32).cast(),
-            (&zero as *const u32).cast(),
-            4,
-            SYSDEP_WAIT_TIMEOUT_MS,
-        );
+        let (word, held) = ((awake as *const AtomicU32).cast(), (&zero as *const u32).cast());
+        if larp_core::direct_wait::wait(word, held, 4, SYSDEP_WAIT_TIMEOUT_MS).is_none() {
+            let _ = WaitOnAddress(word, held, 4, SYSDEP_WAIT_TIMEOUT_MS);
+        }
     }
 }
 

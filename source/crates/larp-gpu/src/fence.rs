@@ -99,6 +99,9 @@ fn address_wait() -> &'static AddressWait {
 }
 
 pub(crate) fn wake_address(addr: *const c_void) {
+    if larp_core::direct_wait::wake(addr, u32::MAX) {
+        return;
+    }
     if let Some(wake) = address_wait().wake {
         // SAFETY: the live address is a key for waking blocked threads.
         unsafe { wake(addr) };
@@ -113,6 +116,10 @@ pub(crate) fn wake_address(addr: *const c_void) {
 /// bytes for the full duration of the call, and `size` must be one of the
 /// widths accepted by `WaitOnAddress` (1, 2, 4, or 8 bytes).
 pub unsafe fn wait_on_address(addr: *const c_void, cmp: *const c_void, size: usize, timeout_ms: u32) -> bool {
+    // SAFETY: by contract.
+    if let Some(woken) = unsafe { larp_core::direct_wait::wait(addr, cmp, size, timeout_ms) } {
+        return woken;
+    }
     if let Some(wait) = address_wait().wait {
         // SAFETY: the caller passes live equally sized values.
         unsafe { wait(addr, cmp, size, timeout_ms) != 0 }
