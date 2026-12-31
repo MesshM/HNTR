@@ -10,6 +10,8 @@ pub(crate) mod async_lend;
 pub(crate) mod async_order_ring;
 #[path = "native/audio_cmd_ring.rs"]
 mod audio_cmd_ring;
+#[path = "native/batch_fill.rs"]
+mod batch_fill;
 mod buffer_deadline;
 mod bench_route;
 mod constant_slab;

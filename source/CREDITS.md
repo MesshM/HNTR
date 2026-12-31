@@ -120,6 +120,12 @@ Estas piezas vienen de [Suspect](https://github.com/DKSus17/Suspect) 3.0.1 (GPL-
 
 - **Geometría descomprimida antes de jugar** (`tools/larp-baker/src/rpf_bake.rs`, `crates/larp-gpu/src/rpf_packs.rs`): la idea de guardar las piezas zlib de los `.rpf` en LZ4 y servirlas por DirectStorage viene de EngineHook 3.3.0 (GPL-3.0-or-later), `crates/enginehook-adapter/src/dstorage/piece_store`. Conversor, formato y códec LZ4 son propios.
 
+## Procesador y pases del juego
+
+De EngineHook 3.3.0, Copyright (C) 2026 el proyecto EngineHook (GPL-3.0-or-later). Estos archivos no tienen fila en su `docs/provenance.tsv`: los escribió EngineHook.
+
+- **Escritura rápida de las listas de lotes** (`apps/larp/src/native/batch_fill.rs`): sitio, bucle nuevo y pruebas de `crates/enginehook-adapter/src/batch_list_fill` y `sites/batch-list-fill.toml`.
+
 ## Prueba de rendimiento
 
 - **Arranque directo** (`apps/larp/src/bench_route/direct.rs` e `intro.rs`): los sitios, sus bytes, los guiones que no arrancan y cómo se termina la introducción vienen de `crates/asi/src/title/direct.rs`, `title.rs`, `boot.rs` y `startup.rs` de [VIrage](https://github.com/VIrage-bench/VIrage) 1.0.0, del equipo VIrage-bench y sus colaboradores (GPL-3.0-or-later).
