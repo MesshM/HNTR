@@ -46,6 +46,7 @@ Las cuatro pasadas con el arreglo llevaban además otros interruptores que no ca
 | Configuración | Pasadas | Costa | Campo | Multitud, mediodía | Multitud, lluvia | Espejos | Interior | Persecución |
 |---|---|---|---|---|---|---|---|---|
 | **Base** | 2 | 40,1 / 35,8 | 38,2 / 34,6 | 37,1 / 32,4 | 39,1 / 27,8 | 37,0 / 35,2 | 40,6 / 31,7 | 34,8 / 26,3 |
+| **La 1.4.0 instalada** | 2 | 40,2 / 35,7 | 38,2 / 34,8 | 37,0 / 32,6 | 39,0 / 28,7 | 37,0 / 35,1 | 40,6 / 31,5 | 35,0 / 26,8 |
 | Geometría preparada | 1 | 40,2 / 35,9 | 38,2 / 34,8 | 36,8 / 32,1 | 38,9 / 27,8 | 36,9 / 34,8 | 40,8 / 31,6 | 34,6 / 26,2 |
 | Tres retoques de shaders | 1 | 40,3 / 35,8 | 38,3 / 35,0 | 37,0 / 32,7 | 39,1 / 27,6 | 37,2 / 34,9 | 40,7 / 31,5 | 34,6 / 25,8 |
 | Recolector de rayos (`LARP_RT_GATHER=1`) | 1 | 40,0 / 35,7 | 38,3 / 34,8 | 36,9 / 31,6 | 39,3 / 26,9 | 36,7 / 33,5 | 40,3 / 31,2 | 34,7 / 27,1 |
@@ -55,7 +56,7 @@ Las cuatro pasadas con el arreglo llevaban además otros interruptores que no ca
 | Interruptores de copias por dibujo | 1 | 40,2 / 36,0 | 38,3 / 34,9 | 37,2 / 32,9 | 38,9 / 28,2 | 36,9 / 34,9 | 40,7 / 31,4 | 34,6 / 26,7 |
 | Interruptores de barreras | 1 | 40,1 / 35,7 | 38,2 / 34,6 | 37,0 / 31,9 | 38,9 / 28,4 | 37,2 / 35,3 | 40,3 / 31,5 | 34,9 / 26,9 |
 
-- Desde «Tres retoques», todas menos «Recolector de rayos» llevan el arreglo de las explosiones.
+- Desde «Tres retoques», todas menos «Recolector de rayos» llevan el arreglo de las explosiones. «La 1.4.0 instalada» lo trae de fábrica: el efecto salió en una de sus dos pasadas y no hubo caída.
 - **El envío temprano empeora las siete escenas:** añade 60 envíos por cuadro.
 - **El recolector de rayos da lo mismo que el del juego:** 26.850 recorridos y 58,8 millones de objetos comparados, sin una sola diferencia. El original cuesta unos 6 ms de procesador por cuadro.
 - **Con una pasada** no se demuestran diferencias de 1 FPS. Ninguna de estas filas se acerca a lo que pide el plan.
