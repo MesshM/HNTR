@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $tru
 $fuente = if ($Fuente) { (Resolve-Path $Fuente).Path } else { Split-Path $PSScriptRoot }
 New-Item -ItemType Directory -Force $Destino | Out-Null
 $Destino = (Resolve-Path $Destino).Path; $build = Join-Path $Destino 'build\instalar'; $tools = Join-Path $Destino 'tools'
-if (Get-Process larp, HNTR -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Destino\*" }) { throw 'Cierra HNTR y el juego antes de compilar.' }
+if (-not $Paquete -and (Get-Process larp, HNTR -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Destino\*" }) ) { throw 'Cierra HNTR y el juego antes de compilar.' }
 if (-not $Juego) {
     $anterior = Join-Path $Destino 'larp-game-dir.txt'
     if (-not (Test-Path -LiteralPath $anterior)) { throw 'En una instalación nueva, indica la carpeta de tu juego con -Juego.' }

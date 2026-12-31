@@ -336,7 +336,7 @@ El primer disparo no lo cubre VIrage: se mira a mano, con la caché fría y cali
 
 ### El recorrido principal: `hntr-escenas`
 
-Sigue la idea de la prueba de GTA V: varias escenas cortas y muy distintas, y un final largo que llega volando bajo y se mete en la ciudad. Todo en un solo arranque del juego.
+Sigue la idea de las pruebas que traen algunos juegos: varias escenas cortas y muy distintas, y un final largo que llega volando bajo y se mete en la ciudad. Todo en un solo arranque del juego.
 
 | Escena | Dura | Hora y clima | Qué exige |
 |---|---|---|---|
