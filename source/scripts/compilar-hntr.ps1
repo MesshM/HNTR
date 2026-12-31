@@ -15,14 +15,17 @@ fusionado en un .profdata, y con enlace completo. -Compilador elige el Rust del 
 llvm-profdata tienen que ser de la misma versión de LLVM.
   pwsh -File scripts\compilar-hntr.ps1 -Destino C:\Games\HNTR -Grabar C:\Games\HNTR\build\perfil -Compilador stable
   pwsh -File scripts\compilar-hntr.ps1 -Destino C:\Games\HNTR -Perfil C:\...\hntr.profdata -Compilador stable
+
+El segundo motor (Vulkan) se compila con compilar-vulkan.ps1 y va a <destino>\vulkan. Pide más herramientas; las
+que falten se dicen antes de empezar. -SinVulkan lo deja fuera y conserva el que haya instalado.
 #>
 #Requires -Version 7.4
-param([Parameter(Mandatory)][string]$Destino, [string]$Juego, [string]$Cpu, [int]$Hilos = 12, [switch]$Conservar, [string]$Paquete, [string]$Fuente, [string]$Recetas, [string]$Grabar, [string]$Perfil, [string]$Compilador)
+param([Parameter(Mandatory)][string]$Destino, [string]$Juego, [string]$Cpu, [int]$Hilos = 12, [switch]$Conservar, [string]$Paquete, [string]$Fuente, [string]$Recetas, [string]$Grabar, [string]$Perfil, [string]$Compilador, [switch]$SinVulkan)
 $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
 $fuente = if ($Fuente) { (Resolve-Path $Fuente).Path } else { Split-Path $PSScriptRoot }
 New-Item -ItemType Directory -Force $Destino | Out-Null
 $Destino = (Resolve-Path $Destino).Path; $build = Join-Path $Destino 'build\instalar'; $tools = Join-Path $Destino 'tools'
-if (-not $Paquete -and (Get-Process larp, HNTR, hntr-precompile -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Destino\*" }) ) { throw 'Cierra HNTR y el juego antes de compilar.' }
+if (-not $Paquete -and (Get-Process larp, HNTR, hntr-precompile, hntr-vulkan -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Destino\*" }) ) { throw 'Cierra HNTR y el juego antes de compilar.' }
 if ($Grabar -and ($Perfil -or $Paquete)) { throw '-Grabar va solo: ni -Perfil ni -Paquete.' }
 if ($Perfil) { $Perfil = (Resolve-Path -LiteralPath $Perfil).Path }
 if (-not $Juego) {
@@ -34,6 +37,7 @@ $titulo = 'game_scarlett_master.exe', 'scarlett.exe' | ForEach-Object { Join-Pat
 if (-not $titulo) { throw "No encuentro el juego en $Juego" }
 $faltan = 'dstorage.dll', 'dstoragecore.dll', 'SDL3.dll', 'D3D12\D3D12Core.dll', 'bin\fsr\amd_fidelityfx_loader_dx12.dll' | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Destino $_)) }
 if ($faltan) { throw "Faltan en ${Destino}: $($faltan -join ', '). En el README está de dónde bajarlos." }
+if (-not $SinVulkan) { & "$PSScriptRoot\compilar-vulkan.ps1" -SoloMirar }
 if ($Paquete -and -not $Cpu) { $Cpu = 'x86-64-v3' }
 # Zen 3 o Zen 4 (familia 25) se compila a medida; cualquier otro, para AVX2.
 if (-not $Cpu) { $Cpu = if ((Get-CimInstance Win32_Processor | Select-Object -First 1).Caption -match 'AMD64 Family 25 ') { 'znver3' } else { 'x86-64-v3' } }
@@ -105,6 +109,13 @@ Push-Location "$fuente\launcher-hntr"
 try { pnpm install --frozen-lockfile; pnpm build } finally { Pop-Location }
 Compilar "$fuente\launcher-hntr\src-tauri" 'lanzador' @() ''
 
+# En su propia carpeta: ni comparte archivos con DirectX 12 ni los pisa.
+$vulkan = Join-Path $build 'vulkan-listo'
+if (-not $SinVulkan) {
+    & "$PSScriptRoot\compilar-vulkan.ps1" -Build (Join-Path $build 'vulkan') -Salida $vulkan -Anterior (Join-Path $Destino 'vulkan') -Cpu $Cpu -Hilos $Hilos -Paquete:$([bool]$Paquete)
+    Copy-Item -LiteralPath "$Destino\SDL3.dll" $vulkan -Force
+}
+
 if ($Paquete) {
     $version = (Get-Content "$fuente\launcher-hntr\package.json" -Raw | ConvertFrom-Json).version
     $hoja = Join-Path $build 'paquete\HNTR'
@@ -118,6 +129,7 @@ if ($Paquete) {
     Copy-Item "$Destino\D3D12\D3D12Core.dll", "$Destino\D3D12\LICENSE.txt" "$hoja\D3D12"
     Copy-Item "$Destino\bin\fsr\amd_fidelityfx_*_dx12.dll" "$hoja\bin\fsr"
     Copy-Item (Join-Path (Split-Path $PSScriptRoot) 'packaging\licencias') $hoja -Recurse
+    if (-not $SinVulkan) { Copy-Item -LiteralPath $vulkan "$hoja\vulkan" -Recurse }
     # Recetas de pipelines sin shaders (`hntr-precompile.exe precompile --export-recipes`), para instalaciones nuevas.
     if ($Recetas) { Copy-Item -LiteralPath $Recetas "$hoja\seed-pipelines" -Recurse }
     # Ni el juego ni datos de este equipo.
@@ -154,6 +166,15 @@ Copy-Item $json $tools -Force
 Copy-Item "$build\lanzador\release\HNTR.exe" $Destino -Force
 Copy-Item "$motor\larp.exe" $precompilador -Force
 Copy-Item "$fuente\packaging\shader_tune_table.json", "$fuente\LICENSE" $Destino -Force
+if (-not $SinVulkan) {
+    # Solo programa y controlador: su config.toml, partidas, shaders y FSR se quedan como están.
+    $suyo = Join-Path $Destino 'vulkan'
+    New-Item -ItemType Directory -Force "$copia\vulkan", "$suyo\deps" | Out-Null
+    Get-ChildItem -LiteralPath $suyo -File | Copy-Item -Destination "$copia\vulkan" -Force
+    if (Test-Path -LiteralPath "$suyo\deps\mesa-inst") { Move-Item -LiteralPath "$suyo\deps\mesa-inst" "$copia\vulkan\mesa-inst" }
+    Get-ChildItem -LiteralPath $vulkan -File | Copy-Item -Destination $suyo -Force
+    Copy-Item -LiteralPath "$vulkan\deps\mesa-inst" "$suyo\deps\mesa-inst" -Recurse
+}
 
 # Convierte el juego y prepara lo que haya cambiado. Las texturas ya hechas se conservan.
 $registro = "$build\preparar.log"
@@ -166,6 +187,15 @@ if ($p.ExitCode) { throw "La preparación falló ($($p.ExitCode))." }
     try { Remove-Item -LiteralPath $tools -Recurse -Force; Copy-Item -LiteralPath "$copia\tools" $tools -Recurse -Force } catch { $sinVolver += 'tools' }
     foreach ($archivo in Get-ChildItem -LiteralPath "$copia\raiz" -File) {
         try { Copy-Item -LiteralPath $archivo.FullName $Destino -Force } catch { $sinVolver += $archivo.Name }
+    }
+    if (Test-Path -LiteralPath "$copia\vulkan") {
+        try {
+            Get-ChildItem -LiteralPath "$copia\vulkan" -File | Copy-Item -Destination "$Destino\vulkan" -Force
+            if (Test-Path -LiteralPath "$copia\vulkan\mesa-inst") {
+                if (Test-Path -LiteralPath "$Destino\vulkan\deps\mesa-inst") { Remove-Item -LiteralPath "$Destino\vulkan\deps\mesa-inst" -Recurse -Force }
+                Copy-Item -LiteralPath "$copia\vulkan\mesa-inst" "$Destino\vulkan\deps\mesa-inst" -Recurse
+            }
+        } catch { $sinVolver += 'vulkan' }
     }
     # La copia no puede reponer lo que no existía: se quita.
     if (-not $habiaPrecompilador -and (Test-Path -LiteralPath $precompilador)) {

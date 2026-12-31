@@ -85,6 +85,8 @@ Radeon RX 9060 XT de 16 GB y Ryzen 7 5700X, a 2560×1440 con HDR, FSR Calidad y 
 
 La base es el preajuste PS5 Pro con FSR Calidad y algún extra (seis pasadas); «PC Calidad», una pasada. Son recorridos automáticos con la cámara, con HNTR compilado a medida para Zen 3. [El método, todas las tablas y lo que falta por probar](source/docs/hntr-mediciones.md).
 
+**Novedad de la 1.5.0, experimental:** un segundo motor, Vulkan, con su propio controlador para AMD. Se elige en Avanzado y vive en su carpeta, sin tocar lo de DirectX 12. No está medido. [Qué es y qué no hace](source/docs/hntr-vulkan.md).
+
 **Novedad de la 1.4.0:** tras una explosión con fuego, HNTR podía quedarse lento hasta cerrar el juego. Arreglado: en la persecución de prueba, con «PC Calidad», el 1 % más lento pasa de 22 a 26 FPS cuando sale ese efecto. En el resto rinde como la 1.3.0.
 
 ## Teclas
@@ -109,6 +111,7 @@ Todo está dentro de la carpeta de HNTR.
 | Partidas y sus copias | `data\<título>\saves` y `data\<título>\save-backups` |
 | Mods | `mods` |
 | Texturas y shaders preparados | `packs` y `cache\baked` |
+| Todo lo del motor Vulkan, partidas incluidas | `vulkan` |
 | Registros | `logs` y `larp-startup.log` |
 | Informe de cierres | `data\<título>\crashes.log` y `crash.dmp` |
 

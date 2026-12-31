@@ -4,7 +4,8 @@ Valen para personas y agentes. Las rutas son relativas a `source/`.
 
 ## Prioridad y objetivo
 
-- Solo AMD, solo Windows 11 y solo DirectX 12. No se añade nada para NVIDIA, Linux ni otras API gráficas.
+- Solo AMD y solo Windows 11. No se añade nada para NVIDIA ni Linux.
+- **DirectX 12 es el motor de HNTR** y el de fábrica. Vulkan es un segundo motor aparte, `motor-vulkan/` ([qué es](docs/hntr-vulkan.md)), por decisión del dueño del repositorio (31-12-2026). Vive en `<destino>\vulkan` y no comparte archivos con el primero. En su código se cambia lo mínimo, para poder traer versiones nuevas de WingVIn.
 - El equipo que manda, y el único probado:
 
 | Pieza | Datos |

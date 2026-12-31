@@ -1,5 +1,13 @@
 # Credits and Build Lineage
 
+## HNTR 1.5.0
+
+- `motor-vulkan/` es una copia de **WingVIn 0.1.22**, de maxwell_wingvin, el puerto a Windows de **PengVIn** (`d5df33ff`), GPL-3.0-or-later. Sus créditos, licencias y procedencias están en `motor-vulkan/README.md`, `THIRD-PARTY.md` y `docs/WINGVIN.md`. Cambios de HNTR: sin mods ni lanzador, `shaders --json` e `import-saves`.
+- El controlador gráfico de Vulkan es **Mesa 26.3.3** (RADV, licencia MIT) con `motor-vulkan/patches/windows/mesa.patch`, que lleva los cambios de PengVIn, WingVIn y KittenSX y la petición de Mesa 47299.
+- `crates/larp-core/src/direct_wait.rs` adapta `crates/pengvin-linux/src/futex_windows.rs` de WingVIn.
+- `card_threads_first` en `crates/larp-hle/src/modules/placement.rs` sigue a `crates/pengvin-linux/src/thread_windows.rs` de WingVIn.
+- `crates/larp-hle/src/modules/dstorage/ahead.rs` adapta `crates/pengvin-hle/src/modules/dstorage/ahead.rs` de WingVIn. Guarda los datos en memoria propia, porque DirectStorage de PC no pasa por la caché de Windows.
+
 ## HNTR 1.3.0
 
 - VIctory Bogdy 3.4.1 (GPL-3.0-or-later), Darner contributors listed in its `CREDITS.md` and `NOTICE.md`, including the native lineage Hustler by CoinTosser, larp by CNF and LarpCity. AMD DxcCache matching follows `native/crates/bogdy-pc/src/system/trim.rs`. First-shot mesh formats and derivation follow `apps/bogdy/src/pipeline_list.rs`.
