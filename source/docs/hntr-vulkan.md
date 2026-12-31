@@ -34,10 +34,16 @@ Volver a DirectX 12 no obliga a preparar nada: lo suyo sigue donde estaba. Una a
 Con Vulkan elegido, **Ajustes** enseña los del propio motor, en sus grupos: escalado, generación de fotogramas (FSR de ×2 a ×5, XeFG y Apex NR), trazado de rayos, Ray Regeneration, reflejos, gráficos del juego, mando, contador y los demás. La lista, los valores y los requisitos los da el motor (`hntr-vulkan.exe settings`), así que una versión nueva de WingVIn trae los suyos sin tocar el lanzador. Para volver a DirectX 12: apartado **Motor**.
 
 - Se guardan en `vulkan\config.toml`, el mismo archivo que usa su menú de pausa. Lo que cambies en un sitio se ve en el otro.
-- La primera vez empiezan con tu resolución, modo de ventana, HDR, sincronía vertical, escalado y generación de DirectX 12. Después cada motor lleva los suyos.
+- La primera vez empiezan con tu resolución, modo de ventana, HDR, sincronía vertical, escalado, generación y arreglo de la lluvia de DirectX 12. La calidad gráfica no se copia: elige un preajuste o cambia cada opción. Después cada motor lleva los suyos.
 - No salen DLSS (es de NVIDIA), el filtro neuronal (usa un modelo de NVIDIA), las carpetas ni el reparto de teclas, que se cambia en el menú de pausa.
 
-No le llegan los mods, los preajustes, Ray Regeneration, los arreglos de HNTR ni el modo estable. «Abrir en modo estable» abre DirectX 12. La prueba de rendimiento solo mide DirectX 12.
+No le llegan los mods, los preajustes de HNTR, sus arreglos ni el modo estable. «Abrir en modo estable» abre DirectX 12.
+
+## Prueba de rendimiento
+
+**Rendimiento → Empezar prueba** mide el motor elegido, con sus ajustes. Los dos pasan por las mismas siete escenas, del mismo archivo de recorrido: cámara, hora, clima, gente, tráfico y explosiones. El historial dice con qué motor se hizo cada prueba.
+
+No son idénticos en todo: DirectX 12 empieza una partida nueva y Vulkan parte de una copia temporal de tu guardado automático, así que hace falta tener uno. Los coches y la gente concretos cambian en cada pasada.
 
 ## Partidas
 
@@ -53,11 +59,11 @@ Las copias automáticas diarias son de DirectX 12. De `vulkan\saves`, haz copia 
 
 ## Cambios sobre WingVIn
 
-La copia entró sin cambios en un commit aparte. HNTR le quita los mods y el lanzador, y le añade tres órdenes: `settings`, que da y cambia sus ajustes (`hntr_settings.rs`, con la traducción que faltaba en `hntr_es.po`); `shaders --json`, para enseñar el progreso; e `import-saves`.
+La copia entró sin cambios en un commit aparte. HNTR le quita los mods, el lanzador y dos programas de Linux, y le añade la prueba de rendimiento (`route/hntr.rs`) y tres órdenes: `settings`, que da y cambia sus ajustes (`hntr_settings.rs`, con la traducción que faltaba en `hntr_es.po`); `shaders --json`, para enseñar el progreso; e `import-saves`.
 
 ## Compilar
 
-`compilar-hntr.ps1` lo incluye; `-SinVulkan` lo deja fuera. Pide Visual Studio con C++, LLVM, glslang y WinFlexBison. Para saber qué falta:
+`compilar-hntr.ps1` lo incluye; `-SinVulkan` lo deja fuera. Pide Visual Studio con C++, LLVM (con `lld-link`), glslang con el nombre `glslangValidator` a la vista, WinFlexBison y Python 3. Valen sus versiones portátiles si están en el `PATH`. Para saber qué falta:
 
 ```powershell
 pwsh -File scripts\compilar-vulkan.ps1 -SoloMirar

@@ -109,6 +109,8 @@ You need Visual Studio 2022 with C++, the Windows SDK, Rust, Node.js, pnpm, Git 
 pwsh -File scripts\compilar-hntr.ps1 -Destino C:\Games\HNTR -Juego 'D:\Games\MyGame'
 ```
 
+The Vulkan engine also needs LLVM, glslang, WinFlexBison and Python 3 ([details](source/docs/hntr-vulkan.md#compilar), in Spanish); add `-SinVulkan` to leave it out.
+
 It builds for your CPU, installs to that folder, prepares the game and deletes the intermediate files. The third-party DLLs listed [here](README.md#componentes-que-no-están-en-el-repositorio) must already be in the destination folder.
 
 ## Credits and license

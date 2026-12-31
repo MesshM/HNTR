@@ -44,7 +44,7 @@ Decisión del dueño del repositorio, 30-12-2026. **Ninguna sesión crea compila
 - **Las demás sesiones entregan código:** commits en su rama y su copia de trabajo. No ejecutan `cargo build`, `cargo test`, `cargo run`, `pnpm build` ni `compilar-hntr.ps1`, no hacen ejecutables ni versiones aparte y no instalan nada.
 - Pueden usar `cargo check` del paquete que tocan, porque no crea ningún programa: con `CARGO_TARGET_DIR` en `C:\Games\HNTR\build\check-<rama>`, nunca mientras exista `C:\Users\Public\inv\v5\MIDIENDO`, y borrando esa carpeta al entregar.
 - Un arreglo sigue llevando su prueba automática escrita. La sesión dice que no la ha ejecutado.
-- **La única prueba de rendimiento es la del lanzador** («Rendimiento → Empezar prueba»), sobre la versión instalada, y la pasa el orquestador. Ni VIrage ni guiones propios, salvo que el dueño lo pida.
+- **La única prueba de rendimiento es la del lanzador** («Rendimiento → Empezar prueba»), sobre la versión instalada, y la pasa el orquestador. Mide el motor elegido en Ajustes, DirectX 12 o Vulkan. Ni VIrage ni guiones propios, salvo que el dueño lo pida.
 - Una versión instrumentada para grabar el perfil (PGO) solo la hace el orquestador, y una sola vez por versión.
 
 ## Agentes: contexto y relevo

@@ -125,6 +125,8 @@ Necesitas Visual Studio 2022 con C++, el SDK de Windows, Rust (la versión se el
 pwsh -File scripts\compilar-hntr.ps1 -Destino C:\Games\HNTR -Juego 'D:\Juegos\MiJuego'
 ```
 
+El motor Vulkan pide además LLVM, glslang, WinFlexBison y Python 3 ([detalle](source/docs/hntr-vulkan.md#compilar)); con `-SinVulkan` no hacen falta.
+
 Compila a medida para tu procesador, instala en esa carpeta, prepara el juego y borra los archivos intermedios. Conserva tus partidas, ajustes, mods y texturas.
 
 ### Componentes que no están en el repositorio

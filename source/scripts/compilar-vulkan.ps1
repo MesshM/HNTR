@@ -31,7 +31,8 @@ $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.e
 $vs = if (Test-Path -LiteralPath $vswhere) { & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1 }
 $winget = "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\*"
 $clang = Buscar 'clang-cl.exe' @("$env:ProgramFiles\LLVM\bin", "$vs\VC\Tools\Llvm\x64\bin")
-$glslang = Buscar 'glslang.exe' @('C:\VulkanSDK\*\Bin', "$env:VULKAN_SDK\Bin", $winget, "$winget\bin")
+# Mesa lo busca con este nombre, que es el antiguo del mismo programa.
+$glslang = Buscar 'glslangValidator.exe' @('C:\VulkanSDK\*\Bin', "$env:VULKAN_SDK\Bin", $winget, "$winget\bin")
 $flex = Buscar 'win_flex.exe' @($winget, 'C:\ProgramData\chocolatey\bin')
 $bison = Buscar 'win_bison.exe' @($winget, 'C:\ProgramData\chocolatey\bin')
 $python = foreach ($c in Get-Command python -All -CommandType Application -ErrorAction SilentlyContinue) {
