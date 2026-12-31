@@ -113,6 +113,7 @@ The bundled launchers clear unknown inherited `LARP_*` variables and keep allowl
 | `LARP_TRAFFIC_DENSITY` | `0.5`–`1` | `1` | Scales road and parked vehicle density at startup. Invalid values warn and use 1. |
 | `LARP_PED_DENSITY` | `0.5`–`1` | `1` | Scales pedestrian targets and regular and scenario densities at startup. Invalid values warn and use 1. |
 | `LARP_GI_ONE_TEXEL` | `1`, `on`, `true`, `yes` | off | The last step of the indirect light (`2dc364df5d3278b8`, `940c2635dc1312f4`) does not read a pixel's depth twice where both reads are of the same texel. Same picture. Turning it on translates those two programs again and no other; turning it off uses the old translations. |
+| `LARP_LIGHT_LATE_LINES` | `1`, `on`, `true`, `yes` | off | The tiled lights (`1cd9bc634417a981`, `48e74d16cbfa45e3`, `6118bc6caf96212f`) work out arithmetic where it is used instead of before the branches in front of it. Same picture. Turning it on translates those three programs again and no other. |
 | `LARP_GAME_DIR` | `<folder>` | unset | The user's dump of the title. An empty value is as unset. |
 | `LARP_BENCH_ROUTE` | `hntr-completo` or route file | unset | Loads a camera route and waits for a playable world. |
 | `LARP_BENCH_RESULT` | `<folder>` | unset | With a route, writes `estado.json`, `cuadros.csv` and `resultado.json`. Use a separate folder for each run. Create `cancelar` there to invalidate the run and close the game. Scene numbers start at 1. Only intervals between real presents within the same flight count. |

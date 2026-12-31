@@ -45,6 +45,9 @@ pub(super) mod word_edits;
 // BEGIN one texel scope
 pub(super) mod one_texel;
 // END one texel scope
+// BEGIN late lines scope
+pub(super) mod late_lines;
+// END late lines scope
 
 use crate::dxbc::{Container, FourCC};
 use crate::ir::Reg;
@@ -1343,6 +1346,11 @@ fn rules_for_in(container: &[u8], sound_legacy_muls: &[u64]) -> [u8; 32] {
         any |= feed_scoped(&[("emit/by_hash/word_edits.rs", true), ("emit/by_hash/one_texel.rs", true)], &mut f);
     }
     // END one texel scope
+    // BEGIN late lines scope
+    if late_lines::keyed(h) {
+        any |= feed_scoped(&[("emit/by_hash/word_edits.rs", true), ("emit/by_hash/late_lines.rs", true)], &mut f);
+    }
+    // END late lines scope
     any |= feed_override(tune_table::override_for(h), &mut f);
     if let Some(tag) = super::hdr_join::cache_tag(h) {
         f.u64(tag);
@@ -2200,7 +2208,8 @@ mod scoped_cache_tests {
         assert_eq!(
             &stock[names.len()..],
             &["emit/window_rooms.rs", "emit/by_hash/gi_probes.rs", "emit/by_hash/gi_probe_activation.rs",
-              "emit/by_hash/word_edits.rs", "emit/by_hash/one_texel.rs"],
+              "emit/by_hash/word_edits.rs", "emit/by_hash/one_texel.rs",
+              "emit/by_hash/late_lines.rs"],
         );
         let conservative = |gates: &[(&str, bool)]| {
             for &(name, open) in gates {
