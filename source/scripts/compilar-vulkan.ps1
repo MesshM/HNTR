@@ -65,7 +65,7 @@ try {
     $arq = if ($Paquete) { 'x86-64-v3' } else { $Cpu }
     $opciones = @('--buildtype', 'release', '-Db_ndebug=true', '-Dvulkan-drivers=amd', '-Dgallium-drivers=', '-Dplatforms=windows',
         '-Dllvm=disabled', '-Dgles1=disabled', '-Dgles2=disabled', '-Dopengl=false', '-Degl=disabled', '-Dvideo-codecs=', '-Dvulkan-layers=',
-        '-Dtools=', '-Dspirv-tools=disabled', "-Dc_args=-march=$arq", "-Dcpp_args=-march=$arq", '-Db_vscrt=md')
+        '-Dtools=', '-Dspirv-tools=disabled', '-Dzlib:default_library=static', "-Dc_args=-march=$arq", "-Dcpp_args=-march=$arq", '-Db_vscrt=md')
     $huella = "$mesa $((Get-FileHash $parche -Algorithm SHA256).Hash) $($opciones -join ' ')"
     # Dos controladores distintos con la misma identidad comparten shaders guardados y pueden parar la gráfica.
     $identidad = [Convert]::ToHexString([Security.Cryptography.SHA1]::HashData([Text.Encoding]::UTF8.GetBytes($huella))).ToLower()
