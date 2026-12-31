@@ -85,6 +85,8 @@ Radeon RX 9060 XT de 16 GB y Ryzen 7 5700X, a 2560×1440 con HDR, FSR Calidad y 
 
 La base es el preajuste PS5 Pro con FSR Calidad y algún extra (seis pasadas); «PC Calidad», una pasada. Son recorridos automáticos con la cámara, con HNTR compilado a medida para Zen 3. [El método, todas las tablas y lo que falta por probar](source/docs/hntr-mediciones.md).
 
+**Novedad de la 1.4.0:** tras una explosión con fuego, HNTR podía quedarse lento hasta cerrar el juego. Arreglado: en la persecución de prueba, con «PC Calidad», el 1 % más lento pasa de 22 a 26 FPS cuando sale ese efecto. En el resto rinde como la 1.3.0.
+
 ## Teclas
 
 | Tecla | Qué hace |

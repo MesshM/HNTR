@@ -1,6 +1,6 @@
 # HNTR 1.4.0: preparar más antes de jugar y mejoras de EngineHook
 
-Escrito el 30-12-2026 sobre `f24c734` (1.3.0). **Programado hasta ahora:** el punto 1.2, completo y sin piloto, por decisión del usuario. Lo demás, no.
+Escrito el 30-12-2026 sobre `f24c734` (1.3.0) y terminado el 31-12-2026. **Qué ha pasado con cada punto:** en [Resultado](#8-resultado). El resto del documento es el plan tal como se escribió.
 
 **Marcas:** «medido» sale de tu equipo; «de ellos» es una cifra de EngineHook, en el suyo; «estimado» es un cálculo.
 
@@ -12,6 +12,7 @@ Escrito el 30-12-2026 sobre `f24c734` (1.3.0). **Programado hasta ahora:** el pu
 - [5. Fuera del plan](#5-fuera-del-plan)
 - [6. Pruebas y orden](#6-pruebas-y-orden)
 - [7. Créditos](#7-créditos)
+- [8. Resultado](#8-resultado)
 
 ## 1. Resumen
 
@@ -97,7 +98,7 @@ Basta una sesión tuya de 10 minutos conduciendo por ciudad.
   - `crates/larp-gpu/src/rpf_packs.rs` las sirve por la misma cola de DirectStorage que usaba el zlib. Si falta una pieza o está dañada, se lee del juego.
   - Interruptor: «Geometría preparada», `[graphics] prepared_pieces`. Al cerrar, el registro dice cuántas se usaron (`rpf_packs: hits=`).
   - **Falta:** el botón del lanzador para prepararla, borrarla y elegir disco. Hoy se hace con la orden.
-- **Primera medida** (prueba del lanzador, una pasada): 514.951 piezas usadas, ninguna fallida. Seis escenas quedan igual; Persecución baja de 34,1 / 22,4 a 29,1 / 19,9 desde la primera explosión. Sin decidir: faltan pasadas alternadas, encendido y apagado.
+- **Medida:** 514.951 piezas usadas, ninguna fallida, y los FPS iguales. La caída que se vio en Persecución era del fallo de las explosiones, no de la geometría. Queda apagada de fábrica.
 - **Plan original** (los pasos 1 y 2 ya no valen):
   1. **Piloto sin gastar 105 GB.** `dstorage/store.rs` ya guarda en disco lo que descomprime de las texturas antiguas. Se amplía a zlib con un tope de 10 GB: das una vuelta, se llena, y la segunda vuelta por el mismo sitio enseña la ganancia real. `LARP_PIECES_STORE=pilot`.
   2. **Conversor completo**, solo si el piloto gana. Lector de los `.rpf` de `EH/enginehook-formats/src/rpf9` y conversión de `EH/enginehook-adapter/src/dstorage/piece_store/convert.rs`. Cada pieza se comprueba al convertirla.
@@ -254,3 +255,30 @@ Añadido el 30-12-2026. Lo investigó Neon por encargo tuyo y se ha comprobado c
 ## 7. Créditos
 
 EngineHook es GPL-3.0 o posterior y desciende de VIctory, larp y Leila. Cada commit que porte algo añade en [`CREDITS.md`](../CREDITS.md) el proyecto, el autor y el archivo, según su `NOTICE` y `docs/provenance.tsv`. Lo que ellos tomaron de otros (la idea de los trabajos de rayos es de PengVIn) se cita también.
+
+## 8. Resultado
+
+31-12-2026. Medido solo con la prueba del lanzador. Cifras en [mediciones](hntr-mediciones.md#hntr-140).
+
+| Punto | Qué pasó | En la 1.4.0 |
+|---|---|---|
+| 0.1 a 0.3 Medidas previas | Frena la gráfica en las siete escenas (98–100 %). El recorrido de rayos cuesta unos 6 ms de procesador por cuadro; las listas de lotes, 0,03 ms; `core_bvh4.rpf`, unos 12 MB por segundo | Los contadores, en el registro |
+| **Fuera del plan: explosiones** | Un shader del fuego hacía perder la memoria rápida de constantes hasta cerrar el juego. Con el arreglo, el 1 % más lento de Persecución sube de 22 a 26 cuando sale el efecto | **Sí, de fábrica** |
+| 1.1 Pipelines en «Preparar» | Programado. Tarda 17 minutos y el juego rehace unos 34.000 de 83.968: no se sabe por qué | Apagado, solo `LARP_PREPARE_PIPELINES` |
+| 1.2 Geometría preparada | Funciona y no sube los FPS. No se ha medido si los objetos aparecen antes. Se prepara y se borra en Sistema → Espacio | Apagada; ocupa 127 GB |
+| 1.3 Rayos de la consola | No se hace: descomprimirlos cuesta poco y el riesgo es alto | No |
+| 1.4 Lista para instalaciones nuevas | Programadas las órdenes para crearla sin nada del juego. No se ha creado ninguna | Sin usar |
+| 1.5 Triángulos para los rayos | No se hace: los convierte la gráfica, no el procesador | No |
+| 2.1 Escritura rápida para Ryzen | Programado y probado: no se nota | Apagado, solo `LARP_BATCH_FILL_PLAIN` |
+| 2.2 Recolector de rayos | Programado y comprobado: 26.850 recorridos sin una diferencia. No sube los FPS, porque frena la gráfica | Apagado, solo `LARP_RT_GATHER` |
+| 3.1 Pase de efectos vacío | Solo se salta la lectura; el borrado no se puede demostrar que sobre. No se nota | Apagado, solo `LARP_SKIP_EMPTY_EFFECTS` |
+| 3.2 Retoques de shaders | Los tres programados y probados juntos: no se nota | Apagados, solo por variable |
+| Más nativo: envío temprano | Programado y probado: resta entre 1 y 2 FPS | Apagado, solo `LARP_EARLY_SUBMIT` |
+| Más nativo: 14 interruptores que ya existían | Probados en tres grupos: no se nota | Siguen apagados |
+| 4.1 Perfil y enlace completo | Hecho: grabado con la prueba del lanzador y medido en dos pasadas. Ni sube los FPS ni ahorra procesador (3,9 ms por cuadro con y sin él) | No. Quedan las opciones `-Grabar` y `-Perfil` del guion |
+| 5 Misiones | 111 cambios programados; 3 se quitaron porque podían dejar una misión esperando. **Sin probar jugando:** la prueba de rendimiento no los usa | Ajuste «Arreglos de misiones», apagado |
+| Fallo encontrado por el camino | `async_order_ring.rs`: según el compilador, el juego se cerraba al entrar. Registros fijados a mano | Sí |
+| 6 Lanzador | Sistema → Espacio, preparar y borrar la geometría, ajuste de misiones | Sí. Sin revisar a mano |
+
+- **No se han ejecutado las pruebas automáticas nuevas:** la regla de esta versión era no hacer compilaciones de prueba. Solo se sabe que compilan.
+- El objetivo de 35 FPS en el 1 % más lento **no se cumple** con «PC Calidad»: se llega en costa y espejos; conduciendo son unos 26. Como frena la gráfica, lo que queda por ganar está en los ajustes gráficos o en abaratar pases, no en el procesador.

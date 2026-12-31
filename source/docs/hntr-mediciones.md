@@ -22,6 +22,54 @@ El equipo y los ajustes son los mismos en las medidas de la 1.1.0 y de la 1.2.0.
 
 ## Rendimiento
 
+### HNTR 1.4.0
+
+Medido el 30 y el 31-12-2026 solo con la prueba del lanzador (`hntr-completo`), con tus ajustes: «PC Calidad», 2560×1440 con HDR, FSR Calidad y generación ×2. FPS reales, media / 1 % más lento.
+
+**En las siete escenas frena la gráfica** (del 98 al 100 % de uso). Por eso las mejoras de procesador no suben los FPS.
+
+#### Las explosiones
+
+El efecto del fuego hacía que HNTR dejara de usar la memoria rápida de constantes hasta cerrar el juego. No sale en todas las pasadas: aquí solo cuentan aquellas en las que salió.
+
+| Persecución, pasadas con el efecto | Pasadas | 1 % más lento | FPS tras el efecto |
+|---|---|---|---|
+| Sin el arreglo | 4 | 21,9 (19,9–23,8) | de 24 a 31 |
+| Con el arreglo (`LARP_AUDITED_FIRE`) | 4 | 26,4 (26,0–26,9) | 35 y 36 |
+
+Las cuatro pasadas con el arreglo llevaban además otros interruptores que no cambian nada (tabla siguiente). Hubo una quinta con el envío temprano, que resta FPS por su cuenta: 23,5, sin caída tras el efecto.
+
+**Es seguro hasta donde se ha comprobado:** en una pasada se calculó dónde escribía cada uno de los 31 usos del shader, y ninguno tocó esa memoria.
+
+#### Todo lo demás
+
+| Configuración | Pasadas | Costa | Campo | Multitud, mediodía | Multitud, lluvia | Espejos | Interior | Persecución |
+|---|---|---|---|---|---|---|---|---|
+| **Base** | 2 | 40,1 / 35,8 | 38,2 / 34,6 | 37,1 / 32,4 | 39,1 / 27,8 | 37,0 / 35,2 | 40,6 / 31,7 | 34,8 / 26,3 |
+| Geometría preparada | 1 | 40,2 / 35,9 | 38,2 / 34,8 | 36,8 / 32,1 | 38,9 / 27,8 | 36,9 / 34,8 | 40,8 / 31,6 | 34,6 / 26,2 |
+| Tres retoques de shaders | 1 | 40,3 / 35,8 | 38,3 / 35,0 | 37,0 / 32,7 | 39,1 / 27,6 | 37,2 / 34,9 | 40,7 / 31,5 | 34,6 / 25,8 |
+| Recolector de rayos (`LARP_RT_GATHER=1`) | 1 | 40,0 / 35,7 | 38,3 / 34,8 | 36,9 / 31,6 | 39,3 / 26,9 | 36,7 / 33,5 | 40,3 / 31,2 | 34,7 / 27,1 |
+| Recolector, efectos vacíos y listas de lotes | 1 | 40,3 / 35,9 | 38,2 / 34,8 | 36,7 / 31,5 | 39,0 / 27,2 | 36,9 / 35,1 | 40,5 / 31,1 | 34,5 / 26,1 |
+| Envío temprano, efectos vacíos y listas de lotes | 1 | 38,8 / 34,2 | 37,1 / 33,7 | 35,6 / 30,7 | 37,1 / 26,4 | 35,6 / 34,1 | 38,9 / 30,5 | 33,6 / 23,5 |
+| Interruptores de envío | 1 | 40,1 / 35,6 | 38,2 / 34,6 | 36,6 / 32,0 | 39,0 / 28,5 | 37,1 / 35,4 | 40,5 / 31,4 | 34,3 / 26,0 |
+| Interruptores de copias por dibujo | 1 | 40,2 / 36,0 | 38,3 / 34,9 | 37,2 / 32,9 | 38,9 / 28,2 | 36,9 / 34,9 | 40,7 / 31,4 | 34,6 / 26,7 |
+| Interruptores de barreras | 1 | 40,1 / 35,7 | 38,2 / 34,6 | 37,0 / 31,9 | 38,9 / 28,4 | 37,2 / 35,3 | 40,3 / 31,5 | 34,9 / 26,9 |
+
+- Desde «Tres retoques», todas menos «Recolector de rayos» llevan el arreglo de las explosiones.
+- **El envío temprano empeora las siete escenas:** añade 60 envíos por cuadro.
+- **El recolector de rayos da lo mismo que el del juego:** 26.850 recorridos y 58,8 millones de objetos comparados, sin una sola diferencia. El original cuesta unos 6 ms de procesador por cuadro.
+- **Con una pasada** no se demuestran diferencias de 1 FPS. Ninguna de estas filas se acerca a lo que pide el plan.
+- **Dos cierres de la gráfica** (`0x887A0006`) en unos 28 arranques, los dos a los 40 segundos de abrir el juego y antes de cualquier explosión, como el de la 1.3.0.
+
+#### Compilar con perfil de uso
+
+| Persecución | Pasadas | Media / 1 % más lento | Procesador por cuadro |
+|---|---|---|---|
+| Sin perfil | 2 | 34,8 / 26,4 y 34,9 / 26,1 | 3,95 y 3,87 ms |
+| Con perfil y enlace completo (Rust 1.100) | 2 | 34,8 / 27,0 y 34,7 / 26,1 | 3,83 y 3,91 ms |
+
+Las otras seis escenas, iguales. No se usa.
+
 ### HNTR 1.3.0
 
 Medido el 30-12-2026 con VIrage 1.0.0 y el recorrido `hntr-escenas` ([qué tiene](hntr-plan-1.3.0.md#el-recorrido-principal-hntr-escenas)), con el motor previo al publicado: lo que se quitó después estaba apagado.

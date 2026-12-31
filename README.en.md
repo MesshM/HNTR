@@ -85,6 +85,8 @@ Check `crash.dmp` and any log before attaching them: they may contain data from 
 
 The baseline is the PS5 Pro preset with FSR Quality and a few extras (six runs); “PC Calidad” is a single run. These are automatic camera routes, with HNTR compiled specifically for Zen 3. [Method, full tables and what is still untested](source/docs/hntr-mediciones.md) (in Spanish).
 
+**New in 1.4.0:** after a fiery explosion, HNTR could stay slow until you closed the game. Fixed: in the test chase, with “PC Calidad”, the 1% low goes from 22 to 26 FPS whenever that effect shows up. Everywhere else it performs like 1.3.0.
+
 ## Keys
 
 | Key | What it does |
