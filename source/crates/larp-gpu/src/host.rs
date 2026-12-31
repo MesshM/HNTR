@@ -31938,6 +31938,22 @@ pub(crate) fn capture_timestamp_freq(queue: usize) -> u64 {
     }).unwrap_or(0))
 }
 
+/// The last signal of the graphics queue, when the card has run everything sent to that queue; `None` while it has not, or
+/// while something sent has no signal behind it yet, or while a submission is under way: its thread holds the lock that a
+/// signal is numbered and sent under, so what is read here is never half of one. Does not wait for that lock.
+pub fn graphics_caught_up() -> Option<u64> {
+    let host = host()?;
+    let submitted = match host.submitted.try_lock() {
+        Ok(submitted) => submitted,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+    };
+    let sent = host.standing_signal(&submitted, crate::queues::GRAPHICS)?;
+    // SAFETY: a plain query of the queue's live fence.
+    let done = unsafe { host.fences[crate::queues::GRAPHICS].GetCompletedValue() };
+    (done != u64::MAX && done >= sent).then_some(sent)
+}
+
 pub(crate) fn capture_completed(queue: usize) -> u64 {
     host().map_or(0, |h| unsafe { h.fences[queue].GetCompletedValue() })
 }

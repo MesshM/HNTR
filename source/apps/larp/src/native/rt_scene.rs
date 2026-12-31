@@ -439,8 +439,14 @@ unsafe fn note_filled_scene(scene: usize, plants: PlantSettings) {
 
 unsafe extern "system" fn insert(scene: usize) {
     unsafe {
-        let original: unsafe extern "system" fn(usize) = std::mem::transmute(base() + INSERT);
-        if scene == 0 || scene != read::<usize>(base() + MAIN_SCENE) {
+        let title: unsafe extern "system" fn(usize) = std::mem::transmute(base() + INSERT);
+        if scene == 0 {
+            // Only the title's walk is asked about a scene that is not there: ours would read it.
+            title(scene);
+            return;
+        }
+        let original = |scene| crate::rt_gather::walk(scene, title);
+        if scene != read::<usize>(base() + MAIN_SCENE) {
             original(scene);
             return;
         }

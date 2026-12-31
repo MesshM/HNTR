@@ -10,6 +10,8 @@ pub(crate) mod async_lend;
 pub(crate) mod async_order_ring;
 #[path = "native/audio_cmd_ring.rs"]
 mod audio_cmd_ring;
+#[path = "native/batch_fill.rs"]
+mod batch_fill;
 mod buffer_deadline;
 mod bench_route;
 mod constant_slab;
@@ -18,6 +20,12 @@ mod constant_uploads;
 mod copyback;
 mod direct;
 mod cpu_guard;
+#[path = "native/cpu_timing.rs"]
+mod cpu_timing;
+#[path = "native/early_submit.rs"]
+mod early_submit;
+#[path = "native/empty_effects.rs"]
+mod empty_effects;
 #[path = "native/char_graph.rs"]
 mod char_graph;
 #[path = "native/heap_events.rs"]
@@ -51,6 +59,8 @@ mod prompt_switch;
 mod rain;
 #[path = "native/run.rs"]
 mod run;
+#[path = "native/rt_gather.rs"]
+mod rt_gather;
 #[cfg(test)]
 #[path = "native/flag_child.rs"]
 mod flag_child;

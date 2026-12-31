@@ -80,8 +80,8 @@ pub mod image {
         MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_EXECUTE_READWRITE, PAGE_NOACCESS, VirtualAlloc, VirtualFree,
     };
 
-    /// Past every offset the guards name.
-    const SIZE: usize = 0xA00_0000;
+    /// Past every offset the guards and the hooks beside them name.
+    const SIZE: usize = 0xAC0_0000;
 
     pub struct Image {
         pub base: usize,
