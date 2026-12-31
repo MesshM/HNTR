@@ -20,6 +20,8 @@ mod constant_uploads;
 mod copyback;
 mod direct;
 mod cpu_guard;
+#[path = "native/empty_effects.rs"]
+mod empty_effects;
 #[path = "native/char_graph.rs"]
 mod char_graph;
 #[path = "native/heap_events.rs"]

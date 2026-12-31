@@ -538,6 +538,7 @@ pub fn run(
     // SAFETY: the validated title image, before any title code runs.
     unsafe { crate::guards::install(&rva_hash_hex, image.base()) };
     crate::batch_fill::install(&rva_hash_hex, image.base());
+    crate::empty_effects::install(&rva_hash_hex, image.base());
     // SAFETY: as above.
     if let Err(why) = unsafe { crate::bench_route::direct::install(&rva_hash_hex, image.base()) } {
         crate::bench_route::mark_error(&format!("autostart: {why}"));

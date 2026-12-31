@@ -125,6 +125,7 @@ Estas piezas vienen de [Suspect](https://github.com/DKSus17/Suspect) 3.0.1 (GPL-
 De EngineHook 3.3.0, Copyright (C) 2026 el proyecto EngineHook (GPL-3.0-or-later). Estos archivos no tienen fila en su `docs/provenance.tsv`: los escribió EngineHook.
 
 - **Escritura rápida de las listas de lotes** (`apps/larp/src/native/batch_fill.rs`): sitio, bucle nuevo y pruebas de `crates/enginehook-adapter/src/batch_list_fill` y `sites/batch-list-fill.toml`.
+- **Pase de efectos vacío** (`apps/larp/src/native/empty_effects.rs`): sitios, contadores e idea de `crates/enginehook-adapter/src/wide_clear` y `sites/wide-clear.toml`. HNTR mantiene el borrado, que EngineHook también salta.
 
 ## Prueba de rendimiento
 
