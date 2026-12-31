@@ -29,7 +29,7 @@ LARP_WATER_GLASS = "1"
 | Distancia de árboles | `[graphics] tree_distance` | `1x`, `1.5x`, `2x` | No está en F10 |
 | Tráfico | `[graphics] traffic_density` | `100`, `90`, `75`, `50` % | Al bajarlo hay menos coches en circulación y aparcados |
 | Peatones | `[graphics] crowd_density` | `100`, `90`, `75`, `50` % | Al bajarlo hay menos gente en la calle |
-| Geometría preparada | `[graphics] prepared_pieces` | `true`, `false` | Usa las piezas de `packs-rpf`, si existe esa carpeta. No está en F10 |
+| Geometría preparada | `[graphics] prepared_pieces` | `true`, `false` | Usa las piezas de `packs-rpf`, si existe esa carpeta. Apagada de fábrica desde la 1.4.0: no sube los FPS. No está en F10 |
 | Arreglos de misiones | `[graphics] script_fixes` | `false`, `true` | Corrige fallos de los guiones del juego al cargarlos. No está en F10 |
 | Niebla limpia | `[graphics] fog_smooth` | `false`, `true` | Quita el rayado de la niebla y el humo |
 | Calidad del trazado de rayos | `[graphics] rt_quality` | `custom`, `performance`, `balanced`, `quality`, `ultra` | También en F10 |

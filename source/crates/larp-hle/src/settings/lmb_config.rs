@@ -2162,7 +2162,7 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     if doc.get_bool("graphics", "fog_smooth").unwrap_or(false) {
         push("LARP_FOG_SMOOTH", "1".to_owned());
     }
-    if doc.get_bool("graphics", "prepared_pieces") == Some(false) {
+    if doc.get_bool("graphics", "prepared_pieces") != Some(true) {
         push("LARP_PREPARED_PIECES", "0".to_owned());
     }
     if doc.get_bool("graphics", "script_fixes").unwrap_or(false) {
@@ -2774,13 +2774,13 @@ vignette = true
     }
 
     #[test]
-    fn startup_plan_leaves_the_prepared_pieces_only_when_they_are_saved_off() {
+    fn startup_plan_uses_the_prepared_pieces_only_when_they_are_saved_on() {
         let off = |text: &str| {
             let plan = build_startup_plan(&LmbDocument::from_file_text(text), false);
             plan.menu_vars.iter().any(|(key, value)| *key == "LARP_PREPARED_PIECES" && value == "0")
         };
         assert!(off("[graphics]\nprepared_pieces = false\n"));
-        assert!(!off("") && !off("[graphics]\nprepared_pieces = true\n"));
+        assert!(off("") && !off("[graphics]\nprepared_pieces = true\n"));
     }
 
     #[test]
