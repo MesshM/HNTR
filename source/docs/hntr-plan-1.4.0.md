@@ -8,6 +8,7 @@ Escrito el 30-12-2026 sobre `f24c734` (1.3.0). **Programado hasta ahora:** el pu
 - [2. Qué se prepara antes de jugar](#2-qué-se-prepara-antes-de-jugar)
 - [3. Reglas](#3-reglas)
 - [4. Fases](#4-fases)
+- [4 bis. Más nativo](#4-bis-más-nativo)
 - [5. Fuera del plan](#5-fuera-del-plan)
 - [6. Pruebas y orden](#6-pruebas-y-orden)
 - [7. Créditos](#7-créditos)
@@ -201,6 +202,22 @@ De EngineHook, `script_fixes`: corrige los guiones del juego en memoria, al carg
 - **Sistema → Espacio:** texturas, geometría y shaders, cada uno con su botón de borrar.
 - Ajustes nuevos solo para lo que haya pasado, en los cuatro sitios de siempre.
 - Medidas, problemas, README y créditos al día.
+
+## 4 bis. Más nativo
+
+Añadido el 30-12-2026. Lo investigó Neon por encargo tuyo y se ha comprobado contra el código.
+
+**Qué es verdad y qué no:** Windows y el controlador de AMD están siempre en medio, también en EngineHook y en cualquier juego de PC. Y HNTR ya graba cada dibujo **directamente** en una lista de D3D12 de PC, desde el hilo del juego: no guarda las órdenes para repetirlas después (`LARP_DEFER_LISTS`, apagado). Lo que sobra está alrededor:
+
+| Capa que sobra | Qué se hace | Tamaño | En la 1.4.0 |
+|---|---|---|---|
+| Constantes leídas por el camino lento tras una explosión | Revisar qué escribe el shader del fuego para no perder la zona rápida | S | Sí, prioridad 1 |
+| Listas ya grabadas que el juego retiene antes de enviarlas | `LARP_EARLY_SUBMIT`, de EngineHook | S | Se programa |
+| Esperas y bloqueos al enviar | Interruptores que ya existían: `LARP_SENDPREP`, `LARP_HOST_OFFLOCK_PREP`, `LARP_PRECISE_COPY_WAIT`, `LARP_INLINE_GFX_PIECES` | S | Se mide |
+| Búsquedas y copias por dibujo | `LARP_REBAR_UPLOADED`, `LARP_W4_MEMO_V2`, `LARP_TABLE_REUSE_V3`, `LARP_COPY_MEMO`, `LARP_WHOLE_ATOMIC`, `LARP_SHADOW_FAST_LOOKUP` | S | Se mide |
+| Barreras más anchas de lo necesario | `LARP_STORE_PROVENANCE`, `LARP_DEEP_BARRIERS`, `LARP_COPY_BATCH_BARRIERS`, `LARP_BARRIERS_SORTED_RT` | S | Se mide |
+| Vigilar la memoria compartida de la consola para saber qué ha cambiado | Enganchar cada sitio del juego que escribe búferes | L | No: riesgo alto |
+| Toda la memoria unificada | Es cambiar de base a EngineHook | Meses | No |
 
 ## 5. Fuera del plan
 
