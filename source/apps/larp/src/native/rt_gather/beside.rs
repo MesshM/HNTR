@@ -199,6 +199,7 @@ pub(super) fn walk(places: &'static Places, scene: usize, title: impl FnOnce()) 
             again(first, second)
         });
         let mut check = Check::new(first, s, &world);
+        check.begin(&m);
         let outer = CHECK.replace(&raw mut check as usize);
         title();
         CHECK.set(outer);
@@ -338,6 +339,7 @@ pub(super) extern "system" fn instance(
                 record,
                 geometry,
                 rows,
+                a5,
                 a6,
                 mask,
                 a8,
@@ -376,6 +378,7 @@ pub(super) extern "system" fn spot(
                 record,
                 geometry,
                 rows,
+                a5,
                 a6,
                 mask,
                 a8,
@@ -415,6 +418,7 @@ pub(super) extern "system" fn strand(
                 record,
                 geometry,
                 rows,
+                a5,
                 a6,
                 mask,
                 a8,
@@ -439,7 +443,7 @@ macro_rules! body {
             if let Some(places) = HERE.get() {
                 let title = Asked(places);
                 with_check(|check, m| {
-                    let theirs = seen_instance(m, record, geometry, rows, a6, mask, a8, a9, [a10, a11, a12, a13]);
+                    let theirs = seen_instance(m, record, geometry, rows, a5, a6, mask, a8, a9, [a10, a11, a12, a13]);
                     check.body(m, &title, $within, title.strand_room(), &theirs);
                 });
             }
@@ -478,6 +482,7 @@ pub(super) extern "system" fn scene_instance(
                 record,
                 geometry,
                 rows,
+                a5,
                 a6,
                 mask,
                 a8,
@@ -626,6 +631,7 @@ fn seen_instance(
     record: usize,
     geometry: usize,
     rows: usize,
+    a5: usize,
     a6: usize,
     mask: usize,
     a8: usize,
@@ -642,6 +648,7 @@ fn seen_instance(
             m.bytes(at + 0x20),
             m.bytes(at + 0x30),
         ],
+        a5: a5 as u32,
         a6: a6 as u8,
         mask: mask as u8,
         a8: a8 as u32,

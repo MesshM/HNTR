@@ -90,6 +90,15 @@ pub trait Hands: Memory {
     fn grow_marked_rows(&mut self, capacity: u32);
 }
 
+/// The numbers [`head`] will answer with, from the state before it.
+pub fn own_numbers<M: Memory>(m: &M, w: &World, s: u64) -> (u32, u32) {
+    let (fl, word) = (m.u8(s + at::MERGE), m.u16(w.build_word));
+    let first = fl & 2 != 0;
+    let within = if first { word.into() } else { u32::MAX };
+    let apart = if fl & 0xFD != 0 { word.wrapping_add(first.into()).into() } else { u32::MAX };
+    (within, apart)
+}
+
 /// The walk's head: the scene's own build records. Answers the numbers of the
 /// first of each kind (all ones without one), which the merged bodies'
 /// instances carry.

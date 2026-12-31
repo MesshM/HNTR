@@ -45,7 +45,7 @@ fn theirs(m: &Sparse, looks: &Looks, at: usize, piece: usize, which: usize) -> (
             record: seen.entry.record,
             geometry: G,
             rows: p.rows,
-            a6: i.a6,
+            a5: 0, a6: i.a6,
             mask: instance_mask(m.u32(G), i.mask),
             a8: 0,
             a9: 0,
@@ -232,7 +232,7 @@ fn kind9_scene() -> Sparse {
 fn spot_call(looks: &Looks, index: usize) -> SeenInstance {
     let Look::Entity(seen) = &looks.entities[0].1 else { panic!("not an entity") };
     let spot = looks.spots_of(seen)[index];
-    SeenInstance { record: seen.entry.record, geometry: G, rows: spot.rows, a6: 0, mask: 0x40, a8: spot.index, a9: 0, a10: 0, a11: 0, a12: 0, a13: 0 }
+    SeenInstance { record: seen.entry.record, geometry: G, rows: spot.rows, a5: 0, a6: 0, mask: 0x40, a8: spot.index, a9: 0, a10: 0, a11: 0, a12: 0, a13: 0 }
 }
 
 #[test]
@@ -285,7 +285,7 @@ fn strand_call(looks: &Looks, index: usize) -> SeenInstance {
     let (m, w) = (strands_scene(), World::test());
     let [r0, r1, r2] = crate::tail::rows_now(&m, &s);
     let rows = [r0, r1, r2, crate::tail::place_now(&m, &w, &s)];
-    SeenInstance { record: seen.entry.record, geometry: G, rows, a6: 0, mask: s.mask, a8: s.index, a9: s.a9, a10: 0, a11: s.a11, a12: 0, a13: 0 }
+    SeenInstance { record: seen.entry.record, geometry: G, rows, a5: 0, a6: 0, mask: s.mask, a8: s.index, a9: s.a9, a10: 0, a11: s.a11, a12: 0, a13: 0 }
 }
 
 #[test]
@@ -389,7 +389,7 @@ fn body_call(looks: &Looks, index: usize) -> (bool, SeenInstance) {
     let within = s.site == Site::Within;
     let (a6, a13) = if within { (6, 1) } else { (4, 0) };
     let rows = crate::tail::body_rows_now(&body_scene(), &Fake::default(), &World::test(), &seen.body.expect("a body"), &s);
-    (within, SeenInstance { record: seen.entry.record, geometry: G, rows, a6, mask: s.mask, a8: s.index, a9: s.a9, a10: 0, a11: 0, a12: 0, a13 })
+    (within, SeenInstance { record: seen.entry.record, geometry: G, rows, a5: 0, a6, mask: s.mask, a8: s.index, a9: s.a9, a10: 0, a11: 0, a12: 0, a13 })
 }
 
 #[test]
@@ -448,7 +448,7 @@ fn the_scenes_own_instance_is_held_to_the_empty_slots_at_the_titles_call() {
     m.put_u32(S + 0x10C, 2).put_u64(S + 0x38, counts).put_u32(counts, 4);
     m.put_u64(record + 8, 0xC000_0000_0000_0000 | ((0b10 << 17) + 0x38)).put_u64(record + 0x10, 0xFFFF_FFFF_FF00_0000);
     let looks = looks(&m, &t);
-    let call = SeenInstance { record, geometry: w.scene_geometry, rows: [[0; 16]; 4], a6: 0, mask: 0x40, a8: 0, a9: 0, a10: 0, a11: 0, a12: 0, a13: 0 };
+    let call = SeenInstance { record, geometry: w.scene_geometry, rows: [[0; 16]; 4], a5: 0, a6: 0, mask: 0x40, a8: 0, a9: 0, a10: 0, a11: 0, a12: 0, a13: 0 };
     let mut check = Check::new(&looks, S, &w);
     check.scene_instance(&m, &call);
     assert_eq!((check.tally.same_scene, check.tally.total_different), (1, 0));
@@ -639,4 +639,61 @@ fn the_titles_row_is_asked_for_a_tagged_kind_18_entity_and_may_refuse_it() {
     check.tagged(&m, E0, 0xBEEF, 4);
     check.tagged(&m, 0x1234, 0, 0);
     assert_eq!(check.tally.first.iter().map(|d| d.what).collect::<Vec<_>>(), ["tagged-count", "tagged-title-only"]);
+}
+
+#[test]
+fn an_instance_the_title_owes_and_its_number_are_checked() {
+    let (mut m, t, w) = (scene(), Fake::default(), World::test());
+    m.put_u32(G, 7 << 16);
+    let looks = looks(&m, &t);
+    let (g, i) = theirs(&m, &looks, 0, 0, 0);
+    let first = |check: Check<'_>| check.tally.first.first().map(|d| d.what);
+    let mut check = Check::new(&looks, S, &w);
+    check.geometry(&m, &g);
+    check.geometry_answer(&m, G);
+    check.instance(&m, &SeenInstance { a5: 7, ..i });
+    assert_eq!((check.tally.same_instance, first(check)), (1, None));
+    let mut check = Check::new(&looks, S, &w);
+    check.geometry(&m, &g);
+    check.geometry_answer(&m, G);
+    check.instance(&m, &SeenInstance { a5: 8, ..i });
+    assert_eq!(first(check), Some("instance-a5"));
+    // The next geometry comes with no instance for this one; without a
+    // geometry none is due.
+    let (next, _) = theirs(&m, &looks, 0, 0, 2);
+    for (answer, what) in [(G, Some("instance-ours-only")), (0, None)] {
+        let mut check = Check::new(&looks, S, &w);
+        check.geometry(&m, &g);
+        check.geometry_answer(&m, answer);
+        check.geometry(&m, &next);
+        assert_eq!(first(check), what);
+    }
+}
+
+#[test]
+fn a_scenes_own_instance_the_title_does_not_add_is_a_difference_once() {
+    let (mut m, t, w) = (scene(), Fake::default(), World::test());
+    let counts = 0xE_1000u64;
+    let looks = looks(&m, &t);
+    let missing = |m: &Sparse, tail: bool| {
+        let mut check = Check::new(&looks, S, &w);
+        if tail {
+            check.tail(m);
+        }
+        check.finish(m).first.iter().filter(|d| d.what == "scene-instance-ours-only").count()
+    };
+    m.put_u32(S + 0x10C, 2).put_u64(S + 0x38, counts).put_u32(counts, 4);
+    assert_eq!([missing(&m, false), missing(&m, true)], [1, 1]);
+    m.put_u32(counts + 4, 1);
+    assert_eq!(missing(&m, false), 0, "no slot is empty");
+}
+
+#[test]
+fn the_heads_numbers_are_known_before_it() {
+    let (mut m, w) = (Sparse::default(), World::test());
+    m.put_u16(w.build_word, 9);
+    for (merge, numbers) in [(0u8, (u32::MAX, u32::MAX)), (2, (9, u32::MAX)), (1, (u32::MAX, 9)), (3, (9, 10)), (6, (9, 10))] {
+        m.put_u8(S + 0x40A, merge);
+        assert_eq!(crate::commit::own_numbers(&m, &w, S), numbers, "{merge}");
+    }
 }

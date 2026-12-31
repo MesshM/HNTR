@@ -42,6 +42,8 @@ pub struct SeenInstance {
     pub record: u64,
     pub geometry: u64,
     pub rows: [[u8; 16]; 4],
+    /// The number of the build record.
+    pub a5: u32,
     pub a6: u8,
     pub mask: u8,
     pub a8: u32,
@@ -232,6 +234,12 @@ const SPOT_ROWS: [&str; 8] = [
     "spot-row3-high",
 ];
 
+/// The number of the build record of the geometry an instance is about to be
+/// added for: the geometry's own by then, which is what the commit hands on.
+fn number<M: Memory>(m: &M, theirs: &SeenInstance) -> u64 {
+    (m.u32(theirs.geometry) >> 16).into()
+}
+
 /// Half of a row of four, as one number.
 fn half(rows: &[[u8; 16]; 4], i: usize) -> u64 {
     let mut b = [0u8; 8];
@@ -254,6 +262,12 @@ pub struct Check<'a> {
     /// The call the title made last, if it was one of ours: the instance
     /// that follows belongs to it.
     last: Option<(usize, usize, Call)>,
+    /// The title got a geometry for that call, and it is one that an
+    /// instance follows at once.
+    owed: bool,
+    /// The numbers of the scene's own build records, which the instances of
+    /// merged bodies carry ([`Check::begin`]).
+    own: Option<(u32, u32)>,
     /// The title's function was called for the record the check is on.
     given_done: bool,
     /// The next of the look's strands handed to the simple-model function.
@@ -265,6 +279,8 @@ pub struct Check<'a> {
     pending: Option<Pending>,
     near_taken: bool,
     tagged_done: bool,
+    /// The scene's own instance was added, or its absence noted.
+    scene_done: bool,
     /// The function after the scene's own instance was called.
     tail_done: bool,
     /// The places still expected for the piece of a kind 9 entity whose
@@ -287,7 +303,33 @@ impl<'a> Check<'a> {
                 Look::Entity(_) => tally.general += 1,
             }
         }
-        Self { looks, scene, world, at: 0, piece: 0, call: 0, cut: 0, last: None, given_done: false, next_part: 0, next_near: 0, pending: None, near_taken: false, tagged_done: false, tail_done: false, spots: None, strands: None, body: None, tally }
+        Self { looks, scene, world, at: 0, piece: 0, call: 0, cut: 0, last: None, owed: false, own: None, given_done: false, next_part: 0, next_near: 0, pending: None, near_taken: false, tagged_done: false, scene_done: false, tail_done: false, spots: None, strands: None, body: None, tally }
+    }
+
+    /// Before the title's walk: what its head will number the scene's own
+    /// build records. Without it those numbers are not checked.
+    pub fn begin<M: Memory>(&mut self, m: &M) {
+        self.own = Some(crate::commit::own_numbers(m, self.world, self.scene));
+    }
+
+    /// The instance that belongs to the last geometry is due by now.
+    fn flush_instance(&mut self) {
+        let last = self.last.take();
+        if !std::mem::take(&mut self.owed) {
+            return;
+        }
+        let Some((at, piece, call)) = last else { return };
+        let looks = self.looks;
+        let Look::Entity(seen) = &looks.entities[at].1 else { return };
+        let piece = looks.pieces_of(seen)[piece].piece;
+        self.differ("instance-ours-only", seen.entry.kind, seen.entry.entity, piece, call.which, 1, 0);
+    }
+
+    /// The scene's own instance is due by now.
+    fn flush_scene<M: Memory>(&mut self, m: &M) {
+        if !std::mem::replace(&mut self.scene_done, true) && crate::after::own(m, self.scene).is_some() {
+            self.differ("scene-instance-ours-only", 0xFF, 0, 0, 0, 1, 0);
+        }
     }
 
     fn differ(&mut self, what: &'static str, kind: u8, entity: u64, piece: u64, which: u32, ours: u64, theirs: u64) {
@@ -393,6 +435,7 @@ impl<'a> Check<'a> {
         let Some((at, piece, call)) = self.last else { return };
         let looks = self.looks;
         let Look::Entity(seen) = &looks.entities[at].1 else { return };
+        self.owed = answer != 0 && !(seen.entry.strands || seen.entry.kind9);
         if call.which != 0 || answer == 0 {
             return;
         }
@@ -447,6 +490,7 @@ impl<'a> Check<'a> {
         let ours = &strands[i];
         let mut fields = vec![
             ("strand-record", seen.entry.record, theirs.record),
+            ("strand-a5", number(m, theirs), theirs.a5.into()),
             ("strand-a6", u64::from(seen.entry.high_125) << 2, theirs.a6.into()),
             ("strand-mask", ours.mask.into(), theirs.mask.into()),
             ("strand-a9", ours.a9, theirs.a9),
@@ -486,6 +530,7 @@ impl<'a> Check<'a> {
         self.spots = Some(c);
         let mut fields = vec![
             ("spot-record", seen.entry.record, theirs.record),
+            ("spot-a5", number(m, theirs), theirs.a5.into()),
             ("spot-a6", 0, theirs.a6.into()),
             ("spot-mask", crate::kind9::spot_mask(m.u64(seen.entry.record + 8)).into(), theirs.mask.into()),
             ("spot-a9", 0, theirs.a9),
@@ -637,6 +682,9 @@ impl<'a> Check<'a> {
             ("body-a12", 0, theirs.a12.into()),
             ("body-a13", a13.into(), theirs.a13.into()),
         ];
+        if let Some(own) = self.own {
+            fields.push(("body-a5", if within { own.0 } else { own.1 }.into(), theirs.a5.into()));
+        }
         // As for a strand with pieces of its own: the rows are made of
         // what the strand's record holds at the title's call.
         if let Some(b) = seen.body {
@@ -653,7 +701,7 @@ impl<'a> Check<'a> {
     pub fn given<M: Memory>(&mut self, m: &M, which: Unported, theirs: &SeenCall) {
         self.flush_spots();
         self.flush_strands();
-        self.last = None;
+        self.flush_instance();
         let looks = self.looks;
         let entity = m.u64(theirs.record);
         let from = self.at + usize::from(self.given_done);
@@ -738,6 +786,7 @@ impl<'a> Check<'a> {
     /// is follows from the instances added before it, so the rule is
     /// asked at this moment.
     pub fn scene_instance<M: Memory>(&mut self, m: &M, theirs: &SeenInstance) {
+        self.scene_done = true;
         let Some(word) = crate::after::own(m, self.scene) else {
             self.differ("scene-instance-title-only", 0xFF, 0, 0, 0, 0, 1);
             return;
@@ -747,6 +796,7 @@ impl<'a> Check<'a> {
             ("scene-instance-slots", word, m.u64(theirs.record + 8) & crate::after::WORD1),
             ("scene-instance-word", crate::after::WORD2, m.u64(theirs.record + 0x10)),
             ("scene-instance-geometry", self.world.scene_geometry, theirs.geometry),
+            ("scene-instance-a5", 0, theirs.a5.into()),
             ("scene-instance-a6", 0, theirs.a6.into()),
             ("scene-instance-mask", 0x40, theirs.mask.into()),
             ("scene-instance-a8", 0, theirs.a8.into()),
@@ -774,7 +824,7 @@ impl<'a> Check<'a> {
         if self.strands.is_some_and(|c| c.entity != theirs.entity || c.piece_at != theirs.piece) {
             self.flush_strands();
         }
-        self.last = None;
+        self.flush_instance();
         let looks = self.looks;
         let which = theirs.args.which;
         // The record this call belongs to: the one the title is on, or, when
@@ -847,6 +897,7 @@ impl<'a> Check<'a> {
 
     /// The title is about to add an instance for the geometry it just got.
     pub fn instance<M: Memory>(&mut self, m: &M, theirs: &SeenInstance) {
+        self.owed = false;
         let Some((at, pi, call)) = self.last.take() else {
             self.differ("instance-title-only", 0xFF, m.u64(theirs.record), 0, 0, 0, 1);
             return;
@@ -861,6 +912,7 @@ impl<'a> Check<'a> {
         };
         let mut fields = vec![
             ("instance-record", seen.entry.record, theirs.record),
+            ("instance-a5", number(m, theirs), theirs.a5.into()),
             ("instance-a6", ours.a6.into(), theirs.a6.into()),
             ("instance-mask", instance_mask(m.u32(theirs.geometry), ours.mask).into(), theirs.mask.into()),
             ("instance-a8", a8.into(), theirs.a8.into()),
@@ -877,6 +929,8 @@ impl<'a> Check<'a> {
 
     /// The title's walk is over: what the look still expected is missed.
     pub fn finish<M: Memory>(mut self, m: &M) -> Tally {
+        self.flush_instance();
+        self.flush_scene(m);
         self.flush_spots();
         self.flush_strands();
         self.tally.parts_given = self.looks.parts_given;

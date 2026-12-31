@@ -36,7 +36,7 @@ impl Check<'_> {
     pub fn near_entity<M: Memory>(&mut self, m: &M, theirs: &SeenNear) {
         self.flush_spots();
         self.flush_strands();
-        self.last = None;
+        self.flush_instance();
         self.pending = None;
         let calls = &self.looks.near_calls;
         let entity = m.u64(theirs.record);
@@ -179,6 +179,8 @@ impl Check<'_> {
 
     /// The walk is about to call the title's last function for the scene.
     pub fn tail<M: Memory>(&mut self, m: &M) {
+        self.flush_instance();
+        self.flush_scene(m);
         if self.tail_done || !crate::after::tail_due(m, self.scene) {
             self.differ("tail-title-only", 0xFF, 0, 0, 0, 0, 1);
         } else {
