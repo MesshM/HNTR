@@ -499,6 +499,7 @@ impl<'a> Setup<'a> {
             program: self.tool(tool),
             args,
             working_dir: self.root.clone(),
+            env: Vec::new(),
         };
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         let Self {

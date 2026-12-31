@@ -206,6 +206,8 @@ impl Install {
 #[derive(Default)]
 pub(crate) struct FakeTools {
     pub(crate) calls: RefCell<Vec<(Tool, Vec<String>)>>,
+    /// Variables de la última orden de pipelines.
+    pipeline_env: RefCell<Vec<(String, String)>>,
     pub(crate) cancel: AtomicBool,
     pub(crate) fail_after_archives: Cell<Option<usize>>,
     pub(crate) cancel_after_archives: Cell<Option<usize>>,
@@ -275,6 +277,18 @@ impl FakeTools {
 
     pub(crate) fn forget_calls(&self) {
         self.calls.borrow_mut().clear();
+    }
+
+    /// Argumentos y variables de la orden de pipelines.
+    pub(crate) fn precompiled(&self) -> (Vec<String>, Vec<(String, String)>) {
+        let calls = self.calls.borrow();
+        let args = calls
+            .iter()
+            .rev()
+            .find(|(tool, _)| *tool == Tool::PipelineCompiler)
+            .map(|(_, args)| args.clone())
+            .expect("the pipeline command was run");
+        (args, self.pipeline_env.borrow().clone())
     }
 
     fn convert(&self, call: &mut Call<'_>) -> Result<ToolExit> {
@@ -504,6 +518,13 @@ impl ToolRunner for FakeTools {
             (Tool::TextureBaker, "verify-pack") => self.verify_pack(&mut call),
             (Tool::ShaderBaker, "bake") => self.bake_shaders(&mut call),
             (Tool::ShaderBaker, "verify") => self.verify_shaders(&mut call),
+            (Tool::PipelineCompiler, "precompile") => {
+                *self.pipeline_env.borrow_mut() = command.env.clone();
+                call.out("precompile: 5 recipes listed, 4 chosen, 1 already compiled, 3 to compile, 1 without shaders");
+                call.out("precompile: 2/3 compiled, 2 made, 0 faulty, 2.0/s");
+                call.out("precompile: compiled=3 made=3 skipped_warm=1 faulty_skipped=0 wall_s=1.00 rate_per_s=3.0");
+                done()
+            }
             (tool, action) => panic!("unexpected {tool:?} {action}"),
         }
     }

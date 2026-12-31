@@ -837,7 +837,7 @@ impl NativeSetupViewState {
             CheckingSource | Converting | VerifyingConversion => ConvertExecutable,
             VerifyingExistingTextures | BakingTextures => BakeTexturePacks,
             VerifyingTextures => VerifyPacks,
-            BakingShaders | VerifyingShaders | Complete => LocalShaderSetup,
+            BakingShaders | VerifyingShaders | CompilingPipelines | Complete => LocalShaderSetup,
         };
         if stage == LocalShaderSetup {
             self.set_stage_status(ConvertExecutable, done("Executable verified"));

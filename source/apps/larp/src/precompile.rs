@@ -61,6 +61,18 @@ pub(crate) struct Args {
     title_dir: Option<PathBuf>,
     #[arg(
         long,
+        value_name = "LMB_TOML",
+        help = "Apply the saved settings as a start does, so what is compiled is what the game will ask for"
+    )]
+    config: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "EXE",
+        help = "Title executable, to read the build's seed of drawn and quad pipelines"
+    )]
+    title_exe: Option<PathBuf>,
+    #[arg(
+        long,
         help = "Exit cleanly without error when no created-pipelines.bin exists yet (first-boot skip)"
     )]
     skip_missing_catalog: bool,
@@ -157,7 +169,34 @@ pub(crate) fn run(args: &Args) -> Result<()> {
     if let Some(game) = &args.check_sources {
         return check_sources(game);
     }
+    let _claim = larp_hle::settings::boot::ReleaseOnDrop;
+    if let Some(config) = &args.config {
+        apply_startup_settings(config);
+    }
+    if let Some(exe) = &args.title_exe {
+        seed_from_title(exe)?;
+    }
     parent(args, effective_settings.as_deref(), &pipelines, &shaders)
+}
+
+/// The variables a start of the game sets from `lmb.toml`, set here before the
+/// graphics device is made. Workers inherit them.
+fn apply_startup_settings(config: &Path) {
+    let active = larp_hle::settings::lmb_config::resolve_active_path(Some(config));
+    larp_hle::settings::lmb_config::set_active_path(active);
+    // With a settings file the executable is not read.
+    crate::run::menu_choices(Path::new("title.exe"), None, None);
+}
+
+/// Seeds the drawn and quad pipeline lists as `run` does, so a quad variant the
+/// game will keep is compiled here too.
+fn seed_from_title(exe: &Path) -> Result<()> {
+    let bytes = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
+    if let Some(build) = larp_game::identify(&blake3::hash(&bytes).to_hex()) {
+        let seed = build.seed_pipelines;
+        larp_hle::modules::d3d12x::seed_pipelines(seed.drawn, seed.quads);
+    }
+    Ok(())
 }
 
 pub(crate) fn default_split(logical: usize, ram_gib: Option<u64>) -> (usize, usize) {
@@ -478,6 +517,9 @@ pub(crate) fn parse_line(line: &str) -> Option<Line> {
 fn worker(args: &Args, manifest: &Path, pipelines: &Path) -> Result<()> {
     let private = manifest.parent().context("the manifest has no folder")?;
     let (_alive, ordinals) = claim_worker_dir(private, manifest)?;
+    if let Some(exe) = &args.title_exe {
+        seed_from_title(exe)?;
+    }
     larp_hle::modules::d3d12x::use_shader_cache(private.join(SHADERS_DIR), private.to_path_buf());
     larp_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
     let setup = precompile::Worker {
@@ -518,6 +560,7 @@ struct Supervisor<'a> {
     run_id: &'a str,
     cache_dir: &'a Path,
     settings: Option<&'a Path>,
+    title_exe: Option<&'a Path>,
     pipelines: &'a Path,
     shaders: &'a Path,
     threads: usize,
@@ -605,6 +648,7 @@ fn parent(args: &Args, effective_settings: Option<&Path>, pipelines: &Path, shad
         run_id: &run_id,
         cache_dir: &args.cache_dir,
         settings: effective_settings,
+        title_exe: args.title_exe.as_deref(),
         pipelines,
         shaders,
         threads,
@@ -1043,6 +1087,7 @@ fn poll_until<C, S>(
 fn worker_args(
     cache_dir: &Path,
     settings: Option<&Path>,
+    title_exe: Option<&Path>,
     manifest: &Path,
     shard: &str,
     threads: usize,
@@ -1055,6 +1100,10 @@ fn worker_args(
     if let Some(settings) = settings {
         out.push(std::ffi::OsString::from("--settings"));
         out.push(settings.as_os_str().to_owned());
+    }
+    if let Some(exe) = title_exe {
+        out.push(std::ffi::OsString::from("--title-exe"));
+        out.push(exe.as_os_str().to_owned());
     }
     out.extend([
         std::ffi::OsString::from("--worker-manifest"),
@@ -1082,6 +1131,7 @@ fn spawn_worker(
     for arg in worker_args(
         context.cache_dir,
         context.settings,
+        context.title_exe,
         manifest,
         shard,
         threads,
@@ -1850,9 +1900,13 @@ mod tests {
         assert!(resolved_env.join(CATALOG_FILE).is_file());
 
         // 4. Worker argv forwards `--settings` and round-trips through clap Args.
-        let argv = worker_args(&base, Some(&ini), Path::new("m.bin"), "1-0", 4);
+        let exe = root.join("title.exe");
+        let argv = worker_args(&base, Some(&ini), Some(&exe), Path::new("m.bin"), "1-0", 4);
         let parsed = Wrapper::try_parse_from(&argv).unwrap().args;
         assert_eq!(parsed.settings.as_deref(), Some(ini.as_path()));
+        assert_eq!(parsed.title_exe.as_deref(), Some(exe.as_path()));
+        // The settings file is applied by the parent only: workers inherit its variables.
+        assert!(parsed.config.is_none());
         assert_eq!(
             resolve_pipelines_dir_from(&parsed.cache_dir, None, parsed.settings.as_deref()),
             settings_dir

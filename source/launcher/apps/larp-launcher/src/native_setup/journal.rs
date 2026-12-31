@@ -141,6 +141,22 @@ pub enum ShaderRecord {
     },
 }
 
+/// Con qué se compilaron los pipelines por última vez: si cambia, conviene repetirlo.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PipelineRecord {
+    /// Falso mientras compila: si se pausa o falla, queda pendiente.
+    #[serde(default)]
+    pub done: bool,
+    #[serde(default)]
+    pub gpu: Option<String>,
+    #[serde(default)]
+    pub driver: Option<u64>,
+    #[serde(default)]
+    pub runtime_sha256: String,
+    #[serde(default)]
+    pub hdr: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingFile {
     pub name: String,
@@ -169,6 +185,8 @@ pub struct SetupJournal {
     pub textures: TextureRecord,
     #[serde(default)]
     pub shaders: Option<ShaderRecord>,
+    #[serde(default)]
+    pub pipelines: Option<PipelineRecord>,
     #[serde(default)]
     pub pending: Option<PendingPublish>,
     /// When executable and shader preparation completed.

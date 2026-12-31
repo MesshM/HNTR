@@ -14,6 +14,7 @@ interface Inicio {
   rendimiento: boolean; restablecer: boolean; antivirus: string | null
   raiz: string; juego: string | null; listo: boolean; detalle: string; grafica: string | null; vramMib: number | null
   ramMib: number; monitores: [string, string][]; jugando: boolean; preparando: boolean; version: string; cierreGrafica: boolean
+  pipelinesPendientes: boolean
 }
 interface Ajuste {
   id: string; clave: string; grupo: string; apartado: string; reinicia: boolean; nota: string; bloqueado: boolean; efectivo: string; nombre: string; etiqueta: string; leyenda: string; coste: string; tipo: string; opciones: string[]
@@ -111,6 +112,7 @@ function montar(): void {
             <div role="status"><strong id="home-title"></strong><span id="home-detail"></span></div>
             <button type="button" class="btn primary btn-launch" id="home-launch" data-accion="principal"></button>
             <div class="cierre" id="home-cierre" hidden><span>La última partida se cerró por un fallo de la gráfica.</span>${boton('estable', 'Abrir en modo estable', 'sm')}</div>
+            <div class="cierre" id="home-pipelines" hidden><span>Faltan pipelines por compilar; si no, el juego lo hace al abrir.</span>${boton('preparar', 'Compilar ahora', 'sm')}</div>
             <div class="shader-progress" id="home-progress" hidden><div><span class="shader-pct" id="pct"></span><span id="pct-texto"></span></div>
               <div class="progress-track" id="pista" role="progressbar" aria-label="Progreso"><div class="progress-fill" id="relleno"></div></div></div>
           </div>
@@ -141,7 +143,7 @@ function preguntar(texto: string): Promise<boolean> {
 const etapas: Record<string, string> = {
   CheckingSource: 'Comprobando el juego', Converting: 'Convirtiendo el juego', VerifyingConversion: 'Verificando la conversión',
   VerifyingExistingTextures: 'Comprobando texturas ya hechas', BakingTextures: 'Preparando texturas', VerifyingTextures: 'Verificando texturas',
-  BakingShaders: 'Preparando shaders', VerifyingShaders: 'Verificando shaders', Complete: 'Terminado',
+  BakingShaders: 'Preparando shaders', VerifyingShaders: 'Verificando shaders', CompilingPipelines: 'Compilando pipelines', Complete: 'Terminado',
 }
 
 function estado(): [string, string, string, boolean] {
@@ -176,6 +178,7 @@ function pintarEstado(): void {
   }
   // Solo si el motor conoce el modo estable.
   el('home-cierre').hidden = !(datos?.cierreGrafica && datos.listo && !ocupado() && valor('diag.safe_mode'))
+  el('home-pipelines').hidden = !(datos?.pipelinesPendientes && datos.listo && !ocupado())
   const barra = !!parar && !!paso
   el('home-progress').hidden = !barra
   if (barra && paso) {

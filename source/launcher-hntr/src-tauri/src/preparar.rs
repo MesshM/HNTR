@@ -1,8 +1,10 @@
 //! Conversión del juego, shaders y texturas con la misma biblioteca que usa el arranque.
 use crate::{App, Salida, texto};
 use larp_launcher::native_setup::{
-    ProcessRunner, SetupCancelled, SetupProgress, SetupRequest, ShaderMode, bake_texture_packs, prepare_core, recorded_source,
+    PipelineOutcome, ProcessRunner, SetupCancelled, SetupProgress, SetupRequest, ShaderMode, bake_texture_packs,
+    compile_pipelines, prepare_core, prepare_pipelines_enabled, recorded_source,
 };
+use larp_launcher::{discover, launch};
 use serde::Serialize;
 use anyhow::{Context, Result};
 use std::{
@@ -39,6 +41,35 @@ fn peticion(root: &Path, origen: &Path) -> SetupRequest {
     pedido
 }
 
+/// La última etapa, apagada salvo con `LARP_PREPARE_PIPELINES=1`. Que falle no impide jugar:
+/// el juego compila al abrir lo que falte. Devuelve el aviso si algo falló.
+fn pipelines(
+    pedido: &SetupRequest,
+    cancelar: &AtomicBool,
+    avisar: &mut dyn FnMut(SetupProgress),
+) -> Result<Option<String>> {
+    if !prepare_pipelines_enabled() {
+        return Ok(None);
+    }
+    let fin = compile_pipelines(pedido, &discover::hardware(), &ProcessRunner, cancelar, avisar);
+    let registrar = |linea: String| launch::launcher_log(&pedido.install_dir, &linea);
+    let aviso = match fin {
+        Ok(fin) => {
+            registrar(format!("Pipelines antes de jugar: {fin:?}"));
+            match fin {
+                PipelineOutcome::Failed(motivo) => Some(motivo),
+                _ => None,
+            }
+        }
+        Err(error) if error.is::<SetupCancelled>() => return Err(error),
+        Err(error) => {
+            registrar(format!("Pipelines antes de jugar: {error:#}"));
+            Some(format!("{error:#}"))
+        }
+    };
+    Ok(aviso.map(|motivo| format!("Todo listo, pero no se compilaron todos los pipelines; el juego lo hará al abrir. {motivo}")))
+}
+
 #[tauri::command(async)]
 pub fn preparar(handle: AppHandle, app: State<'_, App>, origen: PathBuf) -> Salida<()> {
     let _guard = app.guardar.lock().unwrap();
@@ -59,11 +90,12 @@ pub fn preparar(handle: AppHandle, app: State<'_, App>, origen: PathBuf) -> Sali
         let fin = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             prepare_core(&pedido, &ProcessRunner, &app.cancelar, &mut avisar)
                 .and_then(|_| bake_texture_packs(&pedido, &ProcessRunner, &app.cancelar, &mut avisar))
+                .and_then(|_| pipelines(&pedido, &app.cancelar, &mut avisar))
         }))
         .unwrap_or_else(|_| Err(anyhow::anyhow!("La preparación falló de forma inesperada.")));
         app.preparando.store(false, Ordering::SeqCst);
-        let error = fin.err().map(|e| {
-            if e.is::<SetupCancelled>() { "Preparación en pausa. Al seguir, continúa donde quedó.".into() } else { crate::falta_archivo(&app.root).unwrap_or_else(|| texto(e)) }
+        let error = fin.unwrap_or_else(|e| {
+            Some(if e.is::<SetupCancelled>() { "Preparación en pausa. Al seguir, continúa donde quedó.".into() } else { crate::falta_archivo(&app.root).unwrap_or_else(|| texto(e)) })
         });
         let _ = handle.emit("preparado", error);
     });
@@ -90,5 +122,8 @@ pub fn sin_ventana(root: &Path, origen: Option<PathBuf>) -> Result<()> {
     prepare_core(&pedido, &ProcessRunner, &seguir, &mut avisar)?;
     let fin = bake_texture_packs(&pedido, &ProcessRunner, &seguir, &mut avisar)?;
     println!("Listo: {} texturas nuevas, {} ya hechas", fin.textures_baked, fin.textures_kept);
+    if let Some(aviso) = pipelines(&pedido, &seguir, &mut avisar)? {
+        println!("{aviso}");
+    }
     Ok(())
 }

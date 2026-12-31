@@ -716,6 +716,10 @@ pub struct Hardware {
     pub power_saver_active: Option<bool>,
     #[serde(default)]
     pub dualsense_connected: bool,
+    /// Versión del paquete del controlador de la gráfica elegida, la misma que separa la caché
+    /// de pipelines del motor.
+    #[serde(default)]
+    pub driver: Option<u64>,
 }
 
 impl Hardware {
@@ -1088,6 +1092,7 @@ pub fn hardware() -> Hardware {
                 });
                 hw.gpu_arch = detect_gpu_arch(Some(d.VendorId), Some(&gpu_name)).map(Into::into);
                 hw.gpu = Some(gpu_name);
+                hw.driver = a.CheckInterfaceSupport(&IDXGIDevice::IID).ok().map(|v| v as u64);
             }
             for i in 0..16 {
                 let Ok(a) = f.EnumAdapters1(i) else { break };

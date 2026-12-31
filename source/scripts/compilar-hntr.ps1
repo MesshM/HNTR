@@ -15,7 +15,7 @@ $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $tru
 $fuente = if ($Fuente) { (Resolve-Path $Fuente).Path } else { Split-Path $PSScriptRoot }
 New-Item -ItemType Directory -Force $Destino | Out-Null
 $Destino = (Resolve-Path $Destino).Path; $build = Join-Path $Destino 'build\instalar'; $tools = Join-Path $Destino 'tools'
-if (-not $Paquete -and (Get-Process larp, HNTR -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Destino\*" }) ) { throw 'Cierra HNTR y el juego antes de compilar.' }
+if (-not $Paquete -and (Get-Process larp, HNTR, hntr-precompile -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Destino\*" }) ) { throw 'Cierra HNTR y el juego antes de compilar.' }
 if (-not $Juego) {
     $anterior = Join-Path $Destino 'larp-game-dir.txt'
     if (-not (Test-Path -LiteralPath $anterior)) { throw 'En una instalación nueva, indica la carpeta de tu juego con -Juego.' }
@@ -98,6 +98,8 @@ if ($Paquete) {
     New-Item -ItemType Directory -Force "$hoja\tools", "$hoja\D3D12", "$hoja\bin\fsr", $Paquete | Out-Null
     Copy-Item $hal, $gut, "$build\convert\release\larp-convert.exe", "$build\baker\release\larp-baker.exe", "$build\motor\release\larp-shader-baker.exe", "$build\motor\release\larp_runtime.dll" "$hoja\tools"
     Copy-Item $json "$hoja\tools"
+    # La orden de consola del motor, para compilar los pipelines en «Preparar». Va junto a HNTR.exe: busca D3D12 a su lado.
+    Copy-Item "$build\motor\release\larp.exe" "$hoja\hntr-precompile.exe"
     Copy-Item "$build\lanzador\release\HNTR.exe", "$fuente\packaging\shader_tune_table.json", "$fuente\LICENSE", "$Destino\dstorage.dll", "$Destino\dstoragecore.dll", "$Destino\SDL3.dll" $hoja
     Copy-Item "$Destino\D3D12\D3D12Core.dll", "$Destino\D3D12\LICENSE.txt" "$hoja\D3D12"
     Copy-Item "$Destino\bin\fsr\amd_fidelityfx_*_dx12.dll" "$hoja\bin\fsr"
@@ -132,6 +134,7 @@ try {
 Copy-Item $hal, $gut, "$build\convert\release\larp-convert.exe", "$build\baker\release\larp-baker.exe", "$build\motor\release\larp-shader-baker.exe", "$build\motor\release\larp_runtime.dll" $tools -Force
 Copy-Item $json $tools -Force
 Copy-Item "$build\lanzador\release\HNTR.exe" $Destino -Force
+Copy-Item "$build\motor\release\larp.exe" "$Destino\hntr-precompile.exe" -Force
 Copy-Item "$fuente\packaging\shader_tune_table.json", "$fuente\LICENSE" $Destino -Force
 
 # Convierte el juego y prepara lo que haya cambiado. Las texturas ya hechas se conservan.

@@ -4,6 +4,7 @@ mod journal;
 mod layout;
 mod names;
 mod pack_header;
+mod pipelines;
 mod publish;
 mod ready;
 mod relocate;
@@ -19,6 +20,7 @@ mod tests;
 pub use journal::*;
 pub use layout::*;
 pub use names::*;
+pub use pipelines::*;
 pub use ready::*;
 pub use relocate::*;
 pub use runner::*;
@@ -47,6 +49,7 @@ pub enum SetupStage {
     VerifyingTextures,
     BakingShaders,
     VerifyingShaders,
+    CompilingPipelines,
     Complete,
 }
 

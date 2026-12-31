@@ -405,6 +405,83 @@ impl NativeLaunch {
     }
 }
 
+/// Con qué arrancaría el juego ahora, para compilar antes sus pipelines.
+pub(crate) struct PipelinePlan {
+    pub vars: Vec<(String, String)>,
+    pub cache_dir: PathBuf,
+    pub settings_ini: PathBuf,
+    pub title_exe: PathBuf,
+}
+
+/// Las mismas variables y carpetas que [`prepare_run`] da a una instalación nativa, sin abrir
+/// nada ni cambiar ajustes.
+pub(crate) fn pipeline_plan(root: &Path, hw: &discover::Hardware) -> Result<PipelinePlan> {
+    let cfg = store::load_lmb(root)?;
+    let ready = native_setup::recorded_state(root)?;
+    let source = native_setup::launch_source(root, &ready)?;
+    let packs_sealed = native_setup::require_texture_bake(root, &source.dir)?.sealed;
+    let native = NativeLaunch {
+        ready,
+        source,
+        packs_sealed,
+    };
+    let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let inherited = frontier::inherited_env_cache_dir();
+    let mut host = frontier::Host::probe(hw.clone());
+    if let Some(dir) = &inherited {
+        host.inherited
+            .entry("LARP_CACHE_DIR".into())
+            .or_insert_with(|| dir.to_string_lossy().into_owned());
+    }
+    let (mut vars, mut warnings) = frontier::v07_env(root, &cfg, &host)?;
+    let cache_dir = frontier::resolved_cache_dir_with_inherited(
+        root,
+        &cfg,
+        local_app_data.as_deref(),
+        inherited.as_deref(),
+    );
+    native.apply(root, &cfg, &cache_dir, native.local_pack(&cfg), &mut vars, &mut warnings)?;
+    add_engine_defaults(root, &mut vars)?;
+    let text = |key: &str| vars.get(key).map(PathBuf::from).with_context(|| format!("Missing {key}"));
+    let cache_dir = text("LARP_CACHE_DIR")?;
+    let title_id = discover::title_id(root, Some(&native.source.exe));
+    let settings_ini = text("LARP_DATA_DIR")?.join(title_id).join("settings.ini");
+    Ok(PipelinePlan {
+        vars: vars.into_iter().collect(),
+        cache_dir,
+        settings_ini,
+        title_exe: native.source.exe.clone(),
+    })
+}
+
+/// Lo que el motor nativo pone por su cuenta al arrancar, antes de leer `lmb.toml`
+/// (`apps/larp/src/direct.rs`, `initialize`): cambia los shaders que se compilan.
+fn add_engine_defaults(root: &Path, vars: &mut Map<String>) -> Result<()> {
+    let tune = root.join(native_setup::TUNE_TABLE);
+    if tune.is_file() {
+        vars.entry("LARP_SHADER_TUNE_JSON".into())
+            .or_insert(absolute_text(root, tune)?);
+    }
+    let manifest = root.join(native_setup::MANIFEST_FILE);
+    if manifest.is_file() {
+        let manifest: serde_json::Value = serde_json::from_slice(&fs::read(manifest)?)
+            .context("Cannot understand the installation manifest")?;
+        if let Some(switches) = manifest
+            .pointer("/flags/direct_shader_switches")
+            .and_then(|v| v.as_object())
+        {
+            for (key, value) in switches {
+                if let Some(value) = value.as_str() {
+                    vars.entry(key.clone()).or_insert_with(|| value.to_owned());
+                }
+            }
+        }
+    }
+    vars.entry("LARP_REBAR_UPLOADED".into())
+        .or_insert_with(|| "1".into());
+    Ok(())
+}
+
 /// How many crashed sessions' logs are kept.
 pub(crate) const CRASHED_SESSIONS: usize = 5;
 
