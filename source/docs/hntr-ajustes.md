@@ -32,8 +32,8 @@ LARP_WATER_GLASS = "1"
 | Geometría preparada | `[graphics] prepared_pieces` | `true`, `false` | Usa las piezas de `packs-rpf`, si existe esa carpeta. Apagada de fábrica desde la 1.4.0: no sube los FPS. No está en F10 |
 | Arreglos de misiones | `[graphics] script_fixes` | `false`, `true` | Corrige fallos de los guiones del juego al cargarlos. No está en F10 |
 | API gráfica | `[graphics] renderer` | `dx12`, `vulkan` | Qué motor se abre ([Vulkan](hntr-vulkan.md)). No está en F10 |
-| Esperas e hilos rápidos | `[graphics] fast_waits` | `false`, `true` | Pone `LARP_DIRECT_WAITS` y `LARP_CARD_THREADS_FIRST`. Solo DirectX 12. Sin medir. No está en F10 |
-| Lectura adelantada | `[graphics] load_ahead` | `false`, `true` | Lee en el menú lo que pidió la última carga. Solo DirectX 12. Sin medir. No está en F10 |
+| Esperas e hilos rápidos | `[graphics] fast_waits` | `false`, `true` | Pone `LARP_DIRECT_WAITS` y `LARP_CARD_THREADS_FIRST`. Solo DirectX 12. [Medido](hntr-mediciones.md#hntr-150): no cambia los FPS. No está en F10 |
+| Lectura adelantada | `[graphics] load_ahead` | `false`, `true` | Lee en el menú lo que pidió la última carga. Solo DirectX 12. El tiempo que ahorra no está medido. No está en F10 |
 | Niebla limpia | `[graphics] fog_smooth` | `false`, `true` | Quita el rayado de la niebla y el humo |
 | Calidad del trazado de rayos | `[graphics] rt_quality` | `custom`, `performance`, `balanced`, `quality`, `ultra` | También en F10 |
 | Límite en pausa y mapa | `[display] menu_fps_limit` | `0` (sin tope) a `240` | Se propone 60 |

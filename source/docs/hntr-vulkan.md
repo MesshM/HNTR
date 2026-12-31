@@ -1,6 +1,8 @@
 # Vulkan: el segundo motor
 
-Añadido en la 1.5.0. **Experimental: sin medir ni jugar en una RX 9060 XT.** De fábrica se usa DirectX 12.
+Añadido en la 1.5.0. **Experimental.** De fábrica se usa DirectX 12, que va mejor en conjunto.
+
+En una RX 9060 XT: el controlador carga, prepara unos 63.000 shaders en 3 minutos, abre una partida copiada y completa la prueba de rendimiento. Con los mismos ajustes, el 1 % más lento es más bajo que con DirectX 12 en seis de las siete escenas y usa unos 3 GB más de memoria de vídeo ([medidas](hntr-mediciones.md#los-dos-motores)). En diez arranques se colgó la gráfica una vez. **Sin probar:** jugar un rato largo, misiones, el mando y otras gráficas.
 
 ## Qué es
 

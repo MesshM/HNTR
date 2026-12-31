@@ -22,6 +22,39 @@ El equipo y los ajustes son los mismos en las medidas de la 1.1.0 y de la 1.2.0.
 
 ## Rendimiento
 
+### HNTR 1.5.0
+
+Medido el 31-12-2026 solo con «Empezar prueba» del lanzador, en el mismo equipo y con los ajustes de la 1.4.0: «PC Calidad», 2560×1440 con HDR, FSR Calidad y generación ×2. FPS reales, media / 1 % más lento. Cada fila es la media de dos pasadas. El escritorio estaba a 1080p: los dos motores dibujan a 2560×1440 y Windows lo reduce.
+
+#### DirectX 12
+
+| Configuración | Costa | Campo | Multitud, mediodía | Multitud, lluvia | Espejos | Interior | Persecución |
+|---|---|---|---|---|---|---|---|
+| 1.4.0, para comparar | 40,2 / 35,7 | 38,2 / 34,8 | 37,0 / 32,6 | 39,0 / 28,7 | 37,0 / 35,1 | 40,6 / 31,5 | 35,0 / 26,8 |
+| **1.5.0, como viene de fábrica** | 40,5 / 35,8 | 38,5 / 34,7 | 36,9 / 31,9 | 39,1 / 28,1 | 37,2 / 34,8 | 40,9 / 31,6 | 34,8 / 25,7 |
+| Con «Esperas e hilos rápidos» | 40,4 / 35,8 | 38,6 / 34,8 | 37,3 / 32,4 | 39,2 / 28,2 | 37,1 / 35,2 | 40,8 / 31,4 | 34,8 / 25,8 |
+
+- **La 1.5.0 rinde como la 1.4.0.** Lo que más cambia es el 1 % más lento de Persecución: 26,2 y 25,2 frente a 26,2 y 27,4. Con dos pasadas no se demuestran diferencias de 1 o 2 FPS.
+- **«Esperas e hilos rápidos» no sube los FPS.** Sigue frenando la gráfica, del 98 al 100 %. Se queda apagado.
+- **«Lectura adelantada» no está medida.** La prueba la desactiva.
+- **Un cierre de la gráfica** (`0x887A0006`) en nueve arranques, a los 40 segundos de abrir el juego, igual que en la 1.4.0 (dos en unos 28). No ocurrió en ninguna pasada de esta tabla.
+
+#### Los dos motores
+
+Vulkan se midió con su configuración igualada a «PC Calidad»: 54 ajustes con el mismo valor y otros dos con el más cercano. Cinco no existen en ese motor.
+
+| Motor | Costa | Campo | Multitud, mediodía | Multitud, lluvia | Espejos | Interior | Persecución |
+|---|---|---|---|---|---|---|---|
+| **DirectX 12** | 40,5 / 35,8 | 38,5 / 34,7 | 36,9 / 31,9 | 39,1 / 28,1 | 37,2 / 34,8 | 40,9 / 31,6 | 34,8 / 25,7 |
+| **Vulkan** | 35,9 / 28,7 | 29,3 / 24,6 | 37,0 / 26,6 | 42,0 / 27,9 | 45,7 / 37,7 | 36,5 / 18,8 | 34,7 / 19,5 |
+
+- **DirectX 12 va mejor en conjunto.** Su 1 % más lento es más alto en seis de las siete escenas, por muy poco bajo la lluvia. En Persecución: 25,7 frente a 19,5.
+- **Vulkan gana en los espejos** (45,7 frente a 37,2) y tiene más media en la multitud con lluvia. Pierde en costa, campo e interior.
+- **Memoria de vídeo:** unos 14,0 GB con Vulkan y 10,6 GB con DirectX 12, en una gráfica de 16 GB.
+- **Un cuelgue de la gráfica con Vulkan** en diez arranques, al pasar de la tormenta al interior. No ocurrió en las dos pasadas de la tabla.
+- **Qué es igual y qué no.** Son iguales la cámara, la hora, la gente y el tráfico pedidos y las explosiones. No lo son la partida de la que parten, la resolución interna (1696×960 en Vulkan, 1712×960 en DirectX 12), la versión de FSR ni cómo pone cada uno el clima: Vulkan mantiene el tipo de clima y DirectX 12 busca uno parecido en el calendario del juego. Las diferencias de 1 o 2 FPS no dicen nada.
+- Los dos motores tienen la gráfica del 97 al 100 % en todas las escenas.
+
 ### HNTR 1.4.0
 
 Medido el 30 y el 31-12-2026 solo con la prueba del lanzador (`hntr-completo`), con tus ajustes: «PC Calidad», 2560×1440 con HDR, FSR Calidad y generación ×2. FPS reales, media / 1 % más lento.

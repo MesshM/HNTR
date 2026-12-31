@@ -19,7 +19,8 @@ Antes de compartir `crash.dmp` o un registro, revísalo: puede contener datos de
 
 ## Defectos conocidos
 
-- **Cierre de la gráfica sin causa conocida** (`0x887A0006`): ocurrió una vez con la 1.1.0, jugando, y otra al medir la 1.3.0 con «PC Calidad», a los 42 segundos de abrir el juego. Con la 1.4.0, dos veces en unos 28 arranques, a los 40 segundos. No depende de `LARP_PTLAS`, que ya estaba apagado. No se sabe si es de HNTR, del controlador o del equipo. Ver [problemas frecuentes](#problemas-frecuentes) para encender el diagnóstico.
+- **Cierre de la gráfica sin causa conocida** (`0x887A0006`): ocurrió una vez con la 1.1.0, jugando, y otra al medir la 1.3.0 con «PC Calidad», a los 42 segundos de abrir el juego. Con la 1.4.0, dos veces en unos 28 arranques, y con la 1.5.0, una en nueve; siempre a los 40 segundos, con DirectX 12. No depende de `LARP_PTLAS`, que ya estaba apagado. No se sabe si es de HNTR, del controlador o del equipo. Ver [problemas frecuentes](#problemas-frecuentes) para encender el diagnóstico.
+- **Cuelgue de la gráfica con Vulkan** (1.5.0, experimental): una vez en diez arranques, en la prueba de rendimiento, al saltar de una tormenta a un interior. Causa sin conocer. El registro es `logs\vulkan.log`.
 - **Sombras lejanas completas con rayos** (`rt_distant_full`, experimental, en F10): con el sol bajo dibujan bloques rectangulares de luz a lo lejos. Ningún escalón las enciende.
 - **Sombras del sol con rayos en `Medium` o más** (ajustes sueltos): desaparece la mancha de sol que entra por una ventana (visto en la 1.1.0). Los escalones de «Calidad del trazado de rayos» las dejan en `Low`.
 - **Objetos que aparecen de golpe mientras carga** tras un salto de posición: muros, árboles y hierba. No hay ajuste que lo corrija. No se ha visto conduciendo ni a pie, porque no se ha capturado así.
