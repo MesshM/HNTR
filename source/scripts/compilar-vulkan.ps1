@@ -71,6 +71,8 @@ try {
     $identidad = [Convert]::ToHexString([Security.Cryptography.SHA1]::HashData([Text.Encoding]::UTF8.GetBytes($huella))).ToLower()
     $inst = Join-Path $Salida 'deps\mesa-inst'
     $hecho = if ($Anterior) { Join-Path $Anterior 'deps\mesa-inst' }
+    # Si queda de otra vuelta, Copy-Item metería una carpeta dentro de la otra.
+    if (Test-Path -LiteralPath $inst) { Remove-Item -LiteralPath $inst -Recurse -Force }
     if ($hecho -and (Get-Content -LiteralPath "$hecho\hntr-controlador.txt" -Raw -ErrorAction SilentlyContinue) -eq $huella -and (Test-Path -LiteralPath "$hecho\bin\vulkan_radeon.dll")) {
         New-Item -ItemType Directory -Force (Split-Path $inst) | Out-Null
         Copy-Item -LiteralPath $hecho $inst -Recurse -Force
