@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use std::path::Path;
 
 use pengvin_core::gpu::{AMD, Gpu, NVIDIA};
-use pengvin_gui::locale::en;
+use pengvin_core::config::en;
 
 use super::bus::Bus;
 use crate::settings::Settings;
