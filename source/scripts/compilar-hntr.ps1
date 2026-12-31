@@ -8,14 +8,23 @@ no están en el repositorio: deben estar ya en el destino.
 -Paquete crea ahí el .zip para publicar en vez de instalar: compila para cualquier procesador con AVX2
 y no mete nada del juego (larp.exe es el juego convertido: lo hace cada usuario con su copia).
   pwsh -File scripts\compilar-hntr.ps1 -Destino C:\Games\HNTR -Paquete C:\Games\HNTR\build\paquete
+
+Perfil de uso (PGO), en dos vueltas. -Grabar instala una versión más lenta que apunta en esa carpeta qué partes
+del motor se usan (con LLVM_PROFILE_FILE puesto al abrir HNTR). -Perfil compila la definitiva con lo grabado, ya
+fusionado en un .profdata, y con enlace completo. -Compilador elige el Rust del motor: las dos vueltas y
+llvm-profdata tienen que ser de la misma versión de LLVM.
+  pwsh -File scripts\compilar-hntr.ps1 -Destino C:\Games\HNTR -Grabar C:\Games\HNTR\build\perfil -Compilador stable
+  pwsh -File scripts\compilar-hntr.ps1 -Destino C:\Games\HNTR -Perfil C:\...\hntr.profdata -Compilador stable
 #>
 #Requires -Version 7.4
-param([Parameter(Mandatory)][string]$Destino, [string]$Juego, [string]$Cpu, [int]$Hilos = 12, [switch]$Conservar, [string]$Paquete, [string]$Fuente, [string]$Recetas)
+param([Parameter(Mandatory)][string]$Destino, [string]$Juego, [string]$Cpu, [int]$Hilos = 12, [switch]$Conservar, [string]$Paquete, [string]$Fuente, [string]$Recetas, [string]$Grabar, [string]$Perfil, [string]$Compilador)
 $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
 $fuente = if ($Fuente) { (Resolve-Path $Fuente).Path } else { Split-Path $PSScriptRoot }
 New-Item -ItemType Directory -Force $Destino | Out-Null
 $Destino = (Resolve-Path $Destino).Path; $build = Join-Path $Destino 'build\instalar'; $tools = Join-Path $Destino 'tools'
 if (-not $Paquete -and (Get-Process larp, HNTR, hntr-precompile -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$Destino\*" }) ) { throw 'Cierra HNTR y el juego antes de compilar.' }
+if ($Grabar -and ($Perfil -or $Paquete)) { throw '-Grabar va solo: ni -Perfil ni -Paquete.' }
+if ($Perfil) { $Perfil = (Resolve-Path -LiteralPath $Perfil).Path }
 if (-not $Juego) {
     $anterior = Join-Path $Destino 'larp-game-dir.txt'
     if (-not (Test-Path -LiteralPath $anterior)) { throw 'En una instalación nueva, indica la carpeta de tu juego con -Juego.' }
@@ -33,7 +42,7 @@ if ((Test-Path -LiteralPath $build) -and ((Get-Content -LiteralPath $marca -Raw 
 New-Item -ItemType Directory -Force $build, $tools | Out-Null
 Set-Content -LiteralPath $marca -Value $Destino -NoNewline
 
-function Compilar($Carpeta, $Salida, [string[]]$Extra, $Flags) {
+function Compilar($Carpeta, $Salida, [string[]]$Extra, $Flags, $Tipo = 'release') {
     $env:CARGO_TARGET_DIR = Join-Path $build $Salida; $env:RUSTFLAGS = $Flags
     if ($Paquete) {
         # Por --config se suman a los de cada .cargo\config.toml. Sin rutas de este equipo en los programas.
@@ -43,7 +52,7 @@ function Compilar($Carpeta, $Salida, [string[]]$Extra, $Flags) {
         $Extra += '--config', "target.x86_64-pc-windows-msvc.rustflags=[$(($f | ForEach-Object { "'$_'" }) -join ',')]"
     }
     Push-Location $Carpeta
-    try { cargo build --release --locked -j $Hilos @Extra } finally { Pop-Location; $env:RUSTFLAGS = $null; $env:CARGO_TARGET_DIR = $null }
+    try { cargo build --profile $Tipo --locked -j $Hilos @Extra } finally { Pop-Location; $env:RUSTFLAGS = $null; $env:CARGO_TARGET_DIR = $null }
 }
 
 # libdeflate de NVIDIA, en la versión que usa DirectStorage 1.3.
@@ -58,7 +67,12 @@ if (-not (Test-Path "$baker\vendor\libdeflate\lib")) {
 }
 
 $zen = "-C target-cpu=$Cpu"
-Compilar $fuente 'motor' @('-p', 'larp', '-p', 'larp-shader-baker') $zen
+$tipo = 'release'; $rustAntes = $env:RUSTUP_TOOLCHAIN
+if ($Grabar) { New-Item -ItemType Directory -Force $Grabar | Out-Null; $zen += " -Cprofile-generate=$((Resolve-Path -LiteralPath $Grabar).Path)" }
+if ($Perfil) { $zen += " -Cprofile-use=$Perfil"; $tipo = 'dist' }
+if ($Compilador) { $env:RUSTUP_TOOLCHAIN = $Compilador }
+try { Compilar $fuente 'motor' @('-p', 'larp', '-p', 'larp-shader-baker') $zen $tipo } finally { $env:RUSTUP_TOOLCHAIN = $rustAntes }
+$motor = Join-Path $build "motor\$tipo"
 Compilar $baker 'baker' @() ''
 Compilar "$fuente\tools\scarlett-gut" 'gut' @() ''
 
@@ -96,10 +110,10 @@ if ($Paquete) {
     $hoja = Join-Path $build 'paquete\HNTR'
     if (Test-Path -LiteralPath $hoja) { Remove-Item -LiteralPath $hoja -Recurse -Force }
     New-Item -ItemType Directory -Force "$hoja\tools", "$hoja\D3D12", "$hoja\bin\fsr", $Paquete | Out-Null
-    Copy-Item $hal, $gut, "$build\convert\release\larp-convert.exe", "$build\baker\release\larp-baker.exe", "$build\motor\release\larp-shader-baker.exe", "$build\motor\release\larp_runtime.dll" "$hoja\tools"
+    Copy-Item $hal, $gut, "$build\convert\release\larp-convert.exe", "$build\baker\release\larp-baker.exe", "$motor\larp-shader-baker.exe", "$motor\larp_runtime.dll" "$hoja\tools"
     Copy-Item $json "$hoja\tools"
     # La orden de consola del motor, para compilar los pipelines en «Preparar». Va junto a HNTR.exe: busca D3D12 a su lado.
-    Copy-Item "$build\motor\release\larp.exe" "$hoja\hntr-precompile.exe"
+    Copy-Item "$motor\larp.exe" "$hoja\hntr-precompile.exe"
     Copy-Item "$build\lanzador\release\HNTR.exe", "$fuente\packaging\shader_tune_table.json", "$fuente\LICENSE", "$Destino\dstorage.dll", "$Destino\dstoragecore.dll", "$Destino\SDL3.dll" $hoja
     Copy-Item "$Destino\D3D12\D3D12Core.dll", "$Destino\D3D12\LICENSE.txt" "$hoja\D3D12"
     Copy-Item "$Destino\bin\fsr\amd_fidelityfx_*_dx12.dll" "$hoja\bin\fsr"
@@ -135,10 +149,10 @@ Get-ChildItem -LiteralPath $Destino -File | Copy-Item -Destination "$copia\raiz"
 $shaders = Join-Path $Destino 'cache\baked\shaders'
 if (Test-Path -LiteralPath $shaders) { Copy-Item -LiteralPath $shaders "$copia\cache\shaders" -Recurse -Force }
 try {
-Copy-Item $hal, $gut, "$build\convert\release\larp-convert.exe", "$build\baker\release\larp-baker.exe", "$build\motor\release\larp-shader-baker.exe", "$build\motor\release\larp_runtime.dll" $tools -Force
+Copy-Item $hal, $gut, "$build\convert\release\larp-convert.exe", "$build\baker\release\larp-baker.exe", "$motor\larp-shader-baker.exe", "$motor\larp_runtime.dll" $tools -Force
 Copy-Item $json $tools -Force
 Copy-Item "$build\lanzador\release\HNTR.exe" $Destino -Force
-Copy-Item "$build\motor\release\larp.exe" $precompilador -Force
+Copy-Item "$motor\larp.exe" $precompilador -Force
 Copy-Item "$fuente\packaging\shader_tune_table.json", "$fuente\LICENSE" $Destino -Force
 
 # Convierte el juego y prepara lo que haya cambiado. Las texturas ya hechas se conservan.
