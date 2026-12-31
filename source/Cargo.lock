@@ -400,6 +400,7 @@ dependencies = [
  "larp-pe",
  "larp-pipeline",
  "larp-recomp",
+ "larp-rt-gather",
  "larp-shader",
  "larp-shader-abi",
  "larp-tracy",
@@ -562,6 +563,10 @@ dependencies = [
  "tracing",
  "windows-sys",
 ]
+
+[[package]]
+name = "larp-rt-gather"
+version = "0.1.0"
 
 [[package]]
 name = "larp-settings-core"

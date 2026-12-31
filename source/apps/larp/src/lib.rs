@@ -57,6 +57,8 @@ mod prompt_switch;
 mod rain;
 #[path = "native/run.rs"]
 mod run;
+#[path = "native/rt_gather.rs"]
+mod rt_gather;
 #[cfg(test)]
 #[path = "native/flag_child.rs"]
 mod flag_child;

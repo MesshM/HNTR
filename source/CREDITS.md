@@ -126,6 +126,7 @@ De EngineHook 3.3.0, Copyright (C) 2026 el proyecto EngineHook (GPL-3.0-or-later
 
 - **Escritura rápida de las listas de lotes** (`apps/larp/src/native/batch_fill.rs`): sitio, bucle nuevo y pruebas de `crates/enginehook-adapter/src/batch_list_fill` y `sites/batch-list-fill.toml`.
 - **Pase de efectos vacío** (`apps/larp/src/native/empty_effects.rs`): sitios, contadores e idea de `crates/enginehook-adapter/src/wide_clear` y `sites/wide-clear.toml`. HNTR mantiene el borrado, que EngineHook también salta.
+- **Recolector de objetos para los rayos** (`crates/larp-rt-gather`, `apps/larp/src/native/rt_gather.rs` y `rt_gather/`): paquete `crates/enginehook-rt-gather` completo, con sus pruebas, y el enganche de `crates/enginehook-adapter/src/rt_gather` y `sites/rt-gather.toml`.
 
 ## Prueba de rendimiento
 

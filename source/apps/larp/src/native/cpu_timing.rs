@@ -1,4 +1,5 @@
-//! How long two places of the title's processor work take in a frame (`LARP_RT_GATHER_TIME=1`): the walk that gathers the
+//! How long two places of the title's processor work take in a frame (`LARP_RT_GATHER_TIME=1`, or any mode of
+//! `LARP_RT_GATHER`): the walk that gathers the
 //! objects of the ray-tracing scene (`rt_scene`) and the loop that fills the lists of batches (`batch_fill`). It changes
 //! nothing of what either does. The log has a line for each every 1,800 frames, for those frames, and one for the whole
 //! run at the end. A frame without the work does not count: menus do not lower the mean.

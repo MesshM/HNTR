@@ -538,7 +538,7 @@ pub fn run(
     unsafe { crate::hooks::install_population(&rva_hash_hex, image.base()) }?;
     // SAFETY: the validated title image, before any title code runs.
     unsafe { crate::guards::install(&rva_hash_hex, image.base()) };
-    crate::cpu_timing::start(false);
+    crate::cpu_timing::start(crate::rt_gather::install(&rva_hash_hex, image.base()));
     crate::batch_fill::install(&rva_hash_hex, image.base());
     crate::empty_effects::install(&rva_hash_hex, image.base());
     // SAFETY: as above.
