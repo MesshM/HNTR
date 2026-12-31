@@ -12,6 +12,7 @@ use crate::script_hook::{Cells, Native, Natives, rendered_camera};
 
 pub mod downtown;
 pub(crate) mod flight;
+pub(crate) mod hntr;
 pub(crate) mod hold;
 pub(crate) mod rush_hour;
 pub mod scene;
@@ -235,6 +236,10 @@ pub fn ended(end: End) {
         return;
     }
     pengvin_core::cuts::ROUTE.store(false, Ordering::Relaxed);
+    hntr::finish(match &end {
+        End::Done => None,
+        End::Lost(why) => Some(why),
+    });
     if let Some(listener) = LISTENER.get() {
         listener(&end);
     }

@@ -1707,6 +1707,11 @@ pub(crate) fn asked() -> Option<Flight> {
     let super::Route::Flight(text) = &script.route else {
         return None;
     };
+    if super::hntr::on() {
+        let areas = super::hntr::areas()?;
+        let wait = Phase::Wait { since: None, ticks: 0 };
+        return Some(Flight::new(Course::Camera { file: "hntr-completo".into(), areas }, wait, BenchmarkOrigin::InGame));
+    }
     if script.benchmark_flight {
         let setup = SESSION_HOOKS
             .get()
@@ -2482,7 +2487,11 @@ impl Flight {
                     super::ended(super::End::Done);
                     return self.finish(BenchmarkEnd::Interrupted);
                 }
-                let p = flight_pose(areas, t);
+                let own = super::hntr::on().then(|| area_at(areas, t)).map(|(k, s)| (k, s - hold(&areas[k].route)));
+                if let Some((k, s)) = own {
+                    super::hntr::tick(n, k, s);
+                }
+                let p = own.and_then(|(k, s)| super::hntr::pose(k, s)).unwrap_or_else(|| flight_pose(areas, t));
                 if self.benchmark.is_none()
                     && super::checking_view()
                     && super::advance((t * 1000.0 / total(areas)) as u32)
@@ -2492,7 +2501,8 @@ impl Flight {
                     return self.abort();
                 }
                 place(n, f.camera, &p);
-                if !loading && f.moving.is_none() {
+                // It moves the camera along `areas`, which are not HNTR's path.
+                if !loading && f.moving.is_none() && own.is_none() {
                     let start = total(&areas[..k]);
                     let route = &areas[k].route;
                     let moving_window = start + hold(route)..start + length(route);
@@ -2573,7 +2583,7 @@ impl Flight {
         }
         let focus_was = title.streaming_focus();
         let p = flight_pose(areas, 0.0);
-        camera_call(n, Native::SetCamFov, camera, &[u64::from(FOV.to_bits())], 0);
+        camera_call(n, Native::SetCamFov, camera, &[u64::from(super::hntr::fov().unwrap_or(FOV).to_bits())], 0);
         place(n, camera, &p);
         camera_call(n, Native::SetCamActive, camera, &[1], 0);
         HELD_BACK.store(0, Ordering::Relaxed);

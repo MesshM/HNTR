@@ -97,6 +97,25 @@ static APPEARANCE: Mutex<Appearance> = Mutex::new(Appearance {
 
 pub static RAY_REGENERATION: OnceLock<fn() -> Option<(&'static str, &'static str)>> = OnceLock::new();
 
+/// HNTR's benchmark: the card's load in percent, and the card memory and RAM in use, in MB.
+pub fn hntr_readings() -> [Option<f64>; 3] {
+    use crate::d3d12x::accounts;
+    let mb = |bytes: u64| (bytes > 0).then_some(bytes as f64 / 1048576.0);
+    #[cfg(windows)]
+    let busy = crate::vk::VkContext::global().ok().and_then(|ctx| {
+        let card = ctx.host().card;
+        card_load(card.vendor, card.device).busy_percent.map(f64::from)
+    });
+    #[cfg(not(windows))]
+    let busy = None;
+    [busy, mb(accounts::refresh_budget().vram_used), mb(accounts::process_rss().total.unwrap_or(0))]
+}
+
+/// HNTR's benchmark: the size the title renders at and the one it upscales to.
+pub fn hntr_sizes() -> ((u32, u32), (u32, u32)) {
+    crate::d3d12x::discard_zero::sizes()
+}
+
 fn appearance() -> Appearance {
     *APPEARANCE.lock().unwrap_or_else(|error| error.into_inner())
 }

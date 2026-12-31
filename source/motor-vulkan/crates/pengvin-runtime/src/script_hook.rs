@@ -210,6 +210,11 @@ pub(crate) enum Native {
     RightHandEntity,
     LeftHandEntity,
     HasNitrous,
+    AddExplosion,
+    FillPedPopulation,
+    FillVehiclePopulation,
+    SetVehicleDensityCap,
+    SetVehicleDensityOnRoadsThisFrame,
 }
 
 /// The last four are the engine's own teleport; their ids were read in their handlers, which have the usual shape.
@@ -645,6 +650,20 @@ const RICO_NATIVES: [(Native, &str, u64, usize); 8] = [
 const STRESS_NATIVES: [(Native, &str, u64, usize); 1] =
     [(Native::SetPedDensity, "SET_PED_DENSITY_MULTIPLIER_THIS_FRAME", 0x1DF5_91DA_54F2_AAC0, 0x4BD_BD40)];
 
+// HNTR's benchmark (`route/hntr.rs`): ids and handlers of `native_catalog.rs`, the handlers its Direct3D 12 engine calls.
+const HNTR_NATIVES: [(Native, &str, u64, usize); 5] = [
+    (Native::AddExplosion, "ADD_EXPLOSION", 0x6256_DACF_8290_A709, 0x3C0_4930),
+    (Native::FillPedPopulation, "INSTANTLY_FILL_PED_POPULATION", 0xF06B_837E_B8A6_338C, 0x4BC_F1D0),
+    (Native::FillVehiclePopulation, "INSTANTLY_FILL_VEHICLE_POPULATION", 0xCFD9_4ED0_E00F_F24B, 0x4A8_8660),
+    (Native::SetVehicleDensityCap, "_SET_VEHICLE_DENSITY_MULTIPLIER_CAP", 0x5500_241F_DEFF_E663, 0x4A9_28F0),
+    (
+        Native::SetVehicleDensityOnRoadsThisFrame,
+        "_SET_VEHICLE_DENSITY_MULTIPLIER_ON_ROADS_THIS_FRAME",
+        0x48E2_4B32_73B0_167D,
+        0x4A9_2940,
+    ),
+];
+
 /// The world hold's density natives the bench stress also calls.
 fn stress_uses(native: Native) -> bool {
     matches!(
@@ -685,6 +704,7 @@ const TOTAL_NATIVES: usize = NATIVES.len()
     + CAMERA_NATIVES.len()
     + WORLD_NATIVES.len()
     + STRESS_NATIVES.len()
+    + HNTR_NATIVES.len()
     + CANDIDATES.len()
     + RICO_NATIVES.len();
 
@@ -701,6 +721,7 @@ fn native_labels() -> impl Iterator<Item = (Native, &'static str)> {
         .chain(&WORLD_NATIVES)
         .chain(&DRIVING_NATIVES)
         .chain(&STRESS_NATIVES)
+        .chain(&HNTR_NATIVES)
         .chain(&CANDIDATES)
         .chain(&RICO_NATIVES)
         .map(|&(native, name, _, _)| (native, name))
@@ -2220,7 +2241,8 @@ unsafe fn install(
         .chain(CAMERA_NATIVES.iter().filter(|_| camera || flight || checking_view))
         .chain(DRIVING_NATIVES.iter().filter(|n| flight || (seat && matches!(n.0, Native::SeatOccupant | Native::CurrentWeapon | Native::SelectWeapon | Native::CarryingWeapon | Native::WeaponGroup))))
         .chain(WORLD_NATIVES.iter().filter(|n| route_natives || (stress && stress_uses(n.0))))
-        .chain(STRESS_NATIVES.iter().filter(|_| stress));
+        .chain(STRESS_NATIVES.iter().filter(|_| stress))
+        .chain(HNTR_NATIVES.iter().filter(|_| flight && crate::route::hntr::on()));
     let extra_menu = MENU_NATIVES.iter().filter(|native| {
         ((presence || flight) && matches!(native.0, Native::GetEntityModel))
             || ((flight || checking_view) && matches!(native.0, Native::GetHeading))

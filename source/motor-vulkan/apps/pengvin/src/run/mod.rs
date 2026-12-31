@@ -652,7 +652,9 @@ fn played(
     let recording = Recording::start(plan, &logs.join(format!("{run}.pvprof")), &run, profile, profiling.then_some(Sampling::Throughout), reporter);
     let mut spec = title_spec(plan, &session.resolved, title_args, recording.probes());
     spec.inherit.extend(instance);
-    let _saves = (wanted.bench == Some(Bench::RushHour) && !wanted.evidence)
+    // HNTR's benchmark too: a copy of the autosave, so that the player's own saves are never written.
+    let hntr = std::env::var_os("HNTR_BENCH_RESULT").is_some_and(|dir| !dir.is_empty());
+    let _saves = ((wanted.bench == Some(Bench::RushHour) || hntr) && !wanted.evidence)
         .then(|| benchmark_profile(plan, &mut spec.handoff))
         .transpose()?;
     spec.handoff.allocations = wanted.allocations;
