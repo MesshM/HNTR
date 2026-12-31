@@ -170,7 +170,7 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
         let rpf = larp_gpu::rpf_packs::bind(host_path, &archive);
         let file = Instance::create(
             Object::new("dstorage file", &FILE_VTABLE),
-            File { source: FileSource::Direct(archive), id: Some(id), record_path, txp, rpf },
+            File { source: FileSource::Direct(archive), id: Some(id), record_path, txp, rpf, tally: larp_gpu::rpf_packs::tally(host_path) },
         );
         return put(out, file);
     }
@@ -423,6 +423,8 @@ struct File {
     txp: Option<std::sync::Arc<larp_gpu::ttpf_packs::Binding>>,
     /// The archive's pieces that were unpacked before the game.
     rpf: Option<std::sync::Arc<larp_gpu::rpf_packs::Binding>>,
+    /// What the title reads of the archive, for the log at the end.
+    tally: Option<std::sync::Arc<larp_gpu::rpf_packs::Tally>>,
 }
 
 enum FileSource {
@@ -444,6 +446,7 @@ impl File {
             record_path: None,
             txp: None,
             rpf: None,
+            tally: None,
         }
     }
 
@@ -1063,6 +1066,9 @@ fn work(scheduler: &'static Scheduler) {
             set_worker_priority(false);
         }
         stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
+        if result.is_ok() {
+            job.request.count_read();
+        }
         // Release the file handle before taking the scheduler lock and before
         // `Lanes::finish` publishes status completion (larp #5461).
         job.request.release_file();
@@ -1447,6 +1453,15 @@ impl Request {
     fn file_source(&self) -> Option<*mut Instance<File>> {
         (self.options & !(ZLIB | BCPACK) == 0 && !self.source.is_null())
             .then(|| self.source.cast_mut().cast())
+    }
+
+    /// Counts a delivered read for its archive. Only while the request holds its file.
+    fn count_read(&self) {
+        if let Some(file) = self.file_source()
+            && let Some(tally) = &unsafe { &*file }.state.tally
+        {
+            tally.add(self.options & ZLIB != 0, self.source_size, self.destination_size);
+        }
     }
 }
 
