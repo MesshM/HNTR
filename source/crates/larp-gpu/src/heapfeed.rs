@@ -1195,9 +1195,35 @@ const AUDITED_ALIAS_PIPELINES: [&str; 27] = [
     "[compute fdd56d97a806bcca]",
 ];
 
+/// The compute shader that starts the title's explosions: one store of 4 bytes for each of at most 512 elements, at a
+/// place it reads from the title's own record, which nothing in the shader bounds. Reading it does not prove that it
+/// stays out of the constants, so it is not one of [`AUDITED_ALIAS_PIPELINES`]: [`fire_audited`] is to measure.
+const FIRE_PIPELINE: &str = "[compute e99d19aac5b0bcb4]";
+
+/// `LARP_AUDITED_FIRE=1` (off by default): [`FIRE_PIPELINE`] counts as audited, and its first use no longer retires the
+/// pools of constants until the game closes.
+fn fire_audited() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = parse_fire_audited(std::env::var("LARP_AUDITED_FIRE").ok().as_deref());
+        if on {
+            tracing::warn!("cpu constants: the explosions' shader e99d19aac5b0bcb4 counts as audited, not proven (LARP_AUDITED_FIRE=1)");
+        }
+        on
+    })
+}
+
+fn parse_fire_audited(value: Option<&str>) -> bool {
+    value.map(str::trim) == Some("1")
+}
+
+fn is_audited_pipeline(pipeline: &str) -> bool {
+    AUDITED_ALIAS_PIPELINES.contains(&pipeline) || pipeline == FIRE_PIPELINE && fire_audited()
+}
+
 impl StoreWriter<'_> {
     fn is_audited(&self) -> bool {
-        !self.can_store || AUDITED_ALIAS_PIPELINES.contains(&self.pipeline)
+        !self.can_store || is_audited_pipeline(self.pipeline)
     }
 }
 
@@ -1215,7 +1241,7 @@ impl<'a> ConstantStoreSite<'a> {
     fn is_audited(&self) -> bool {
         match self {
             Self::TableUav { writer, .. } => writer.is_audited(),
-            Self::RootUav { pipeline, .. } => AUDITED_ALIAS_PIPELINES.contains(pipeline),
+            Self::RootUav { pipeline, .. } => is_audited_pipeline(pipeline),
             Self::ShadowWrite { writer } => writer.is_some_and(|writer| writer.is_audited()),
             Self::Directory => true,
         }
@@ -1573,6 +1599,25 @@ mod cpu_constant_store_tests {
             assert_eq!((certified_alias_views(), certified_alias_unaudited()), (55, 1));
             assert_eq!((pool_decertified_mask(), certified_store_overlaps()), (3, 0));
             assert!(pools.iter().all(|&pool| !cpu_constants(pool, 0x100)));
+        });
+    }
+
+    #[test]
+    fn the_explosions_shader_keeps_the_pools_only_when_it_is_asked() {
+        assert!(!AUDITED_ALIAS_PIPELINES.contains(&FIRE_PIPELINE));
+        for (value, on) in [(None, false), (Some("0"), false), (Some(""), false), (Some("yes"), false), (Some(" 1 "), true)] {
+            assert_eq!(parse_fire_audited(value), on, "{value:?}");
+        }
+        let name = concat!(module_path!(), "::the_explosions_shader_keeps_the_pools_only_when_it_is_asked");
+        crate::cardmem::isolated_gpu_test_env(name, None, &[("LARP_AUDITED_FIRE", Some("1"))], || {
+            test_cpu_constant_pools(BASE);
+            for site in both_routes(StoreWriter { pipeline: FIRE_PIPELINE, can_store: true }) {
+                note_bounded_constant_store(site, BASE, 0x5000, true);
+            }
+            assert_eq!((certified_alias_views(), certified_alias_unaudited(), pool_decertified_mask()), (2, 0, 0));
+            let [other, _] = both_routes(StoreWriter { pipeline: UNAUDITED, can_store: true });
+            note_bounded_constant_store(other, BASE, 0x5000, true);
+            assert_eq!((certified_alias_unaudited(), pool_decertified_mask()), (1, 3));
         });
     }
 
