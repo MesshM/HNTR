@@ -1008,6 +1008,16 @@ fn translated_program(c: &Container) -> Result<NativeProgram, ShaderError> {
     // BEGIN probe light scope
     by_hash::gi_probes::apply(c, &mut native);
     // END probe light scope
+    // BEGIN one texel scope
+    if let Some(patch) = by_hash::one_texel::patch(c, by_hash::hash(c)) {
+        patch.write(&mut native.code);
+    }
+    // END one texel scope
+    // BEGIN early reads scope
+    if let Some(patch) = by_hash::early_reads::patch(c, by_hash::hash(c)) {
+        patch.write(&mut native.code);
+    }
+    // END early reads scope
     tile_balance::apply(c.raw, &mut native);
     Ok(native)
 }

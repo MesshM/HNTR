@@ -39,6 +39,18 @@ pub(crate) mod tune_table;
 // BEGIN probe light scope
 pub(crate) mod gi_probes;
 // END probe light scope
+// BEGIN word edits scope
+pub(super) mod word_edits;
+// END word edits scope
+// BEGIN one texel scope
+pub(super) mod one_texel;
+// END one texel scope
+// BEGIN late lines scope
+pub(super) mod late_lines;
+// END late lines scope
+// BEGIN early reads scope
+pub(super) mod early_reads;
+// END early reads scope
 
 use crate::dxbc::{Container, FourCC};
 use crate::ir::Reg;
@@ -1332,6 +1344,21 @@ fn rules_for_in(container: &[u8], sound_legacy_muls: &[u64]) -> [u8; 32] {
         // BEGIN probe light scope
     }
     // END probe light scope
+    // BEGIN one texel scope
+    if one_texel::patch(&c, h).is_some() {
+        any |= feed_scoped(&[("emit/by_hash/word_edits.rs", true), ("emit/by_hash/one_texel.rs", true)], &mut f);
+    }
+    // END one texel scope
+    // BEGIN late lines scope
+    if late_lines::on(h) {
+        any |= feed_scoped(&[("emit/by_hash/word_edits.rs", true), ("emit/by_hash/late_lines.rs", true)], &mut f);
+    }
+    // END late lines scope
+    // BEGIN early reads scope
+    if early_reads::patch(&c, h).is_some() {
+        any |= feed_scoped(&[("emit/by_hash/word_edits.rs", true), ("emit/by_hash/early_reads.rs", true)], &mut f);
+    }
+    // END early reads scope
     any |= feed_override(tune_table::override_for(h), &mut f);
     if let Some(tag) = super::hdr_join::cache_tag(h) {
         f.u64(tag);
@@ -2188,7 +2215,9 @@ mod scoped_cache_tests {
         assert_eq!(names, &stock[..names.len()]);
         assert_eq!(
             &stock[names.len()..],
-            &["emit/window_rooms.rs", "emit/by_hash/gi_probes.rs", "emit/by_hash/gi_probe_activation.rs"],
+            &["emit/window_rooms.rs", "emit/by_hash/gi_probes.rs", "emit/by_hash/gi_probe_activation.rs",
+              "emit/by_hash/word_edits.rs", "emit/by_hash/one_texel.rs",
+              "emit/by_hash/late_lines.rs", "emit/by_hash/early_reads.rs", "abi/emit/tweaks.rs"],
         );
         let conservative = |gates: &[(&str, bool)]| {
             for &(name, open) in gates {

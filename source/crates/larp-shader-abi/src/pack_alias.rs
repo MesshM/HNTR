@@ -164,6 +164,10 @@ pub fn profile(var: impl Fn(&str) -> Option<OsString>, files: &FileRules) -> [u8
 }
 
 pub fn profile_of(sources: Sources, var: impl Fn(&str) -> Option<OsString>, files: &FileRules) -> [u8; 32] {
+    // BEGIN shader tweaks scope
+    let scoped = crate::emit::tweaks::without_tweaks(sources.scoped);
+    let sources = Sources { scoped: &scoped, ..sources };
+    // END shader tweaks scope
     let mut hash = blake3::Hasher::new();
     hash.update(&(PROFILE_DOMAIN.len() as u64).to_le_bytes());
     hash.update(PROFILE_DOMAIN);
@@ -211,6 +215,9 @@ pub fn profile_of(sources: Sources, var: impl Fn(&str) -> Option<OsString>, file
     hash.update(&settings::host_max_wave().to_le_bytes());
     hash.update(&layout::view_heap_limit().to_le_bytes());
     hash.update(&layout::view_title_limit().to_le_bytes());
+    // BEGIN shader tweaks scope
+    crate::emit::tweaks::feed_profile(&var, &mut hash);
+    // END shader tweaks scope
     *hash.finalize().as_bytes()
 }
 
@@ -301,6 +308,9 @@ mod tests {
         assert!(crate::SCOPED_DIGESTS.len() > 1);
         assert_eq!(built, of(crate::SCOPED_DIGESTS));
         for at in 0..crate::SCOPED_DIGESTS.len() {
+            if crate::emit::tweaks::is_tweak_source(crate::SCOPED_DIGESTS[at].0) {
+                continue;
+            }
             let mut edited = crate::SCOPED_DIGESTS.to_vec();
             edited[at].1[31] ^= 1;
             assert_ne!(of(&edited), built, "{}", edited[at].0);
@@ -312,6 +322,25 @@ mod tests {
         swapped.swap(0, 1);
         assert_ne!(of(&swapped), built);
         assert_ne!(of(&crate::SCOPED_DIGESTS[1..]), built);
+    }
+
+    #[test]
+    fn a_tweak_is_profiled_only_while_its_variable_turns_it_on() {
+        use crate::emit::tweaks::{Tweak, is_tweak_source};
+        let files = FileRules::default();
+        let of = |scoped: &[(&str, [u8; 32])], on: Option<(Tweak, &str)>| {
+            let var = |name: &str| on.filter(|(t, _)| t.var() == name).map(|(_, v)| OsString::from(v));
+            profile_of(Sources { scoped, ..Sources::BUILT }, var, &files)
+        };
+        let off = of(crate::SCOPED_DIGESTS, None);
+        let before: Vec<_> = crate::SCOPED_DIGESTS.iter().copied().filter(|(n, _)| !is_tweak_source(n)).collect();
+        assert_eq!(crate::SCOPED_DIGESTS.len() - before.len(), 4);
+        assert_eq!(off, of(&before, None), "a pack made before these rules still serves");
+        let mut seen = std::collections::BTreeSet::from([off]);
+        for tweak in Tweak::ALL {
+            assert_eq!(of(crate::SCOPED_DIGESTS, Some((tweak, "0"))), off);
+            assert!(seen.insert(of(crate::SCOPED_DIGESTS, Some((tweak, "1")))));
+        }
     }
 
     #[test]

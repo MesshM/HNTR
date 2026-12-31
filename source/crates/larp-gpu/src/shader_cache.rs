@@ -3121,6 +3121,8 @@ pub mod pc {
                 if let Some(tag) = larp_shader_abi::emit::hdr_join::tag(program, join) {
                     h.update(&tag.to_le_bytes());
                 }
+                // A rule for this program that is on, and the rule's own files: with none on the key is the old one.
+                larp_shader_abi::emit::tweaks::feed_program(program, &mut h);
             }
             h.update(&self.variant.tag().to_le_bytes());
             *h.finalize().as_bytes()
@@ -4638,6 +4640,28 @@ pub mod pc {
         }
 
         #[test]
+        fn a_shader_tweak_rekeys_the_passes_of_its_programs_and_no_other() {
+            use larp_shader_abi::emit::tweaks::{Tweak, with_tweak};
+            let identity = PcCacheIdentity::current([9; 32], [5; 32], 0);
+            let keys = |program: u64, on: Option<Tweak>| {
+                let mut stage = [7; 32];
+                stage[..8].copy_from_slice(&program.to_be_bytes());
+                let pass = PcPassKey::new(PcPipelineFamily::Compute, vec![stage], PcVariant::Stock);
+                with_tweak(on, || (pc_link_key(&pass, &identity), pass.stage_key(0)))
+            };
+            for tweak in Tweak::ALL {
+                for other in Tweak::ALL {
+                    for &program in other.programs() {
+                        let (off, on) = (keys(program, None), keys(program, Some(tweak)));
+                        assert_eq!(off.0 != on.0, tweak == other, "{program:016x}");
+                        assert_eq!(off.1 != on.1, tweak == other, "{program:016x}");
+                    }
+                }
+                assert!(keys(0, None) == keys(0, Some(tweak)));
+            }
+        }
+
+        #[test]
         fn distant_current_keys_only_its_own_records() {
             let identity = PcCacheIdentity::current([9; 32], [5; 32], 0);
             let code = [b"compute".as_slice()];
@@ -5412,7 +5436,7 @@ mod pack_alias_tests {
         assert!(served(&made_with).is_ok());
 
         let mut edited = scoped.to_vec();
-        edited.last_mut().unwrap().1[0] ^= 1;
+        edited.first_mut().unwrap().1[0] ^= 1;
         assert!(refusal(served(&build(&edited, &rules()))).contains("no alias record"));
 
         std::fs::write(&pack, r#"{"1111111122222222":{"wave_mode":"WaveWide"}}"#).unwrap();

@@ -1058,6 +1058,11 @@ impl Module {
         if passes & DEAD != 0 && cfg.sink_lca && !cliff && probe != Some(crate::emit::ProbePlan::Temporal) {
             p.run(self, "sink_to_lca", Self::sink_to_lca);
         }
+        // BEGIN late lines scope
+        if passes & DEAD != 0 && crate::emit::by_hash::late_lines::on(crate::emit::by_hash::current_hash()) {
+            p.run(self, "late_lines", Self::sink_to_lca_deep);
+        }
+        // END late lines scope
         if passes & DEAD != 0 && (cfg.cbv_remat || plan == Plan::Remat) && !cliff {
             p.run(self, "pass_w32_cbv_remat", Self::pass_w32_cbv_remat);
         }
@@ -16254,6 +16259,46 @@ mod tests {
         s2.op(e1, "rawBufferStore.f32", Attr::NoUnwind, s2.t.void, 140, &[uh2, z2, u2, ex2, u2, u2, u2, m2, a2]);
         s2.m.terminate(e1, Term::Ret);
         assert!(!with_e3_demand_sink(true, || s2.m.demand_sink_exit_loads(ALL)), "post-dominated block must NOT sink");
+    }
+
+    /// What `LARP_LIGHT_LATE_LINES` is for: a product of two loads in front of a branch that does
+    /// not need it stands behind it, where it is used, still a `Mul` and an `Add` of their own and
+    /// in their order. The loads stay.
+    #[test]
+    fn late_lines_moves_float_math_past_a_branch_that_does_not_need_it() {
+        use crate::emit::shader::Shader;
+
+        let mut s = Shader::new(false);
+        let b0 = s.entry;
+        let (arm, join) = (s.m.new_block(), s.m.new_block());
+        let h = s.root_srv_handle(crate::emit::shader::SLOT_TABLES);
+        let uh = s.root_uav_handle(0);
+        let (z, k4) = (s.m.i32(0), s.m.i32(4));
+        let (ui, uf) = (s.m.undef(s.t.i32), s.m.undef(s.t.f32));
+        let (one, four) = (s.m.i8(1), s.m.i32(4));
+        let ld0 = s.op(b0, "rawBufferLoad.f32", Attr::ReadOnly, s.t.res_ret, 139, &[h, z, ui, one, four]);
+        let ld1 = s.op(b0, "rawBufferLoad.f32", Attr::ReadOnly, s.t.res_ret, 139, &[h, k4, ui, one, four]);
+        let x = s.m.extract(b0, ld0, 0);
+        let y = s.m.extract(b0, ld1, 0);
+        let product = s.m.bin(b0, Bin::Mul, x, y);
+        let sum = s.m.bin(b0, Bin::Add, product, x);
+        let tid = s.op(b0, "flattenedThreadIdInGroup.i32", Attr::ReadNone, s.t.i32, 96, &[]);
+        let cond = s.m.cmp(b0, pred::NE, tid, z);
+        s.m.terminate(b0, Term::CondBr(cond, arm, join));
+        s.op(arm, "rawBufferStore.f32", Attr::NoUnwind, s.t.void, 140, &[uh, z, ui, x, uf, uf, uf, one, four]);
+        s.m.terminate(arm, Term::Br(join));
+        s.op(join, "rawBufferStore.f32", Attr::NoUnwind, s.t.void, 140, &[uh, k4, ui, sum, uf, uf, uf, one, four]);
+        s.m.terminate(join, Term::Ret);
+
+        let ids = [ld0, ld1, product, sum].map(|v| if let V::Inst(i) = v { i } else { unreachable!() });
+        let ops = [ids[2], ids[3]].map(|i| s.m.insts[i as usize].op.clone());
+        s.m.sink_to_lca();
+        assert!(ids.iter().all(|i| s.m.blocks[b0].body.contains(i)), "the general pass leaves two values' math");
+        assert!(s.m.sink_to_lca_deep());
+        assert!(s.m.blocks[b0].body.contains(&ids[0]) && s.m.blocks[b0].body.contains(&ids[1]));
+        assert_eq!(s.m.blocks[join].body[..2], ids[2..]);
+        assert_eq!([ids[2], ids[3]].map(|i| s.m.insts[i as usize].op.clone()), ops);
+        assert!(s.m.well_formed().is_ok());
     }
 
     #[test]
