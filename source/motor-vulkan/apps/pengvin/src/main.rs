@@ -11,6 +11,7 @@ mod graphics_ui;
 #[cfg(feature = "launcher")]
 mod gui;
 mod heat_haze;
+mod hntr_settings;
 mod identity;
 #[cfg_attr(windows, path = "input_windows.rs")]
 mod input;
@@ -214,6 +215,8 @@ Exit codes: 10 a tool failed, 12 missing requirement, 14 another update holds th
         #[command(subcommand)]
         command: ShadersCommand,
     },
+    /// The settings as JSON, for HNTR's launcher, after writing the ones given.
+    Settings(hntr_settings::Args),
     /// Copy the saves of another folder into this one's. The other folder is only read, and what is replaced here is kept
     /// under `saves-before-import` (HNTR's launcher).
     ImportSaves {
@@ -671,6 +674,7 @@ fn dispatch(command: Command) -> Result<ExitCode> {
             };
             return Ok(run::shaders(&config, command, json));
         }
+        Command::Settings(args) => return Ok(hntr_settings::run(&args)),
         Command::ImportSaves { config, from } => {
             let resolved = resolved(&config)?;
             let game = game(&resolved)?;

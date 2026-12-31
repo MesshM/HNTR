@@ -12,6 +12,7 @@ HNTR trae dos motores y el lanzador abre uno u otro, según **Ajustes → Avanza
 | Controlador gráfico | El de AMD | Uno propio: Mesa (RADV) con los parches de WingVIn |
 | Qué lee | El juego convertido y las texturas de `packs` | El juego original; descomprime las texturas mientras juegas |
 | Dónde guarda | `cache`, `packs`, `data` | Todo en `vulkan` |
+| Ajustes en el lanzador | Los de HNTR | Los de WingVIn, en español |
 | Ajustes dentro del juego | F10 | Su menú de pausa |
 | Contador | F9 | F3 |
 
@@ -21,16 +22,20 @@ No es un cambio de API dentro del mismo motor: el de HNTR está hecho sobre Dire
 
 1. Elige **Vulkan** en Avanzado.
 2. En Inicio, pulsa **Preparar Vulkan**. Se puede pausar. Hace tres cosas:
-   - si usas FSR, lo descarga de los servidores de AMD;
+   - descarga de internet los componentes que pidan tus ajustes y falten: FSR, su generación de cuadros, XeSS, XeFG, Apex NR o Ray Regeneration, cada uno de quien lo hace;
    - copia tus partidas a `vulkan\saves`; las originales solo se leen;
    - prepara sus shaders en `vulkan\cache`.
 3. Pulsa **Jugar**.
 
 Volver a DirectX 12 no obliga a preparar nada: lo suyo sigue donde estaba. Una actualización del motor o del controlador de Vulkan sí pide preparar Vulkan otra vez.
 
-## Qué ajustes de HNTR usa
+## Ajustes
 
-Resolución, modo de ventana, HDR, sincronía vertical, escalado FSR con su calidad y generación de cuadros. Se le pasan cada vez que juegas y mandan sobre los suyos. Lo demás se cambia en su menú de pausa y queda en `vulkan\config.toml`.
+Con Vulkan elegido, **Ajustes** enseña los del propio motor, en sus grupos: escalado, generación de fotogramas (FSR de ×2 a ×5, XeFG y Apex NR), trazado de rayos, Ray Regeneration, reflejos, gráficos del juego, mando, contador y los demás. La lista, los valores y los requisitos los da el motor (`hntr-vulkan.exe settings`), así que una versión nueva de WingVIn trae los suyos sin tocar el lanzador. Para volver a DirectX 12: apartado **Motor**.
+
+- Se guardan en `vulkan\config.toml`, el mismo archivo que usa su menú de pausa. Lo que cambies en un sitio se ve en el otro.
+- La primera vez empiezan con tu resolución, modo de ventana, HDR, sincronía vertical, escalado y generación de DirectX 12. Después cada motor lleva los suyos.
+- No salen DLSS (es de NVIDIA), el filtro neuronal (usa un modelo de NVIDIA), las carpetas ni el reparto de teclas, que se cambia en el menú de pausa.
 
 No le llegan los mods, los preajustes, Ray Regeneration, los arreglos de HNTR ni el modo estable. «Abrir en modo estable» abre DirectX 12. La prueba de rendimiento solo mide DirectX 12.
 
@@ -48,7 +53,7 @@ Las copias automáticas diarias son de DirectX 12. De `vulkan\saves`, haz copia 
 
 ## Cambios sobre WingVIn
 
-La copia entró sin cambios en un commit aparte. HNTR le quita los mods y el lanzador, y le añade dos cosas: `shaders --json`, para enseñar el progreso, e `import-saves`.
+La copia entró sin cambios en un commit aparte. HNTR le quita los mods y el lanzador, y le añade tres órdenes: `settings`, que da y cambia sus ajustes (`hntr_settings.rs`, con la traducción que faltaba en `hntr_es.po`); `shaders --json`, para enseñar el progreso; e `import-saves`.
 
 ## Compilar
 

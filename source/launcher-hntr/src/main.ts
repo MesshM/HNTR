@@ -23,6 +23,13 @@ interface Ajuste {
 interface Copia { id: string; fecha: number; bytes: number }
 interface Mod { id: string; nombre: string; detalle: string; activo: boolean; fijo: boolean }
 interface Paso { etapa: string; hecho: number; total: number; bytes: number; bytesTotal: number }
+/** Una fila de los ajustes del motor Vulkan, tal como la da él (`hntr_settings.rs`). `value` es lo que se le devuelve. */
+interface FilaVk {
+  key: string; group: string; section: string; title: string; help: string; value: string | null; own: boolean; blocked: string | null
+  kind: 'switch' | 'choice' | 'slider' | 'text'; on?: boolean; options?: { value: string | null; label: string }[]
+  min?: number; max?: number; step?: number; number?: number | null; percent?: boolean; unset?: string; text?: string
+}
+interface AjustesVk { rows: FilaVk[]; downloads: string[] }
 interface Espacio { texturas: number; geometria: number; shaders: number; libre: number | null; geometriaEntera: number; vulkan: number }
 
 const paginas = [['Play', 'Inicio'], ['Settings', 'Ajustes'], ['Saves', 'Partidas'], ['Mods', 'Mods'], ['System', 'Sistema'], ['Bench', 'Rendimiento']] as const
@@ -146,7 +153,7 @@ const etapas: Record<string, string> = {
   CheckingSource: 'Comprobando el juego', Converting: 'Convirtiendo el juego', VerifyingConversion: 'Verificando la conversión',
   VerifyingExistingTextures: 'Comprobando texturas ya hechas', BakingTextures: 'Preparando texturas', VerifyingTextures: 'Verificando texturas',
   BakingShaders: 'Preparando shaders', VerifyingShaders: 'Verificando shaders', CompilingPipelines: 'Compilando pipelines', PreparingGeometry: 'Preparando geometría', Complete: 'Terminado',
-  VulkanFsr: 'Descargando FSR de AMD', VulkanPartidas: 'Copiando tus partidas', VulkanShaders: 'Preparando los shaders de Vulkan',
+  VulkanComponentes: 'Descargando los componentes de Vulkan', VulkanPartidas: 'Copiando tus partidas', VulkanShaders: 'Preparando los shaders de Vulkan',
 }
 
 function estado(): [string, string, string, boolean] {
@@ -172,6 +179,30 @@ const ver = (id: string) => { const a = valor(id); return a ? opcion(a.clave, a.
 function generacion(): string {
   const real = valor('graphics.fg_multiplier')?.efectivo
   return real && real !== 'off' ? opcion('fg_multiplier', real) : 'No'
+}
+
+let ajustesVk: AjustesVk | undefined
+
+/** Con Vulkan elegido y su motor en su sitio, los ajustes que se ven son los suyos. */
+const enVulkan = () => !!datos?.vulkan?.instalado && !!ajustesVk
+const filaVk = (clave: string) => ajustesVk?.rows.find(f => f.key === clave)
+
+function verVk(clave: string): string {
+  const f = filaVk(clave)
+  if (!f) return '—'
+  if (f.kind === 'switch') return f.on ? 'Sí' : 'No'
+  return f.options?.find(o => o.value === f.value)?.label ?? f.text ?? '—'
+}
+
+async function leerVk(): Promise<void> {
+  ajustesVk = datos?.vulkan?.instalado ? await pedir<AjustesVk>('ajustes_vulkan') ?? ajustesVk : undefined
+}
+
+/** Las secciones a la vista: las de HNTR, o los grupos del motor Vulkan y la elección de API. */
+function seccionesDe(): [string, string, string][] {
+  if (!enVulkan()) return secciones
+  return [...[...new Set(ajustesVk!.rows.map(f => f.group))].map((g): [string, string, string] => ['vk:' + g, g, 'Ajustes del motor Vulkan. No cambian los de DirectX 12.']),
+    ['motor', 'Motor', 'Qué API usa el juego.']]
 }
 
 function pintarEstado(): void {
@@ -202,12 +233,18 @@ function pintarEstado(): void {
   el('home-teclas').textContent = datos?.vulkan ? 'En el juego: F3 contador · los ajustes, en el menú de pausa' : 'En el juego: F9 contador · F10 ajustes'
   const preajuste = preajustes.find(([v]) => v === valor('meta.profile')?.valor)?.[1] ?? 'Personalizado'
   const escalado = valor('graphics.upscaler')?.valor === 'off' ? 'No' : `${ver('graphics.upscaler')} ${ver('graphics.upscaler_mode')}`
-  el('home-facts').innerHTML = [
+  const generaVk = filaVk('display.frame_generation')?.value !== '"off"' && filaVk('display.frame_generation')
+  el('home-facts').innerHTML = (enVulkan() ? [
+    ['Gráficos', verVk('graphics.preset')],
+    ['Pantalla', verVk('display.output') + (filaVk('display.hdr')?.on ? ' · HDR' : '')],
+    ['Escalado', [verVk('display.upscaler'), filaVk('display.upscaler_quality') && verVk('display.upscaler_quality'), generaVk && `${verVk('display.frame_generation')} ${verVk('display.frame_generation_frames')}`].filter(Boolean).join(' · ')],
+    ['Contador', verVk('display.perf_hud')],
+  ] : [
     ['Gráficos', preajuste],
     ['Pantalla', ver('display.resolution') + (valor('display.hdr')?.valor === 'on' ? ' · HDR' : '')],
     ['Escalado', generacion() === 'No' ? escalado : `${escalado} · ${generacion()}`],
     ['Contador', ver('ui.perf_overlay')],
-  ].map(([t, d]) => `<div><dt>${t}</dt><dd>${esc(d)}</dd></div>`).join('')
+  ]).map(([t, d]) => `<div><dt>${t}</dt><dd>${esc(d)}</dd></div>`).join('')
 }
 
 function control(a: Ajuste, nombre: string): string {
@@ -221,6 +258,51 @@ function control(a: Ajuste, nombre: string): string {
   }
   if (a.tipo === 'deslizador') return `<div class="slider-control"><input type="range" class="slider-input" ${comun} min="${a.minimo}" max="${a.maximo}" step="${a.paso}" value="${esc(a.valor)}"><output class="slider-readout">${esc(a.valor)} ${a.unidad}</output></div>`
   return `<input class="input" ${comun} inputmode="${a.tipo === 'numero' ? 'numeric' : 'text'}" value="${esc(a.valor)}">`
+}
+
+function controlVk(f: FilaVk): string {
+  const comun = `id="vk-${esc(f.key)}" data-vk="${esc(f.key)}" aria-label="${esc(f.title)}"${ocupado() || f.blocked ? ' disabled' : ''}`
+  if (f.kind === 'switch') return `<span class="switch"><input type="checkbox" role="switch" ${comun}${f.on ? ' checked' : ''}><span class="switch-track" aria-hidden="true"></span></span>`
+  if (f.kind === 'choice') return `<div class="select-wrap"><select class="select-native" ${comun}>${f.options!.map((o, i) => `<option value="${i}"${o.value === f.value ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select><span class="select-chevron">${icons.chevron}</span></div>`
+  if (f.kind === 'slider') return `<div class="slider-control"><input type="range" class="slider-input" ${comun} min="${f.min}" max="${f.max}" step="${f.step}" value="${f.number ?? (f.min! + f.max!) / 2}"><output class="slider-readout">${esc(f.number == null ? f.unset! : lecturaVk(f, f.number))}</output></div>`
+  return `<input class="input" ${comun} value="${esc(f.text ?? '')}">`
+}
+
+const lecturaVk = (f: FilaVk, n: number) => f.percent ? `${Math.round(n * 100)} %` : f.key.startsWith('display.fov_') ? `${n}°` : String(Math.round(n * 1000) / 1000).replace('.', ',')
+
+function pintaFilaVk(f: FilaVk): string {
+  return `<div class="setting-row${f.own ? ' is-modified' : ''}"><div class="setting-info"><div class="setting-label-row">
+    <label class="setting-label" for="vk-${esc(f.key)}">${esc(f.title)}</label></div>
+    ${f.help ? `<p class="setting-desc">${esc(f.help)}</p>` : ''}${f.blocked ? `<p class="setting-nota">${esc(f.blocked)}</p>` : ''}</div>
+    <div class="setting-control-cell">${f.own && !ocupado() ? `<button type="button" class="btn sm icon-only ghost" data-vk-volver="${esc(f.key)}" title="Volver al valor inicial" aria-label="Volver al valor inicial: ${esc(f.title)}">${icons.revert}</button>` : ''}${controlVk(f)}</div></div>`
+}
+
+/** Las filas de Vulkan, apartado por apartado y en el orden que da el motor. */
+function apartadosVk(lista: FilaVk[]): string {
+  const grupos = new Map<string, FilaVk[]>()
+  for (const f of lista) grupos.set(f.section, [...(grupos.get(f.section) ?? []), f])
+  return [...grupos].map(([nombre, filas]) => `<h2 class="bloque">${esc(nombre)}</h2><div class="grupo">${filas.map(pintaFilaVk).join('')}</div>`).join('')
+}
+
+function filasVk(): string {
+  const aviso = ocupado() ? '<p class="setting-nota">Con el juego abierto, cambia los ajustes en su menú de pausa.</p>' : ''
+  const faltan = ajustesVk!.downloads.length ? `<p class="setting-nota">Antes de jugar se descargará: ${esc(ajustesVk!.downloads.join(', '))}.</p>` : ''
+  const q = plano(buscar.trim())
+  if (q) {
+    const lista = ajustesVk!.rows.filter(f => plano([f.title, f.help, f.section, f.group, f.key].join(' ')).includes(q))
+    return `<h1>Resultados</h1>${aviso}${[...new Set(lista.map(f => f.group))].map(g => `<h2 class="seccion">${esc(g)}</h2>${apartadosVk(lista.filter(f => f.group === g))}`).join('') || '<p class="setting-desc">No hay ajustes con ese nombre.</p>'}`
+  }
+  const [id, nombre, intro] = seccionesDe().find(([id]) => id === seccion) ?? seccionesDe()[0]
+  seccion = id
+  const cuerpo = id === 'motor' ? apartados(ajustes.filter(a => a.id === 'graphics.renderer'), false) : apartadosVk(ajustesVk!.rows.filter(f => 'vk:' + f.group === id))
+  return `<h1>${esc(nombre)}</h1><p class="intro">${esc(intro)}</p>${aviso}${faltan}${cuerpo}`
+}
+
+async function guardarVk(clave: string, nuevo: string | null): Promise<void> {
+  const lista = await pedir<AjustesVk>('cambiar_vulkan', { clave, valor: nuevo })
+  if (lista) ajustesVk = lista
+  repintarFilas('vk-' + clave)
+  pintarEstado()
 }
 
 function fila(a: Ajuste): string {
@@ -255,6 +337,8 @@ function apartados(lista: Ajuste[], plegar: boolean): string {
 }
 
 function filas(): string {
+  if (enVulkan()) return filasVk()
+  if (!secciones.some(([id]) => id === seccion)) seccion = 'avanzado'
   const aviso = ocupado() ? '<p class="setting-nota">Con el juego abierto, cambia los ajustes con F10.</p>' : ''
   const q = plano(buscar.trim())
   if (q) {
@@ -277,7 +361,7 @@ function pintarAjustes(): void {
   cerrarDesplegables()
   el('pane-Settings').innerHTML = `<div class="lado vidrio">
     <div class="search-wrap"><input class="input" id="buscar" type="search" placeholder="Buscar un ajuste" aria-label="Buscar un ajuste" value="${esc(buscar)}"></div>
-    <div class="secciones" role="tablist" aria-label="Secciones" aria-orientation="vertical">${secciones.map(([id, t]) => `<button type="button" class="seccion-btn" role="tab" data-seccion="${id}">${t}</button>`).join('')}</div>
+    <div class="secciones" role="tablist" aria-label="Secciones" aria-orientation="vertical">${seccionesDe().map(([id, t]) => `<button type="button" class="seccion-btn" role="tab" data-seccion="${esc(id)}">${esc(t)}</button>`).join('')}</div>
     ${datos?.restablecer ? boton('restablecer', 'Restablecer todo', 'sm', ocupado() ? 'disabled' : '') : ''}</div>
     <div class="hoja vidrio"><div class="settings-content" id="filas">${filas()}</div></div>`
   marcarSeccion()
@@ -428,6 +512,7 @@ function pintar(): void {
 async function recargar(): Promise<void> {
   datos = await pedir<Inicio>('inicio') ?? datos
   ajustes = await pedir<Ajuste[]>('leer_ajustes') ?? ajustes
+  await leerVk()
   pintar()
 }
 
@@ -478,8 +563,14 @@ async function guardar(id: string, nuevo: string): Promise<void> {
   const lista = await pedir<Ajuste[]>('cambiar_ajuste', { id, valor: nuevo })
   if (lista) ajustes = lista
   repintarFilas(id === 'meta.profile' ? 'pre-' + nuevo : 'aj-' + id)
-  // El otro motor puede faltar o estar sin preparar.
-  if (id === 'graphics.renderer') { datos = await pedir<Inicio>('inicio') ?? datos; pintarPartidas() }
+  // El otro motor puede faltar o estar sin preparar, y trae sus propias secciones.
+  if (id === 'graphics.renderer') {
+    datos = await pedir<Inicio>('inicio') ?? datos
+    await leerVk()
+    seccion = enVulkan() ? 'motor' : 'avanzado'
+    pintarAjustes(); pintarPartidas()
+    document.getElementById('aj-' + id)?.focus({ preventScroll: true })
+  }
   pintarEstado()
 }
 
@@ -496,8 +587,8 @@ async function preparar(origen: string): Promise<void> {
 
 async function prepararVulkan(): Promise<void> {
   if (!datos) return
-  const fsr = valor('graphics.upscaler')?.valor === 'fsr' ? ' Descarga FSR de los servidores de AMD.' : ''
-  if (!await preguntar(`Se van a preparar los shaders de Vulkan en su propia carpeta. Puede tardar y se puede pausar.${fsr} La primera vez copia tus partidas. ¿Seguir?`)) return
+  const faltan = ajustesVk?.downloads.length ? ` Descarga de internet, de quien los hace: ${ajustesVk.downloads.join(', ')}.` : ''
+  if (!await preguntar(`Se van a preparar los shaders de Vulkan en su propia carpeta. Puede tardar y se puede pausar.${faltan} La primera vez copia tus partidas. ¿Seguir?`)) return
   datos.preparando = true
   paso = undefined
   aviso()
@@ -649,16 +740,21 @@ document.addEventListener('click', evento => {
     tema(b.dataset.tema)
     for (const o of document.querySelectorAll<HTMLElement>('[data-tema]')) o.setAttribute('aria-checked', String(o === b))
   }
+  else if (b.dataset.vkVolver) void guardarVk(b.dataset.vkVolver, null)
   else if (b.dataset.volver) void guardar(b.dataset.volver, valor(b.dataset.volver)!.defecto)
 })
 document.addEventListener('input', evento => {
   const campo = evento.target as HTMLInputElement
   if (campo.id === 'buscar') { buscar = campo.value; marcarSeccion(); nuevasFilas() }
-  if (campo.type === 'range') campo.nextElementSibling!.textContent = `${campo.value} ${valor(campo.dataset.ajuste!)?.unidad ?? ''}`
+  const vk = campo.dataset.vk ? filaVk(campo.dataset.vk) : undefined
+  if (vk?.kind === 'slider') campo.nextElementSibling!.textContent = lecturaVk(vk, Number(campo.value))
+  else if (campo.type === 'range') campo.nextElementSibling!.textContent = `${campo.value} ${valor(campo.dataset.ajuste!)?.unidad ?? ''}`
 })
 document.addEventListener('change', evento => {
   const campo = evento.target as HTMLInputElement
   if (campo.dataset.ajuste) void guardar(campo.dataset.ajuste, campo.type === 'checkbox' ? (campo.checked ? 'on' : 'off') : campo.value.trim())
+  const vk = campo.dataset.vk ? filaVk(campo.dataset.vk) : undefined
+  if (vk) void guardarVk(vk.key, vk.kind === 'switch' ? String(campo.checked) : vk.kind === 'choice' ? vk.options![Number(campo.value)].value : campo.value.trim() || null)
   if (campo.dataset.mod) void pedir('alternar_mod', { id: campo.dataset.mod }).then(() => ir('Mods'))
 })
 document.addEventListener('toggle', evento => {

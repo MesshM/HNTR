@@ -1,0 +1,151 @@
+# Spanish for the settings of WingVIn that its own es.po does not have yet (HNTR).
+
+msgid "WingVIn's startup screen."
+msgstr "La pantalla de inicio de WingVIn."
+
+msgid "WingVIn Page in Pause Menu"
+msgstr "Página de WingVIn en el menú de pausa"
+
+msgid "Adds a WingVIn page to the pause menu, to change display settings while you play."
+msgstr "Añade una página al menú de pausa para cambiar los ajustes de pantalla mientras juegas."
+
+msgid "Split keeps title threads on separate cores. All cores lets the system decide."
+msgstr "Con reparto, los hilos del juego van en núcleos distintos. Con todos los núcleos decide Windows."
+
+msgid "Free Roam Rain"
+msgstr "Lluvia en el mundo libre"
+
+msgid "Steady rain everywhere in wet weather outside missions. Off, the title decides where it rains."
+msgstr "Lluvia continua en todas partes cuando el tiempo es lluvioso, fuera de misiones. Apagado, el juego decide dónde llueve."
+
+msgid "Realistic Window Glass"
+msgstr "Cristal realista en ventanas"
+
+msgid "Reflections in windows get the waves, haze and smears of real glass."
+msgstr "Los reflejos de las ventanas tienen las ondas, el velo y las manchas del cristal real."
+
+msgid "Glass Strength"
+msgstr "Intensidad del cristal"
+
+msgid "Higher values make the glass softer, wavier and more smeared."
+msgstr "Más alto: el cristal se ve más suave, ondulado y manchado."
+
+msgid "Glass Distance"
+msgstr "Distancia del cristal"
+
+msgid "How many meters away reflected things are when they get the full effect."
+msgstr "A cuántos metros está lo reflejado cuando recibe el efecto completo."
+
+msgid "Less blocky fog and smoke. Full looks best, uses more GPU time and needs an AMD card, or an RTX 20 to 40 with NVK."
+msgstr "Niebla y humo con menos bloques. «Completo» se ve mejor y pide más a la gráfica."
+
+msgid "0.5 to 2 times the usual size."
+msgstr "De la mitad al doble del tamaño normal."
+
+msgid "High adds ray-traced sun and lamp shadows and finer bounced light, as on PS5 Pro. Ultra also traces reflections at full resolution. Settings changed by hand under Graphics stay as they are."
+msgstr "«Alto» añade sombras del sol y de las luces con rayos y una luz rebotada más fina, como en PS5 Pro. «Ultra» traza además los reflejos a resolución completa. Lo que hayas cambiado a mano se respeta."
+
+msgid "Smooth Reflection Shadows"
+msgstr "Sombras suaves en reflejos"
+
+msgid "Smoother shadow edges in reflections, at a slightly lower frame rate."
+msgstr "Bordes de sombra más suaves en los reflejos. Baja un poco los FPS."
+
+msgid "High-Resolution Reflection Shadows"
+msgstr "Sombras nítidas en reflejos"
+
+msgid "Sharper shadows in reflections, at a slightly lower frame rate."
+msgstr "Sombras más definidas en los reflejos. Baja un poco los FPS."
+
+msgid "Planar Car Mirrors"
+msgstr "Retrovisores planos"
+
+msgid "Sharper rear and side car mirrors in motion, at a lower driving frame rate."
+msgstr "Retrovisores más nítidos en movimiento. Baja los FPS al conducir."
+
+msgid "Realistic Car Paint"
+msgstr "Pintura de coche realista"
+
+msgid "Reflections in car paint get the soft, slightly rippled look of real clear coat."
+msgstr "Los reflejos de la carrocería tienen el aspecto suave y algo ondulado del barniz real."
+
+msgid "Paint Strength"
+msgstr "Intensidad de la pintura"
+
+msgid "Higher values make reflections in car paint softer and more rippled."
+msgstr "Más alto: los reflejos de la carrocería se ven más suaves y ondulados."
+
+msgid "Cutscenes"
+msgstr "Escenas de vídeo"
+
+msgid "On ultrawide screens, Full Width shows more at the sides, Original adds side bars, and Fill Screen crops the top and bottom."
+msgstr "En pantallas ultraanchas: «Ancho completo» enseña más a los lados, «Original» pone barras laterales y «Llenar pantalla» recorta arriba y abajo."
+
+msgid "Full Width"
+msgstr "Ancho completo"
+
+msgid "Fill Screen"
+msgstr "Llenar pantalla"
+
+msgid "Play voices on the controller over USB or Bluetooth. On Windows the main output plays them too."
+msgstr "Las voces suenan en el mando, por USB o Bluetooth. En Windows suenan también por la salida principal."
+
+msgid "Vehicle Camera Auto-Center"
+msgstr "Centrar la cámara al conducir"
+
+msgid "The camera turns back behind the vehicle by itself. Off, it stays where you leave it."
+msgstr "La cámara vuelve sola detrás del vehículo. Apagado, se queda donde la dejas."
+
+msgid "Keep Mouse in Window"
+msgstr "Ratón dentro de la ventana"
+
+msgid "Off, the pointer can leave for another screen in menus and on the map. While the mouse turns the camera it stays in the window."
+msgstr "Apagado, el puntero puede salir a otra pantalla en los menús y el mapa. Mientras mueve la cámara, siempre se queda dentro."
+
+msgid "PS5 Trigger Effects"
+msgstr "Efectos de los gatillos de PS5"
+
+msgid "Resistance and vibration in the PS5 controller's triggers. Off, they move freely."
+msgstr "Resistencia y vibración en los gatillos del mando de PS5. Apagado, se mueven libres."
+
+msgid "Vibration"
+msgstr "Vibración"
+
+msgid "How strongly any controller vibrates. Off, nothing does. A PS5 controller's triggers have their own setting."
+msgstr "Cuánto vibra cualquier mando. Los gatillos del mando de PS5 tienen su propio ajuste."
+
+msgid "PS5 Vibration Effects"
+msgstr "Vibración detallada de PS5"
+
+msgid "The detailed vibration made for the PS5 controller, on any controller. Off, only the simple rumble."
+msgstr "La vibración detallada del mando de PS5, en cualquier mando. Apagado, solo la vibración simple."
+
+msgid "Memory Compression"
+msgstr "Compresión de memoria"
+
+msgid "Keep Invalid Cache"
+msgstr "Conservar caché antigua"
+
+msgid "Keeps shaders from older graphics driver versions, which only those versions can use."
+msgstr "Guarda los shaders de versiones anteriores del controlador, que solo sirven para ellas."
+
+msgid "Steam Controller"
+msgstr "Steam Controller"
+
+msgid "Renders lower, then upscales. FSR 4 needs a Radeon RX 6000 or newer."
+msgstr "Dibuja a menos resolución y reconstruye la imagen. FSR 4 necesita una Radeon RX 6000 o posterior."
+
+msgid "Smoother motion, slightly more latency. Needs an upscaler."
+msgstr "Movimiento más fluido con algo más de retraso. Necesita un escalador."
+
+msgid "Choose FSR or XeSS upscaling."
+msgstr "Elige antes FSR o XeSS como escalador."
+
+msgid "Includes the rendered frame. The screen shows at most its refresh rate."
+msgstr "Cuenta también el cuadro real. La pantalla no enseña más cuadros que su frecuencia."
+
+msgid "Includes the rendered frame. Limited by the driver and swapchain."
+msgstr "Cuenta también el cuadro real. Lo limita el controlador."
+
+msgid "Level default"
+msgstr "El del nivel elegido"

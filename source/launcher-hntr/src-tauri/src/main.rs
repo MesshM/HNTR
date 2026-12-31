@@ -470,7 +470,7 @@ fn main() -> Result<()> {
             lista_mods, alternar_mod, instalar_mods, abrir_carpeta, registro,
             preparar::preparar, preparar::cancelar_preparacion,
             preparar::espacio, preparar::preparar_geometria, preparar::borrar_geometria,
-            vulkan::preparar_vulkan, vulkan::copiar_partidas_vulkan, vulkan::borrar_cache_vulkan
+            vulkan::ajustes_vulkan, vulkan::cambiar_vulkan, vulkan::preparar_vulkan, vulkan::copiar_partidas_vulkan, vulkan::borrar_cache_vulkan
         ])
         .on_window_event(|ventana, evento| {
             let tauri::WindowEvent::CloseRequested { api, .. } = evento else { return };

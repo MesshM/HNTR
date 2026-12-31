@@ -96,9 +96,9 @@ pub fn situacion(root: &Path) -> Option<Situacion> {
     })
 }
 
-/// Los ajustes de HNTR que tienen igual en el otro motor, como `clave=valor` de su configuración.
-/// El resto se cambia en su menú de pausa y se guarda en `vulkan\config.toml`.
-fn ajustes(cfg: &LmbConfig) -> Vec<String> {
+/// Con qué empieza `vulkan\config.toml`: los ajustes de DirectX 12 que tienen igual en el otro motor.
+/// Después cada motor lleva los suyos.
+fn semilla(cfg: &LmbConfig) -> Vec<String> {
     let mut pares = vec![
         format!("display.fullscreen={}", valor(cfg, "display", "window_mode") != "windowed"),
         format!("display.hdr={}", encendido(cfg, "display", "hdr")),
@@ -147,14 +147,69 @@ fn orden(root: &Path, args: impl IntoIterator<Item = OsString>) -> ToolCommand {
     }
 }
 
-/// `orden --game … --set …`: lo común a todas las órdenes del motor que miran la configuración.
-fn con_ajustes(primeros: &[&str], juego: &Path, cfg: &LmbConfig) -> Vec<OsString> {
+fn con_juego(primeros: &[&str], juego: &Path) -> Vec<OsString> {
     let mut args: Vec<OsString> = primeros.iter().map(OsString::from).collect();
     args.extend(["--game".into(), juego.into()]);
-    for par in ajustes(cfg) {
-        args.extend(["--set".into(), par.into()]);
-    }
     args
+}
+
+/// La respuesta de `settings`: sus filas, o por qué no.
+fn respuesta(linea: &str) -> Option<Result<serde_json::Value, String>> {
+    let v: serde_json::Value = serde_json::from_str(linea).ok()?;
+    match v["error"].as_str() {
+        Some(motivo) => Some(Err(motivo.to_owned())),
+        None => v["rows"].is_array().then_some(Ok(v)),
+    }
+}
+
+/// Pide al motor su lista de ajustes, después de cambiar lo que digan `cambios`.
+fn consultar(root: &Path, cambios: Vec<OsString>) -> Result<serde_json::Value> {
+    instalado(root)?;
+    let mut args = vec![OsString::from("settings")];
+    args.extend(cambios);
+    let mut dicho = None;
+    ProcessRunner.run(&orden(root, args), &AtomicBool::new(false), &mut |salida, linea| {
+        if salida == ToolStream::Stdout {
+            dicho = respuesta(linea).or(dicho.take());
+        }
+    })?;
+    dicho.context("El motor Vulkan no dio su lista de ajustes.")?.map_err(|motivo| anyhow::anyhow!("Vulkan no admite ese cambio: {motivo}"))
+}
+
+/// Crea `config.toml` si falta. Uno que ya esté no se toca.
+fn sembrar(root: &Path, cfg: &LmbConfig) -> Result<()> {
+    if carpeta(root).join("config.toml").exists() {
+        return Ok(());
+    }
+    let mut args = vec![OsString::from("--if-new")];
+    for par in semilla(cfg) {
+        args.extend(["--write".into(), par.into()]);
+    }
+    consultar(root, args).map(drop)
+}
+
+/// Los ajustes propios del motor Vulkan, como los da él.
+#[tauri::command(async)]
+pub fn ajustes_vulkan(app: State<'_, App>) -> Salida<serde_json::Value> {
+    let _guard = app.guardar.lock().unwrap();
+    store::load_lmb(&app.root)
+        .and_then(|cfg| sembrar(&app.root, &cfg))
+        .and_then(|()| consultar(&app.root, Vec::new()))
+        .map_err(texto)
+}
+
+/// Sin `valor`, el ajuste vuelve a su valor de fábrica.
+#[tauri::command(async)]
+pub fn cambiar_vulkan(app: State<'_, App>, clave: String, valor: Option<String>) -> Salida<serde_json::Value> {
+    let _guard = app.guardar.lock().unwrap();
+    app.libre()
+        .and_then(|()| {
+            consultar(&app.root, match valor {
+                Some(valor) => vec!["--write".into(), format!("{clave}={valor}").into()],
+                None => vec!["--unset".into(), clave.into()],
+            })
+        })
+        .map_err(texto)
 }
 
 /// Una línea de `--json`: el progreso de los shaders, un rechazo o el final.
@@ -229,19 +284,20 @@ fn preparar(root: &Path, cancelar: &AtomicBool, avisar: &dyn Fn(Paso)) -> Result
     let cfg = store::load_lmb(root)?;
     nuevo_registro(root);
     let actual = huella(root)?;
-    if usa_fsr(&cfg) {
-        avisar(Paso::de("VulkanFsr", 0, 0));
-        let args = ["setup", "fsr4"].map(OsString::from).to_vec();
-        let codigo = ejecutar(root, args, cancelar, &mut |_| {})?;
-        ensure!(codigo == 0, "No se pudo descargar FSR de AMD ({codigo}).");
+    sembrar(root, &cfg)?;
+    // Sin nombres, instala lo que pidan sus ajustes y falte: FSR, su generación de cuadros, XeSS, Ray Regeneration…
+    if consultar(root, Vec::new())?["downloads"].as_array().is_some_and(|faltan| !faltan.is_empty()) {
+        avisar(Paso::de("VulkanComponentes", 0, 0));
+        let codigo = ejecutar(root, vec!["setup".into()], cancelar, &mut |_| {})?;
+        ensure!(codigo == 0, "No se pudieron descargar los componentes de Vulkan ({codigo}).");
     }
     // Solo la primera vez: después cada motor sigue con las suyas.
     if !carpeta(root).join("saves").exists() && root.join("data").is_dir() {
         avisar(Paso::de("VulkanPartidas", 0, 0));
-        importar(root, &juego, &cfg, cancelar)?;
+        importar(root, &juego, cancelar)?;
     }
     avisar(Paso::de("VulkanShaders", 0, 0));
-    let mut args = con_ajustes(&["shaders", "--json"], &juego, &cfg);
+    let mut args = con_juego(&["shaders", "--json"], &juego);
     args.push("compile".into());
     let codigo = ejecutar(root, args, cancelar, &mut |aviso| {
         if let Aviso::Shaders { hecho, total } = aviso {
@@ -256,8 +312,8 @@ fn preparar(root: &Path, cancelar: &AtomicBool, avisar: &dyn Fn(Paso)) -> Result
 }
 
 /// Copia las partidas de DirectX 12. El motor solo lee esa carpeta; lo que sustituya en la suya queda guardado aparte.
-fn importar(root: &Path, juego: &Path, cfg: &LmbConfig, cancelar: &AtomicBool) -> Result<()> {
-    let mut args = con_ajustes(&["import-saves"], juego, cfg);
+fn importar(root: &Path, juego: &Path, cancelar: &AtomicBool) -> Result<()> {
+    let mut args = con_juego(&["import-saves"], juego);
     args.extend(["--from".into(), root.join("data").into()]);
     let codigo = ejecutar(root, args, cancelar, &mut |_| {})?;
     ensure!(codigo == 0, "No se pudieron copiar todas las partidas ({codigo}).");
@@ -271,12 +327,12 @@ pub fn jugar(root: &Path) -> Result<i32> {
         .context("HNTR está abriendo el juego o guardando otra cosa. Prueba otra vez.")?;
     instalado(root)?;
     let juego = recorded_source(root).context("Elige antes la carpeta del juego.")?;
-    let cfg = store::load_lmb(root)?;
+    sembrar(root, &store::load_lmb(root)?)?;
     nuevo_registro(root);
     // Lo mismo que deja DirectX 12, para que Inicio enseñe la carga sin saber qué motor es.
     let avance = root.join("logs/prewarm-progress.json");
     let _ = fs::remove_file(&avance);
-    let args = con_ajustes(&["run", "--json"], &juego, &cfg);
+    let args = con_juego(&["run", "--json"], &juego);
     ejecutar(root, args, &AtomicBool::new(false), &mut |aviso| {
         let datos = match aviso {
             Aviso::Shaders { hecho, total } => serde_json::json!({ "phase": "prewarm", "done": hecho, "total": total }),
@@ -326,7 +382,7 @@ pub fn copiar_partidas_vulkan(app: State<'_, App>) -> Salida<()> {
         let _cerrojo = app.reservar()?;
         instalado(&app.root)?;
         let juego = recorded_source(&app.root).context("Elige antes la carpeta del juego.")?;
-        importar(&app.root, &juego, &store::load_lmb(&app.root)?, &AtomicBool::new(false))
+        importar(&app.root, &juego, &AtomicBool::new(false))
     })()
     .map_err(texto)
 }
@@ -354,7 +410,7 @@ mod tests {
     use super::*;
 
     fn con(texto: &str) -> Vec<String> {
-        ajustes(&LmbConfig::parse(texto).unwrap())
+        semilla(&LmbConfig::parse(texto).unwrap())
     }
 
     #[test]
@@ -379,6 +435,13 @@ mod tests {
         assert_eq!(leer(r#"{"event":"refused","kind":"driver","code":11,"message":"no"}"#), Some(Aviso::Rechazo("no".into())));
         assert_eq!(leer("una línea cualquiera"), None);
         assert_eq!(leer(r#"{"event":"note","text":"hola"}"#), None);
+    }
+
+    #[test]
+    fn distingue_la_lista_de_un_rechazo_y_de_otra_linea() {
+        assert!(respuesta(r#"{"rows":[],"downloads":[]}"#).unwrap().is_ok());
+        assert_eq!(respuesta(r#"{"error":"no"}"#).unwrap().unwrap_err(), "no");
+        assert!(respuesta(r#"{"event":"note"}"#).is_none() && respuesta("texto").is_none());
     }
 
     #[test]
