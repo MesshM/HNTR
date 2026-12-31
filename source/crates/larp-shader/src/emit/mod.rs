@@ -1013,6 +1013,11 @@ fn translated_program(c: &Container) -> Result<NativeProgram, ShaderError> {
         patch.write(&mut native.code);
     }
     // END one texel scope
+    // BEGIN early reads scope
+    if let Some(patch) = by_hash::early_reads::patch(c, by_hash::hash(c)) {
+        patch.write(&mut native.code);
+    }
+    // END early reads scope
     tile_balance::apply(c.raw, &mut native);
     Ok(native)
 }

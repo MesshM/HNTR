@@ -132,6 +132,7 @@ const SCOPED_SOURCES: &[&str] = &[
     "emit/by_hash/word_edits.rs",
     "emit/by_hash/one_texel.rs",
     "emit/by_hash/late_lines.rs",
+    "emit/by_hash/early_reads.rs",
 ];
 
 const DATA_SOURCES: &[&str] = &[

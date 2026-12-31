@@ -122,6 +122,7 @@ Los tres retoques son ideas del proyecto EngineHook 3.3.0 (GPL-3.0-or-later), pa
 
 - **Luz indirecta sin leer dos veces el mismo punto** (`crates/larp-shader/src/emit/by_hash/one_texel.rs`): de `src/one_texel.rs`.
 - **Luces: cálculos donde se usan** (`crates/larp-shader/src/emit/by_hash/late_lines.rs`): de `src/late_lines.rs`, con su lista de programas. El pase que mueve los cálculos ya estaba en el traductor.
+- **Luz indirecta en el tiempo: lecturas juntas** (`crates/larp-shader/src/emit/by_hash/early_reads.rs`): de `src/early_reads.rs`, con sus tres grupos de lecturas (`temporal`) y la pregunta que siempre responde lo mismo.
 
 ## Preparación
 
