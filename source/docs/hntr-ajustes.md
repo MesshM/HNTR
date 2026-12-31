@@ -65,7 +65,7 @@ Detalle: [latencia](hntr-latencia.md), [estabilidad](hntr-estabilidad.md) y [FSR
 | Preajuste «PC Calidad» | Se elige | Medido con la cámara automática; sin jugar con él |
 | Tráfico y peatones | 100 % | Medidos: al 50 %, 1 FPS real más conduciendo. Sin probar misiones |
 | Niebla limpia | Apagado; «PC Calidad» la enciende | Probada: quita el rayado de la niebla |
-| Prueba de rendimiento (sección Rendimiento) | Se lanza desde el lanzador | Probada desde el motor; el botón, sin probar con el juego |
+| Prueba de rendimiento (sección Rendimiento) | Se lanza desde el lanzador | Probada, también desde el botón del lanzador |
 | Copia diaria de partidas (siete días) | Activado | Pasa sus pruebas automáticas |
 | Estructura de rayos entera en cada cuadro (`LARP_PTLAS=0`) | Activado | Medido: de 3 a 5 FPS más en el 1 % más lento en campo y centro |
 | Luz indirecta estable (`LARP_GI_STEADY`) | Apagado | Sin coste en FPS; efecto sin mirar |

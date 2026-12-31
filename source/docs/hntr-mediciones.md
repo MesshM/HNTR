@@ -43,16 +43,17 @@ FPS reales, media / 1 % más lento. Entre paréntesis, mínimo y máximo del 1 %
 - **Una sola pasada** no demuestra diferencias de 1 o 2 FPS: las filas de «PC Calidad» y de la niebla son orientativas.
 - Tres de las pasadas de la base y del tráfico llevan nota: entre un 5,1 y un 6,8 % de procesador ajeno, cuando el límite de VIrage es 5.
 
-Prueba propia `hntr-completo`, con multitudes, tormenta, persecución y 14 explosiones. Una pasada de cada:
+Prueba propia `hntr-completo`, con multitudes, tormenta, persecución y 14 explosiones. La segunda de «PC Calidad» se lanzó desde el botón del lanzador, ya con la 1.3.0 definitiva:
 
 | Configuración | Todo | Multitud a mediodía | Multitud de noche con lluvia | Persecución |
 |---|---|---|---|---|
 | Base | 37,5 / 26,1 | 38,7 / 32,8 | 40,7 / 27,1 | 35,0 / 25,5 |
-| «PC Calidad» | 36,7 / 27,0 | 37,1 / 31,3 | 39,4 / 27,7 | 34,5 / 26,3 |
+| «PC Calidad», primera | 36,7 / 27,0 | 37,1 / 31,3 | 39,4 / 27,7 | 34,5 / 26,3 |
+| «PC Calidad», segunda | 36,4 / 23,6 | 37,0 / 32,3 | 39,1 / 28,8 | 34,1 / 22,4 |
 
-**Un cierre de la gráfica.** De los tres intentos con «PC Calidad» en esta prueba, uno se cerró a los 42 segundos (`0x887A0006`), otro terminó y el tercero no llegó a arrancar porque el juego estaba abierto. En el resto de pasadas del día no hubo ninguno. La causa no se conoce.
+**Un cierre de la gráfica.** De las tres veces que esta prueba arrancó con «PC Calidad», una se cerró a los 42 segundos (`0x887A0006`) y dos terminaron. En el resto de pasadas del día no hubo ninguno. La causa no se conoce.
 
-**Sin probar:** los 34 minutos seguidos que sí se pasaron con la 1.2.0, jugar misiones con menos tráfico y el botón de la prueba de rendimiento con el juego de verdad.
+**Sin probar:** los 34 minutos seguidos que sí se pasaron con la 1.2.0 y jugar misiones con menos tráfico.
 
 ### HNTR 1.2.0
 
