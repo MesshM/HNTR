@@ -405,6 +405,27 @@ impl NativeLaunch {
     }
 }
 
+/// `lmb.toml` como lo verá el arranque: la primera vez lo crea, importando los ajustes antiguos.
+fn settings_for_start(
+    root: &Path,
+    lock: &fs::File,
+    hw: &discover::Hardware,
+    native: bool,
+) -> Result<(LmbConfig, migrate::MigrationReport)> {
+    let first_settings = native
+        && !root.join("lmb.toml").try_exists()?
+        && !root.join("options.ini").try_exists()?;
+    // Ensure lmb.toml exists (migrating from legacy v0.6 once if needed)
+    let (mut cfg, mig) = migrate::migrate_if_needed_locked_with_hardware(root, lock, Some(hw))?;
+    if first_settings && cfg.graphics.prewarm_tier == "full" {
+        cfg.graphics.prewarm_tier = "smart".into();
+        if let Some(edit) = store::preview_lmb(root, &cfg)? {
+            store::save_locked(root, &[edit])?;
+        }
+    }
+    Ok((cfg, mig))
+}
+
 /// Con qué arrancaría el juego ahora, para compilar antes sus pipelines.
 pub(crate) struct PipelinePlan {
     pub vars: Vec<(String, String)>,
@@ -415,9 +436,21 @@ pub(crate) struct PipelinePlan {
 }
 
 /// Las mismas variables y carpetas que [`prepare_run`] da a una instalación nativa, sin abrir
-/// nada ni cambiar ajustes.
+/// nada. Los ajustes se resuelven como en el arranque: si aún no hay `lmb.toml`, se crea ya,
+/// porque los antiguos pueden mandar los pipelines a otra carpeta.
 pub(crate) fn pipeline_plan(root: &Path, hw: &discover::Hardware) -> Result<PipelinePlan> {
-    let cfg = store::load_lmb(root)?;
+    let cfg = {
+        let lock = lock(root, ".launcher-start.lock").context("Another launch or save is in progress")?;
+        if root.join("settings-backup/pending.json").try_exists()? {
+            store::recover_for_play(root)?;
+        }
+        let (mut cfg, _) = settings_for_start(root, &lock, hw, true)?;
+        migrate::normalize_missing_shader_replace(root, &mut cfg);
+        if let Some(edit) = store::preview_lmb(root, &cfg)? {
+            store::save_locked(root, &[edit])?;
+        }
+        cfg
+    };
     let ready = native_setup::recorded_state(root)?;
     let source = native_setup::launch_source(root, &ready)?;
     let packs_sealed = native_setup::require_texture_bake(root, &source.dir)?.sealed;
@@ -891,18 +924,7 @@ fn prepare_run(
     let (mut cfg, mig) = if isolated {
         (store::load_lmb(root)?, migrate::MigrationReport::default())
     } else {
-        let first_settings = native.is_some()
-            && !root.join("lmb.toml").try_exists()?
-            && !root.join("options.ini").try_exists()?;
-        // Ensure lmb.toml exists (migrating from legacy v0.6 once if needed)
-        let (mut cfg, mut mig) =
-            migrate::migrate_if_needed_locked_with_hardware(root, &_lock, Some(&hw))?;
-        if first_settings && cfg.graphics.prewarm_tier == "full" {
-            cfg.graphics.prewarm_tier = "smart".into();
-            if let Some(edit) = store::preview_lmb(root, &cfg)? {
-                store::save_locked(root, &[edit])?;
-            }
-        }
+        let (mut cfg, mut mig) = settings_for_start(root, &_lock, &hw, native.is_some())?;
         if let Some(notice) = migrate::check_and_quarantine_shader_replace(root, &r.version)? {
             mig.warnings.push(format!(
                 "Quarantined stale shader-replace to {}: {}",

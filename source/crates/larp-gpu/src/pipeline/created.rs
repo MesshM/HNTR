@@ -657,9 +657,38 @@ pub fn recipe_shaders(dir: &Path) -> io::Result<HashSet<String>> {
     Ok(named)
 }
 
+/// Las huellas cortas de los shaders que `dir` ya guarda.
+pub fn stored_shaders(dir: &Path) -> io::Result<HashSet<String>> {
+    Ok(index_shaders(&dir.join(SHADERS_FILE), |full| full.to_hex()[..16].to_owned())?.0)
+}
+
+/// Añade a `dir` los contenedores que aún no tiene, detrás de su último registro entero.
+pub fn add_containers(dir: &Path, containers: &[Vec<u8>]) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(SHADERS_FILE);
+    let (stored, whole) = index_shaders(&path, |full| full)?;
+    let fresh = containers.iter().filter(|c| !stored.contains(&blake3::hash(c)));
+    append(&path, whole, SHADERS_TAG, fresh.map(Vec::as_slice))?;
+    Ok(())
+}
+
+/// Escribe `path` entero o no lo toca: primero un temporal y luego se cambia por él.
+fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    std::fs::write(&part, bytes)?;
+    std::fs::rename(&part, path)
+}
+
 /// Copia las recetas de `from` a `to`, sin ningún shader; de la lista, solo los registros
 /// enteros. Devuelve cuántas son.
 pub fn copy_recipes(from: &Path, to: &Path) -> io::Result<usize> {
+    write_recipes(from, to, false)
+}
+
+/// Con `keep_own`, lo que `to` ya tenga junto a la lista se queda como está.
+fn write_recipes(from: &Path, to: &Path, keep_own: bool) -> io::Result<usize> {
     let bytes = std::fs::read(from.join(FILE))?;
     let mut count = 0;
     let whole = visit_listed(&bytes, |_| count += 1) as usize;
@@ -668,14 +697,13 @@ pub fn copy_recipes(from: &Path, to: &Path) -> io::Result<usize> {
     }
     std::fs::create_dir_all(to)?;
     for name in RECIPE_COMPANIONS {
-        if from.join(name).is_file() {
-            std::fs::copy(from.join(name), to.join(name))?;
+        let (source, target) = (from.join(name), to.join(name));
+        if source.is_file() && !(keep_own && target.exists()) {
+            replace_file(&target, &std::fs::read(source)?)?;
         }
     }
-    // La lista, la última y de una vez: su presencia dice que todo lo demás está.
-    let part = to.join(FILE).with_extension("part");
-    std::fs::write(&part, &bytes[..whole])?;
-    std::fs::rename(&part, to.join(FILE))?;
+    // La lista, la última: su presencia dice que todo lo demás está.
+    replace_file(&to.join(FILE), &bytes[..whole])?;
     Ok(count)
 }
 
@@ -685,13 +713,9 @@ pub fn import_recipes(recipes: &Path, dir: &Path, containers: &[Vec<u8>]) -> io:
     if dir.join(FILE).is_file() {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, "the folder already has its own pipeline list"));
     }
-    std::fs::create_dir_all(dir)?;
     // Los contenedores primero: la lista nunca nombra un shader que no esté por escribir.
-    let part = dir.join(SHADERS_FILE).with_extension("part");
-    let _ = std::fs::remove_file(&part);
-    append(&part, 0, SHADERS_TAG, containers.iter().map(Vec::as_slice))?;
-    std::fs::rename(&part, dir.join(SHADERS_FILE))?;
-    copy_recipes(recipes, dir)
+    add_containers(dir, containers)?;
+    write_recipes(recipes, dir, true)
 }
 
 pub(super) fn container_catalog() -> Arc<Catalog> {
@@ -1189,6 +1213,22 @@ mod tests {
         assert_eq!(import_recipes(&published, &fresh, &[code.to_vec()]).unwrap(), 1);
         assert_eq!(read_shader_containers(&fresh.join(SHADERS_FILE)).unwrap(), [code.to_vec()]);
         assert!(import_recipes(&published, &fresh, &[]).is_err(), "its own list stays");
+
+        // Se completa sin repetir lo que ya está.
+        let other: &[u8] = b"a shader found later";
+        add_containers(&fresh, &[code.to_vec(), other.to_vec()]).unwrap();
+        assert_eq!(
+            read_shader_containers(&fresh.join(SHADERS_FILE)).unwrap(),
+            [code.to_vec(), other.to_vec()]
+        );
+        assert_eq!(stored_shaders(&fresh).unwrap().len(), 2);
+
+        // Lo que la carpeta ya tenía junto a la lista no se pisa.
+        let own = scratch.0.join("own");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join(QUADS_FILE), "mine\n").unwrap();
+        import_recipes(&published, &own, &[code.to_vec()]).unwrap();
+        assert_eq!(std::fs::read(own.join(QUADS_FILE)).unwrap(), b"mine\n");
     }
 
     #[test]

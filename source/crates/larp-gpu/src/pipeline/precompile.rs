@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Dxgi::{
 
 use super::Shader;
 use super::created::{self, Listed, ListedShaders};
-pub use super::created::{copy_recipes, import_recipes, recipe_shaders};
+pub use super::created::{add_containers, copy_recipes, import_recipes, recipe_shaders, stored_shaders};
 use super::host::{GraphicsState, HostPipeline};
 
 use super::roots::{FILE as ROOTS_FILE, TAG as ROOTS_TAG, parse as roots, with_list_lock};

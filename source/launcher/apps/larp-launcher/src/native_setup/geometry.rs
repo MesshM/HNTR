@@ -76,6 +76,7 @@ pub fn bake_geometry(
         program.is_file(),
         "This installation is missing the tool that prepares geometry. Update or reinstall the launcher package"
     );
+    check_output(&root.join(RPF_PACKS_DIR))?;
     let mut args: Vec<OsString> = vec!["rpf-bake".into()];
     args.push("--game-dir".into());
     args.push(request.source_dir.clone().into());
@@ -137,12 +138,49 @@ pub fn delete_geometry(root: &Path) -> Result<()> {
     }
     no_link(&dir)
         .context("packs-rpf is a link to another place. Delete its contents there by hand")?;
-    remove_pieces(&dir)?;
+    remove_pieces(&dir, &dir)?;
     let _ = fs::remove_dir(&dir);
     Ok(())
 }
 
-fn remove_pieces(dir: &Path) -> Result<()> {
+/// El baker crea y trunca sus temporales: a través de un enlace escribiría fuera de la
+/// instalación. Se rechaza cualquiera, y los temporales a medias se quitan antes.
+fn check_output(out: &Path) -> Result<()> {
+    no_link(out)
+        .context("packs-rpf is a link to another place. Remove the link, then try again")?;
+    if !out.is_dir() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(out)? {
+        let path = entry?.path();
+        no_link(&path).with_context(|| {
+            format!(
+                "{} is a link to another place. Remove the link, then try again",
+                path.display()
+            )
+        })?;
+        if path.is_dir() {
+            check_output(&path)?;
+        } else if is_part(&path) {
+            fs::remove_file(&path).with_context(|| format!("Cannot remove {}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Justo antes de borrar: ninguna carpeta desde `packs-rpf` hasta `dir` se ha vuelto un enlace.
+fn still_inside(base: &Path, dir: &Path) -> Result<()> {
+    for folder in dir
+        .ancestors()
+        .take_while(|folder| folder.starts_with(base))
+    {
+        no_link(folder).with_context(|| format!("{} became a link", folder.display()))?;
+    }
+    Ok(())
+}
+
+fn remove_pieces(base: &Path, dir: &Path) -> Result<()> {
+    still_inside(base, dir)?;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
@@ -150,23 +188,31 @@ fn remove_pieces(dir: &Path) -> Result<()> {
             continue;
         }
         if entry.file_type()?.is_dir() {
-            remove_pieces(&path)?;
+            remove_pieces(base, &path)?;
+            still_inside(base, dir)?;
             // Falla, y se queda, si guarda algo que no es una pieza.
             let _ = fs::remove_dir(&path);
         } else if is_piece(&path) {
+            still_inside(base, dir)?;
             fs::remove_file(&path).with_context(|| format!("Cannot remove {}", path.display()))?;
         }
     }
     Ok(())
 }
 
-fn is_piece(path: &Path) -> bool {
+fn lower_name(path: &Path) -> String {
     path.file_name()
         .and_then(|name| name.to_str())
-        .is_some_and(|name| {
-            let name = name.to_ascii_lowercase();
-            name.ends_with(".rpp") || name.ends_with(".rpp.part")
-        })
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+fn is_part(path: &Path) -> bool {
+    lower_name(path).ends_with(".rpp.part")
+}
+
+fn is_piece(path: &Path) -> bool {
+    lower_name(path).ends_with(".rpp") || is_part(path)
 }
 
 #[cfg(test)]
@@ -204,6 +250,40 @@ mod tests {
         for archive in SKIPPED {
             assert!(args.windows(2).any(|a| a[0] == "--skip" && a[1] == archive));
         }
+    }
+
+    #[test]
+    fn baking_refuses_a_junction_and_drops_half_made_parts() {
+        let install = Install::new();
+        let packs = install.root.join(RPF_PACKS_DIR);
+        let outside = install.root.join("outside");
+        put(&outside.join("000.rpp.part"), "not ours to truncate");
+        put(&packs.join("levels/001.rpp.part"), "half");
+        let junction = packs.join("levels/linked");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([&junction, &outside])
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+        let bake = || {
+            bake_geometry(
+                &install.request(),
+                &install.tools,
+                &install.tools.cancel,
+                &mut |_| {},
+            )
+        };
+        assert!(bake().is_err());
+        assert!(
+            install.tools.calls.borrow().is_empty(),
+            "the baker was not started"
+        );
+        assert!(outside.join("000.rpp.part").is_file());
+
+        fs::remove_dir(&junction).unwrap();
+        bake().unwrap();
+        assert!(!packs.join("levels/001.rpp.part").exists());
     }
 
     #[test]

@@ -126,6 +126,8 @@ if ($Paquete) {
 
 # Se guarda lo que se va a cambiar: si algo falla, vuelve la versión anterior.
 $copia = Join-Path $build 'anterior'
+$precompilador = Join-Path $Destino 'hntr-precompile.exe'
+$habiaPrecompilador = Test-Path -LiteralPath $precompilador
 if (Test-Path -LiteralPath $copia) { Remove-Item -LiteralPath $copia -Recurse -Force }
 New-Item -ItemType Directory -Force "$copia\raiz", "$copia\cache" | Out-Null
 Copy-Item -LiteralPath $tools "$copia\tools" -Recurse -Force
@@ -136,7 +138,7 @@ try {
 Copy-Item $hal, $gut, "$build\convert\release\larp-convert.exe", "$build\baker\release\larp-baker.exe", "$build\motor\release\larp-shader-baker.exe", "$build\motor\release\larp_runtime.dll" $tools -Force
 Copy-Item $json $tools -Force
 Copy-Item "$build\lanzador\release\HNTR.exe" $Destino -Force
-Copy-Item "$build\motor\release\larp.exe" "$Destino\hntr-precompile.exe" -Force
+Copy-Item "$build\motor\release\larp.exe" $precompilador -Force
 Copy-Item "$fuente\packaging\shader_tune_table.json", "$fuente\LICENSE" $Destino -Force
 
 # Convierte el juego y prepara lo que haya cambiado. Las texturas ya hechas se conservan.
@@ -150,6 +152,10 @@ if ($p.ExitCode) { throw "La preparación falló ($($p.ExitCode))." }
     try { Remove-Item -LiteralPath $tools -Recurse -Force; Copy-Item -LiteralPath "$copia\tools" $tools -Recurse -Force } catch { $sinVolver += 'tools' }
     foreach ($archivo in Get-ChildItem -LiteralPath "$copia\raiz" -File) {
         try { Copy-Item -LiteralPath $archivo.FullName $Destino -Force } catch { $sinVolver += $archivo.Name }
+    }
+    # La copia no puede reponer lo que no existía: se quita.
+    if (-not $habiaPrecompilador -and (Test-Path -LiteralPath $precompilador)) {
+        try { Remove-Item -LiteralPath $precompilador -Force } catch { $sinVolver += 'hntr-precompile.exe' }
     }
     if (Test-Path -LiteralPath "$copia\cache\shaders") {
         try { Copy-Item -Path "$copia\cache\shaders\*" $shaders -Force } catch { $sinVolver += 'shaders' }

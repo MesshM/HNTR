@@ -34,6 +34,9 @@ const KILL_LIMIT: Duration = Duration::from_secs(5);
 const REAP_POLL: Duration = Duration::from_millis(50);
 const WORKER_SENTINEL: &str = ".larp-precompile-worker";
 const WORKER_LOCK: &str = ".worker.lock";
+/// Shaders of the published recipes still to be found: while it exists, the
+/// next run looks for them again.
+const MISSING_FILE: &str = "recipes-missing.txt";
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum Tier {
@@ -177,8 +180,8 @@ pub(crate) fn run(args: &Args) -> Result<()> {
         return Ok(());
     }
     if let (Some(recipes), Some(game)) = (&args.recipes, &args.game)
-        && !pipelines.join(CATALOG_FILE).is_file()
         && recipes.join(CATALOG_FILE).is_file()
+        && (!pipelines.join(CATALOG_FILE).is_file() || pipelines.join(MISSING_FILE).is_file())
     {
         take_recipes(recipes, game, &pipelines)?;
     }
@@ -1299,13 +1302,16 @@ pub(crate) fn each_container(game: &Path, mut visit: impl FnMut(&[u8]) -> bool) 
 }
 
 /// A new install: the published recipes, with the shaders they name taken from
-/// the user's own game files.
+/// the user's own game files. What is not found is noted and looked for again.
 fn take_recipes(recipes: &Path, game: &Path, pipelines: &Path) -> Result<()> {
     let mut wanted = precompile::recipe_shaders(recipes)
         .with_context(|| format!("reading the recipes of {}", recipes.display()))?;
     let named = wanted.len();
+    let stored = precompile::stored_shaders(pipelines)
+        .with_context(|| format!("reading the shaders of {}", pipelines.display()))?;
+    wanted.retain(|hash| !stored.contains(hash));
     let mut containers = Vec::new();
-    if named > 0 {
+    if !wanted.is_empty() {
         each_container(game, |bytes| {
             if wanted.remove(&short_hash(bytes)) {
                 containers.push(bytes.to_vec());
@@ -1314,13 +1320,29 @@ fn take_recipes(recipes: &Path, game: &Path, pipelines: &Path) -> Result<()> {
         });
     }
     println!(
-        "precompile: {} of {named} shaders of the published recipes found in the game files",
-        containers.len()
+        "precompile: {} of {named} shaders of the published recipes at hand, {} not found in the game files",
+        named - wanted.len(),
+        wanted.len()
     );
-    if !containers.is_empty() {
-        let count = precompile::import_recipes(recipes, pipelines, &containers)
-            .with_context(|| format!("writing the recipes into {}", pipelines.display()))?;
+    if wanted.len() == named {
+        return Ok(());
+    }
+    let missing = pipelines.join(MISSING_FILE);
+    let failed = || format!("writing the recipes into {}", pipelines.display());
+    // Noted first: a run stopped half way through looks again.
+    if !wanted.is_empty() {
+        std::fs::create_dir_all(pipelines).with_context(failed)?;
+        let list: String = wanted.iter().map(|hash| format!("{hash}\n")).collect();
+        std::fs::write(&missing, list).with_context(failed)?;
+    }
+    if pipelines.join(CATALOG_FILE).is_file() {
+        precompile::add_containers(pipelines, &containers).with_context(failed)?;
+    } else {
+        let count = precompile::import_recipes(recipes, pipelines, &containers).with_context(failed)?;
         println!("precompile: {count} published recipes taken");
+    }
+    if wanted.is_empty() && missing.is_file() {
+        std::fs::remove_file(&missing).with_context(failed)?;
     }
     Ok(())
 }

@@ -338,6 +338,33 @@ mod tests {
     }
 
     #[test]
+    fn old_settings_choose_the_folder_before_there_is_a_lmb_toml() {
+        let install = Install::new();
+        install.set_up();
+        let _ = fs::remove_file(install.root.join("lmb.toml"));
+        let elsewhere = install.root.join("elsewhere");
+        put(
+            &install.root.join("env.ini"),
+            format!("LARP_PIPELINE_CACHE_DIR = {}\n", elsewhere.display()),
+        );
+        put(&install.root.join(PIPELINE_COMPILER), "precompile");
+        compile_pipelines(
+            &install.request(),
+            &hardware(1),
+            &install.tools,
+            &install.tools.cancel,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(install.root.join("lmb.toml").is_file());
+        let (_, env) = install.tools.precompiled();
+        assert!(env.contains(&(
+            "LARP_PIPELINE_CACHE_DIR".into(),
+            elsewhere.display().to_string()
+        )));
+    }
+
+    #[test]
     fn a_pause_leaves_the_pipelines_pending() {
         let install = Install::new();
         install.set_up();
