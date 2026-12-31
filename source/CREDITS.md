@@ -116,6 +116,12 @@ Estas piezas vienen de [Suspect](https://github.com/DKSus17/Suspect) 3.0.1 (GPL-
 
 - **Distancia de árboles** (`apps/larp/src/run/tree_quality.rs`): la causa de los árboles que desaparecen y la idea de las pruebas del gancho entero vienen de Coroq (GPL-3.0-or-later), archivo `apps/coroq-engine/src/hooks/tree_detail.rs`.
 
+## Shaders
+
+Los tres retoques son ideas del proyecto EngineHook 3.3.0 (GPL-3.0-or-later), paquete `crates/enginehook-shader-tuning`. Sus archivos no tienen fila en `docs/provenance.tsv`: son propios de EngineHook. Aquí están escritos de nuevo.
+
+- **Luz indirecta sin leer dos veces el mismo punto** (`crates/larp-shader/src/emit/by_hash/one_texel.rs`): de `src/one_texel.rs`.
+
 ## Preparación
 
 - **Geometría descomprimida antes de jugar** (`tools/larp-baker/src/rpf_bake.rs`, `crates/larp-gpu/src/rpf_packs.rs`): la idea de guardar las piezas zlib de los `.rpf` en LZ4 y servirlas por DirectStorage viene de EngineHook 3.3.0 (GPL-3.0-or-later), `crates/enginehook-adapter/src/dstorage/piece_store`. Conversor, formato y códec LZ4 son propios.
