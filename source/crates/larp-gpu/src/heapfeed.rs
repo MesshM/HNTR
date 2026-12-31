@@ -1202,7 +1202,7 @@ const AUDITED_ALIAS_PIPELINES: [&str; 27] = [
 const FIRE_PIPELINE: &str = "[compute e99d19aac5b0bcb4]";
 
 /// `LARP_AUDITED_FIRE=1` (off by default): [`FIRE_PIPELINE`] counts as audited, and its first use no longer retires the
-/// pools of constants until the game closes. `check`: the same, and [`fire`] compares the pools around each use.
+/// pools of constants until the game closes. `check`: the same, and [`fire`] looks at where each use stores.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FireMode {
     Off,
@@ -1229,129 +1229,163 @@ fn parse_fire_mode(value: Option<&str>) -> FireMode {
     }
 }
 
-/// `LARP_AUDITED_FIRE=check`: copies the pools of constants on the card before and after each run of the explosions'
-/// shader, in its own list, and compares the two when the list has run. A difference is a write between the two copies:
-/// the shader's, or another queue's at that moment. Its pool is retired then, as without the switch.
+/// `LARP_AUDITED_FIRE=check`: where each run of the explosions' shader stores, against the pools of constants. The shader
+/// stores element `i` (of 512 at most) at `place - 1 + 4 * i` of its view, `place` being a word of a record. The word is
+/// copied on the card just before the run, so the places are the ones the shader computes. Where title memory holds
+/// the same word, the bytes there are copied before and after too: that they change shows the places are the right ones.
 pub(crate) mod fire {
     use super::*;
     use crate::barriers::Wait;
+    use crate::descriptor::View;
     use crate::host::HostList;
     use windows::Win32::Graphics::Direct3D12::D3D12_RANGE;
 
     const HASH: &str = "e99d19aac5b0bcb4";
+    /// The entries of table 0 with the records and with the memory stored to, and the root constant (slot, dword) with
+    /// the record's number.
+    pub(crate) const RECORDS: u32 = 18;
+    pub(crate) const STORED: u32 = 34;
+    pub(crate) const NUMBER: (u8, u32) = (2, 2);
+    const RECORD_BYTES: u64 = 176;
+    const PLACE_AT: u64 = 4;
+    const ELEMENTS: u32 = 512;
+    /// The shader's own limit of an offset.
+    const FURTHEST: u32 = 0x7FFF_0000;
+    /// The stored words, one more where the place is not on four bytes.
+    const WINDOW: u64 = 4 * (ELEMENTS as u64 + 1);
+    const OLD_AT: u64 = 256;
+    const NEW_AT: u64 = OLD_AT + 2304;
+    const BYTES: u64 = NEW_AT + 2304;
     const LONGEST_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
-    static BUSY: AtomicBool = AtomicBool::new(false);
-    /// Uses compared, uses not compared, bytes compared, bytes that differ.
-    static SEEN: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+    const COMPARED: usize = 0;
+    const MISSED: usize = 1;
+    const IN_POOLS: usize = 2;
+    const SEEN_WRITING: usize = 3;
+    const WORDS: usize = 4;
+    const ODD_WORDS: usize = 5;
+    static SEEN: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
-    /// One comparison at a time: each takes twice the pools' size.
-    struct Turn(bool);
-
-    impl Turn {
-        fn take() -> Option<Self> {
-            (!BUSY.swap(true, Ordering::AcqRel)).then_some(Self(false))
-        }
+    /// What the title bound for the run.
+    pub(crate) struct Bound {
+        pub(crate) records: View,
+        pub(crate) stored: View,
+        pub(crate) number: u32,
     }
 
-    impl Drop for Turn {
+    /// A run being checked: missed unless it gets to [`compare`]'s end.
+    struct Use(bool);
+
+    impl Drop for Use {
         fn drop(&mut self) {
             if !self.0 {
-                SEEN[1].fetch_add(1, Ordering::Relaxed);
+                SEEN[MISSED].fetch_add(1, Ordering::Relaxed);
             }
-            BUSY.store(false, Ordering::Release);
         }
-    }
-
-    /// A pool, and where its bytes are in the heap and in each half of the read back.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub(super) struct Part {
-        pub(super) pool: usize,
-        pub(super) va: u64,
-        pub(super) len: u64,
-        pub(super) at: u64,
     }
 
     pub(crate) struct Before {
         copy: ID3D12Resource,
-        parts: Vec<Part>,
-        half: u64,
-        turn: Turn,
+        /// The view stored to: title address and bytes.
+        view: (u64, u64),
+        /// The word as title memory has it, and the bytes copied around the run.
+        window: Option<(u32, Window)>,
+        used: Use,
     }
 
-    /// The published pools that lie in the heap, one after the other, and their bytes in all.
-    pub(super) fn parts(pools: impl Iterator<Item = Option<(u64, u64)>>, heap: (u64, u64)) -> (Vec<Part>, u64) {
-        let mut at = 0;
-        let mut out = Vec::new();
-        for (pool, range) in pools.enumerate() {
-            let Some((from, to)) = range else { continue };
-            let (va, end) = (from.max(heap.0), to.min(heap.1));
-            if va < end {
-                out.push(Part { pool, va, len: end - va, at });
-                at += (end - va).next_multiple_of(256);
-            }
-        }
-        (out, at)
+    struct Window {
+        heap: ID3D12Resource,
+        at: u64,
+        len: u64,
     }
 
-    /// How many bytes differ, and the first one's place.
-    pub(super) fn differences(before: &[u8], after: &[u8]) -> Option<(usize, usize)> {
-        const STEP: usize = 4096;
-        let (mut count, mut first) = (0, None);
-        for (k, (a, b)) in before.chunks(STEP).zip(after.chunks(STEP)).enumerate() {
-            if a != b {
-                for (i, _) in a.iter().zip(b).enumerate().filter(|(_, (a, b))| a != b) {
-                    first.get_or_insert(k * STEP + i);
-                    count += 1;
+    /// The addresses the shader stores a word at, for the `place` its record has and the view stored to.
+    pub(super) fn words(place: u32, (address, bytes): (u64, u64)) -> impl Iterator<Item = u64> {
+        (0..ELEMENTS).filter_map(move |i| {
+            let offset = u64::from(place.wrapping_add(4 * i).wrapping_sub(1).min(FURTHEST)) & !3;
+            (offset + 4 <= bytes).then_some(address + offset)
+        })
+    }
+
+    /// How many of `words` lie in each pool, and the first one that does.
+    pub(super) fn in_pools(words: impl Iterator<Item = u64>, pools: &[Option<(u64, u64)>]) -> Vec<(usize, u64, u64)> {
+        let mut found: Vec<(usize, u64, u64)> = Vec::new();
+        for word in words {
+            for (pool, _) in pools.iter().enumerate().filter(|(_, range)| range.is_some_and(|(from, to)| word < to && from < word + 4)) {
+                match found.iter_mut().find(|(known, ..)| *known == pool) {
+                    Some((_, count, _)) => *count += 1,
+                    None => found.push((pool, 1, word)),
                 }
             }
         }
-        first.map(|first| (count, first))
+        found
     }
 
-    fn copy(list: &HostList, heap: (&ID3D12Resource, u64), parts: &[Part], to: &ID3D12Resource, half: u64) {
+    /// The words that differ, and those of them the shader cannot have made: its top byte is always zero.
+    pub(super) fn changed(old: &[u8], new: &[u8]) -> (u64, u64) {
+        old.chunks_exact(4).zip(new.chunks_exact(4)).filter(|(a, b)| a != b).fold((0, 0), |(all, odd), (_, b)| (all + 1, odd + u64::from(b[3] != 0)))
+    }
+
+    /// Before the program `hash` runs on `list`: what [`after`] wants, where the run can be checked.
+    #[inline]
+    pub(crate) fn before(list: &HostList, hash: &str, bound: impl FnOnce() -> Option<Bound>) -> Option<Before> {
+        (hash == HASH && fire_mode() == FireMode::Check).then(|| start(list, bound())).flatten()
+    }
+
+    #[cold]
+    fn start(list: &HostList, bound: Option<Bound>) -> Option<Before> {
+        let used = Use(false);
+        let bound = bound?;
+        let view = crate::descriptor::host::buffer_range(&bound.stored)?;
+        let (records, from, bytes) = crate::descriptor::host::buffer_copy_made(&bound.records)?;
+        let at = u64::from(bound.number) * RECORD_BYTES + PLACE_AT;
+        // Past the view the shader reads another word: such a run is not checked.
+        if at + 4 > bytes {
+            return None;
+        }
+        let copy = crate::host::host()?.read_back_buffer(crate::hostmem::Pool::ReadBack, BYTES)?;
+        let mut word = [0; 4];
+        let window = crate::host::read_title((from + at) as *const u8, &mut word).then(|| u32::from_le_bytes(word)).and_then(|place| {
+            let (heap, start, bytes) = card_buffer()?;
+            let first = words(place, view).next()?;
+            let end = (first + WINDOW).min(view.0 + view.1).min(start + bytes);
+            (first >= start && first < end).then(|| (place, Window { heap, at: first - start, len: end - first }))
+        });
+        around(list, || {
+            // SAFETY: an open list; the word lies in the records' copy and the read back has room for it.
+            unsafe { list.list().CopyBufferRegion(&copy, 0, &records.buffer, records.offset(from + at), 4) };
+            copy_window(list, &copy, OLD_AT, window.as_ref());
+        });
+        list.keep(&records.buffer);
+        Some(Before { copy, view, window, used })
+    }
+
+    fn around(list: &HostList, copies: impl FnOnce()) {
         crate::barriers::flush(list);
         crate::barriers::wait(list, Wait::BufferCopyBefore);
-        for part in parts {
-            // SAFETY: an open list; `parts` lie in the heap and `to` holds two halves of them.
-            unsafe { list.list().CopyBufferRegion(to, half + part.at, heap.0, part.va - heap.1, part.len) };
-        }
+        copies();
         crate::barriers::wait(list, Wait::BufferCopyAfter);
         crate::barriers::flush(list);
         // The barrier the title states next is not one over nothing: the copies, and the run they surround.
         list.mark_work();
     }
 
-    /// Before the program `hash` runs on `list`: what [`after`] wants, where there is anything to compare.
-    #[inline]
-    pub(crate) fn before(list: &HostList, hash: &str) -> Option<Before> {
-        (hash == HASH && fire_mode() == FireMode::Check).then(|| start(list)).flatten()
-    }
-
-    #[cold]
-    fn start(list: &HostList) -> Option<Before> {
-        let Some(turn) = Turn::take() else {
-            SEEN[1].fetch_add(1, Ordering::Relaxed);
-            return None;
-        };
-        let (heap, from, bytes) = card_buffer()?;
-        let (parts, half) = parts(CPU_CONSTANTS.iter().map(|range| range.get().copied()), (from, from + bytes));
-        if parts.is_empty() {
-            return None;
+    fn copy_window(list: &HostList, to: &ID3D12Resource, at: u64, window: Option<&(u32, Window)>) {
+        if let Some((_, window)) = window {
+            // SAFETY: an open list; the window was cut to the heap and is no longer than its room.
+            unsafe { list.list().CopyBufferRegion(to, at, &window.heap, window.at, window.len) };
         }
-        let copy_to = crate::host::host()?.read_back_buffer(crate::hostmem::Pool::ReadBack, half * 2)?;
-        copy(list, (&heap, from), &parts, &copy_to, 0);
-        Some(Before { copy: copy_to, parts, half, turn })
     }
 
     /// After it, on the same list.
     #[cold]
     pub(crate) fn after(list: &HostList, before: Before) {
-        let Some((heap, from, _)) = card_buffer() else { return };
-        copy(list, (&heap, from), &before.parts, &before.copy, before.half);
+        if before.window.is_some() {
+            around(list, || copy_window(list, &before.copy, NEW_AT, before.window.as_ref()));
+        }
         list.keep(&before.copy);
         list.after_signal(move |fence| {
-            let compare = move || {
+            let wait = move || {
                 let began = std::time::Instant::now();
                 while !fence.is_complete() {
                     if began.elapsed() > LONGEST_WAIT {
@@ -1361,47 +1395,61 @@ pub(crate) mod fire {
                 }
                 compare(before);
             };
-            _ = std::thread::Builder::new().name("constants check".into()).spawn(compare);
+            _ = std::thread::Builder::new().name("constants check".into()).spawn(wait);
         });
     }
 
     fn compare(mut before: Before) {
-        let bytes = (before.half * 2) as usize;
         let mut data = std::ptr::null_mut();
         // SAFETY: a live read back of that many bytes, whose copies the fence has passed.
-        if unsafe { before.copy.Map(0, Some(&D3D12_RANGE { Begin: 0, End: bytes }), Some(&mut data)) }.is_err() || data.is_null() {
+        if unsafe { before.copy.Map(0, Some(&D3D12_RANGE { Begin: 0, End: BYTES as usize }), Some(&mut data)) }.is_err() || data.is_null() {
             return;
         }
         // SAFETY: mapped above; nothing writes it any more.
-        let (old, new) = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), bytes) }.split_at(before.half as usize);
-        let mut compared = 0;
-        for part in &before.parts {
-            let here = part.at as usize..(part.at + part.len) as usize;
-            compared += part.len;
-            if let Some((count, first)) = differences(&old[here.clone()], &new[here]) {
-                SEEN[3].fetch_add(count as u64, Ordering::Relaxed);
-                decertify_cpu_constants(part.pool);
-                tracing::error!(
-                    pool = part.pool,
-                    address = format_args!("{:#x}", part.va + first as u64),
-                    bytes = count,
-                    "cpu constants check: a pool changed on the card while the explosions' shader ran, the pool is retired"
-                );
-            }
+        let bytes = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), BYTES as usize) };
+        let place = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        let pools = CPU_CONSTANTS.each_ref().map(|range| range.get().copied());
+        for (pool, count, first) in in_pools(words(place, before.view), &pools) {
+            SEEN[IN_POOLS].fetch_add(count, Ordering::Relaxed);
+            decertify_cpu_constants(pool);
+            tracing::error!(
+                pool,
+                words = count,
+                address = format_args!("{first:#x}"),
+                place = format_args!("{place:#x}"),
+                "cpu constants check: the explosions' shader stores into a pool, the pool is retired"
+            );
         }
+        let same = before.window.as_ref().filter(|(expected, _)| *expected == place);
+        let (words, odd) = same.map_or((0, 0), |(_, window)| {
+            let part = |at: u64| &bytes[at as usize..(at + window.len) as usize];
+            changed(part(OLD_AT), part(NEW_AT))
+        });
         // SAFETY: mapped above, and nothing was written.
         unsafe { before.copy.Unmap(0, Some(&D3D12_RANGE { Begin: 0, End: 0 })) };
-        before.turn.0 = true;
-        SEEN[0].fetch_add(1, Ordering::Relaxed);
-        SEEN[2].fetch_add(compared, Ordering::Relaxed);
+        before.used.0 = true;
+        for (what, n) in [(COMPARED, 1), (SEEN_WRITING, u64::from(words != 0)), (WORDS, words), (ODD_WORDS, odd)] {
+            SEEN[what].fetch_add(n, Ordering::Relaxed);
+        }
+        tracing::info!(
+            place = format_args!("{place:#x}"),
+            title_place = before.window.as_ref().map(|(place, _)| tracing::field::display(format!("{place:#x}"))),
+            view = format_args!("{:#x}+{:#x}", before.view.0, before.view.1),
+            words_changed = words,
+            words_odd = odd,
+            "cpu constants check: a use"
+        );
         summary();
     }
 
     /// The counts so far; nothing without `check`.
     pub(super) fn summary() {
         if fire_mode() == FireMode::Check {
-            let [compared, missed, bytes, differ] = SEEN.each_ref().map(|n| n.load(Ordering::Relaxed));
-            tracing::info!(uses_compared = compared, uses_missed = missed, bytes_compared = bytes, bytes_differ = differ, "cpu constants check");
+            let [compared, missed, in_pools, seen, words, odd] = SEEN.each_ref().map(|n| n.load(Ordering::Relaxed));
+            tracing::info!(
+                uses_compared = compared, uses_missed = missed, words_in_pools = in_pools, uses_seen_writing = seen, words_changed = words,
+                words_odd = odd, "cpu constants check"
+            );
         }
     }
 }
@@ -1792,18 +1840,25 @@ mod cpu_constant_store_tests {
     }
 
     #[test]
-    fn the_check_compares_the_pools_in_the_heap_and_finds_the_first_change() {
-        use fire::{Part, differences, parts};
-        let pools = [Some((0x1000, 0x1100)), None, Some((0x3000, 0x3010)), Some((0x9000, 0x9100)), Some((0x7f00, 0x8100))];
-        let (found, bytes) = parts(pools.into_iter(), (0x1000, 0x8000));
-        let part = |pool, va, len, at| Part { pool, va, len, at };
-        assert_eq!(found, [part(0, 0x1000, 0x100, 0), part(2, 0x3000, 0x10, 0x100), part(4, 0x7f00, 0x100, 0x200)]);
-        assert_eq!(bytes, 0x300);
-        let old = vec![7u8; 10_000];
-        let mut new = old.clone();
-        assert_eq!(differences(&old, &new), None);
-        (new[5000], new[9999]) = (8, 9);
-        assert_eq!(differences(&old, &new), Some((2, 5000)));
+    fn the_check_computes_the_stored_words_as_the_shader_does() {
+        use fire::{changed, in_pools, words};
+        let view = (0x1_0000, 0x4000);
+        let at = |place| words(place, view).collect::<Vec<_>>();
+        let all = at(0x101);
+        assert_eq!((all.len(), all[0], all[511]), (512, 0x1_0100, 0x1_0100 + 4 * 511));
+        assert_eq!(at(0x3ff9), [0x1_3ff8, 0x1_3ffc], "past the view nothing is stored");
+        assert_eq!(at(0x7fff_ffff), [0u64; 0]);
+        // No place: the first element is past the view, the others go to its start.
+        assert_eq!((at(0).len(), at(0)[0]), (511, 0x1_0000));
+        // Offsets are of 32 bits and wrap.
+        assert_eq!(at(0xffff_fff9)[0], 0x1_0000);
+        let pools = [Some((0x1_0104, 0x1_010c)), None, Some((0x2_0000, 0x2_0100))];
+        assert_eq!(in_pools(words(0x101, view), &pools), [(0, 2, 0x1_0104)]);
+        assert!(in_pools(words(0x201, view), &pools).is_empty());
+        let old = [0u8; 16];
+        let mut new = old;
+        (new[4], new[11]) = (9, 1);
+        assert_eq!((changed(&old, &old), changed(&old, &new)), ((0, 0), (2, 1)));
     }
 
     #[test]

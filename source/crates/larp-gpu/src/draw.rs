@@ -8863,6 +8863,23 @@ impl State {
         true
     }
 
+    /// What the explosions' shader reads and stores to, for `LARP_AUDITED_FIRE=check`.
+    #[cold]
+    fn fire_bound(&self) -> Option<crate::heapfeed::fire::Bound> {
+        use crate::heapfeed::fire::{Bound, NUMBER, RECORDS, STORED};
+        let roots = self.roots_ref(true);
+        let (Some(&Root::Table(base)), Some(Root::Constants(constants))) = (roots.first(), roots.get(usize::from(NUMBER.0))) else {
+            return None;
+        };
+        let number = constants.get(NUMBER.1 as usize).copied()?;
+        let heap = crate::descriptor::heap(self.heaps.first().copied().filter(|&heap| heap != 0)? as This);
+        let view = |entry: u32| {
+            let handle = crate::rrhit::checked_descriptor_handle(base, u64::from(entry) * 8, heap.start, heap.end())?;
+            crate::descriptor::view_safe(handle, heap.owns_memory())
+        };
+        Some(Bound { records: view(RECORDS)?, stored: view(STORED)?, number })
+    }
+
     /// Runs a dispatch on the host. `threads`: x, y and z count threads
     /// (`DispatchX` with the hardware's `USE_THREAD_DIMENSIONS`), else
     /// thread groups.
@@ -8984,7 +9001,7 @@ impl State {
                 _ => None,
             });
         }
-        let fire_check = p.stages.first().and_then(|s| crate::heapfeed::fire::before(list, s.shader.hash.as_str()));
+        let fire_check = p.stages.first().and_then(|s| crate::heapfeed::fire::before(list, s.shader.hash.as_str(), || self.fire_bound()));
         if x > crate::indirect::PART && let Some((param, dword)) = p.group_base {
             // More than the host runs in one dimension: in parts.
             // SAFETY: an open list with everything set; the parameter
@@ -14646,7 +14663,7 @@ impl State {
         let count_resource = counter.as_ref().map(|(s, _)| &s.buffer);
         let count_offset = counter.as_ref().map_or(0, |(s, at)| s.offset(*at));
         let fire_check = if kind == DISPATCH {
-            p.stages.first().and_then(|s| crate::heapfeed::fire::before(list, s.shader.hash.as_str()))
+            p.stages.first().and_then(|s| crate::heapfeed::fire::before(list, s.shader.hash.as_str(), || self.fire_bound()))
         } else {
             None
         };
