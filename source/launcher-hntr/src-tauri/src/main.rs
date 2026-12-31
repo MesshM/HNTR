@@ -125,6 +125,7 @@ struct Inicio {
     rendimiento: bool,
     restablecer: bool,
     antivirus: Option<String>,
+    pipelines_pendientes: bool,
 }
 
 /// Códigos de Windows con los que el juego sale cuando falla la gráfica (colgada, retirada o reiniciada).
@@ -163,6 +164,9 @@ fn inicio(app: State<'_, App>) -> Inicio {
             .then(|| aviso_antivirus(&detalle))
     });
     Inicio {
+        pipelines_pendientes: listo
+            && native_setup::prepare_pipelines_enabled()
+            && native_setup::pipelines_outdated(&app.root, &hw),
         rendimiento: activo("LARP_LAUNCHER_BENCH"),
         restablecer: activo("LARP_RESET_SETTINGS"),
         antivirus,
@@ -421,11 +425,12 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let root = raiz()?;
+    // Antes de preparar: los pipelines se compilan en la misma carpeta que usará el juego.
+    // SAFETY: aún no hay más hilos.
+    unsafe { std::env::set_var("LARP_CACHE_DIR", root.join("cache").join("juego")) };
     if std::env::args().nth(1).as_deref() == Some("--preparar") {
         return preparar::sin_ventana(&root, std::env::args().nth(2).map(PathBuf::from));
     }
-    // SAFETY: aún no hay más hilos.
-    unsafe { std::env::set_var("LARP_CACHE_DIR", root.join("cache").join("juego")) };
     for nombre in ["LARP_LAUNCHER_BENCH", "LARP_RESET_SETTINGS", "LARP_DAILY_SAVES", "LARP_AV_NOTICE"] {
         if !activo(nombre) {
             tracing::info!("{nombre}=0: apagado");
@@ -455,7 +460,8 @@ fn main() -> Result<()> {
             rendimiento::listar_pruebas, rendimiento::borrar_prueba, restablecer,
             inicio, leer_ajustes, cambiar_ajuste, jugar, progreso, copias, crear_copia, restaurar_copia,
             lista_mods, alternar_mod, instalar_mods, abrir_carpeta, registro,
-            preparar::preparar, preparar::cancelar_preparacion
+            preparar::preparar, preparar::cancelar_preparacion,
+            preparar::espacio, preparar::preparar_geometria, preparar::borrar_geometria
         ])
         .on_window_event(|ventana, evento| {
             let tauri::WindowEvent::CloseRequested { api, .. } = evento else { return };

@@ -34,6 +34,9 @@ const KILL_LIMIT: Duration = Duration::from_secs(5);
 const REAP_POLL: Duration = Duration::from_millis(50);
 const WORKER_SENTINEL: &str = ".larp-precompile-worker";
 const WORKER_LOCK: &str = ".worker.lock";
+/// Shaders of the published recipes still to be found: while it exists, the
+/// next run looks for them again.
+const MISSING_FILE: &str = "recipes-missing.txt";
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub(crate) enum Tier {
@@ -59,6 +62,33 @@ pub(crate) struct Args {
         help = "Title folder holding MicrosoftGame.config (resolves <LARP_DATA_DIR>/<TitleId>/settings.ini when --settings is omitted)"
     )]
     title_dir: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "LMB_TOML",
+        help = "Apply the saved settings as a start does, so what is compiled is what the game will ask for"
+    )]
+    config: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "EXE",
+        help = "Title executable, to read the build's seed of drawn and quad pipelines"
+    )]
+    title_exe: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "DIR",
+        requires = "game",
+        help = "Published recipes (no game shaders): used when the cache has no list of its own yet"
+    )]
+    recipes: Option<PathBuf>,
+    #[arg(long, value_name = "GAME_DIR", help = "Game files to take the shaders of --recipes from")]
+    game: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "DIR",
+        help = "Copy this cache's recipes there, without any shader, then stop"
+    )]
+    export_recipes: Option<PathBuf>,
     #[arg(
         long,
         help = "Exit cleanly without error when no created-pipelines.bin exists yet (first-boot skip)"
@@ -143,6 +173,18 @@ pub(crate) fn run(args: &Args) -> Result<()> {
     if let Some(manifest) = &args.worker_manifest {
         return worker(args, manifest, &pipelines);
     }
+    if let Some(out) = &args.export_recipes {
+        let count = precompile::copy_recipes(&pipelines, out)
+            .with_context(|| format!("copying the recipes of {}", pipelines.display()))?;
+        println!("precompile: {count} recipes without shaders written to {}", out.display());
+        return Ok(());
+    }
+    if let (Some(recipes), Some(game)) = (&args.recipes, &args.game)
+        && recipes.join(CATALOG_FILE).is_file()
+        && (!pipelines.join(CATALOG_FILE).is_file() || pipelines.join(MISSING_FILE).is_file())
+    {
+        take_recipes(recipes, game, &pipelines)?;
+    }
     if !pipelines.join(CATALOG_FILE).is_file() {
         if args.skip_missing_catalog {
             println!(
@@ -157,7 +199,34 @@ pub(crate) fn run(args: &Args) -> Result<()> {
     if let Some(game) = &args.check_sources {
         return check_sources(game);
     }
+    let _claim = larp_hle::settings::boot::ReleaseOnDrop;
+    if let Some(config) = &args.config {
+        apply_startup_settings(config);
+    }
+    if let Some(exe) = &args.title_exe {
+        seed_from_title(exe)?;
+    }
     parent(args, effective_settings.as_deref(), &pipelines, &shaders)
+}
+
+/// The variables a start of the game sets from `lmb.toml`, set here before the
+/// graphics device is made. Workers inherit them.
+fn apply_startup_settings(config: &Path) {
+    let active = larp_hle::settings::lmb_config::resolve_active_path(Some(config));
+    larp_hle::settings::lmb_config::set_active_path(active);
+    // With a settings file the executable is not read.
+    crate::run::menu_choices(Path::new("title.exe"), None, None);
+}
+
+/// Seeds the drawn and quad pipeline lists as `run` does, so a quad variant the
+/// game will keep is compiled here too.
+fn seed_from_title(exe: &Path) -> Result<()> {
+    let bytes = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
+    if let Some(build) = larp_game::identify(&blake3::hash(&bytes).to_hex()) {
+        let seed = build.seed_pipelines;
+        larp_hle::modules::d3d12x::seed_pipelines(seed.drawn, seed.quads);
+    }
+    Ok(())
 }
 
 pub(crate) fn default_split(logical: usize, ram_gib: Option<u64>) -> (usize, usize) {
@@ -478,6 +547,9 @@ pub(crate) fn parse_line(line: &str) -> Option<Line> {
 fn worker(args: &Args, manifest: &Path, pipelines: &Path) -> Result<()> {
     let private = manifest.parent().context("the manifest has no folder")?;
     let (_alive, ordinals) = claim_worker_dir(private, manifest)?;
+    if let Some(exe) = &args.title_exe {
+        seed_from_title(exe)?;
+    }
     larp_hle::modules::d3d12x::use_shader_cache(private.join(SHADERS_DIR), private.to_path_buf());
     larp_hle::modules::d3d12x::shader_replace::open().map_err(anyhow::Error::msg)?;
     let setup = precompile::Worker {
@@ -518,6 +590,7 @@ struct Supervisor<'a> {
     run_id: &'a str,
     cache_dir: &'a Path,
     settings: Option<&'a Path>,
+    title_exe: Option<&'a Path>,
     pipelines: &'a Path,
     shaders: &'a Path,
     threads: usize,
@@ -605,6 +678,7 @@ fn parent(args: &Args, effective_settings: Option<&Path>, pipelines: &Path, shad
         run_id: &run_id,
         cache_dir: &args.cache_dir,
         settings: effective_settings,
+        title_exe: args.title_exe.as_deref(),
         pipelines,
         shaders,
         threads,
@@ -1043,6 +1117,7 @@ fn poll_until<C, S>(
 fn worker_args(
     cache_dir: &Path,
     settings: Option<&Path>,
+    title_exe: Option<&Path>,
     manifest: &Path,
     shard: &str,
     threads: usize,
@@ -1055,6 +1130,10 @@ fn worker_args(
     if let Some(settings) = settings {
         out.push(std::ffi::OsString::from("--settings"));
         out.push(settings.as_os_str().to_owned());
+    }
+    if let Some(exe) = title_exe {
+        out.push(std::ffi::OsString::from("--title-exe"));
+        out.push(exe.as_os_str().to_owned());
     }
     out.extend([
         std::ffi::OsString::from("--worker-manifest"),
@@ -1082,6 +1161,7 @@ fn spawn_worker(
     for arg in worker_args(
         context.cache_dir,
         context.settings,
+        context.title_exe,
         manifest,
         shard,
         threads,
@@ -1188,29 +1268,92 @@ pub(crate) fn short_hash(container: &[u8]) -> String {
     blake3::hash(container).to_hex()[..16].to_owned()
 }
 
-fn check_sources(game: &Path) -> Result<()> {
-    let named = precompile::named_shaders();
-    let mut in_game = HashSet::new();
-    let mut files = 0usize;
-    for entry in walkdir::WalkDir::new(game)
+/// Every shader container in the game's files, `shaders.rpf` first, until
+/// `visit` says it has enough. Returns the files read.
+pub(crate) fn each_container(game: &Path, mut visit: impl FnMut(&[u8]) -> bool) -> usize {
+    let mut found: Vec<PathBuf> = walkdir::WalkDir::new(game)
         .into_iter()
         .filter_map(std::result::Result::ok)
-    {
-        if !entry.file_type().is_file()
-            || entry.metadata().map_or(0, |m| m.len()) > crate::shader::MAX_FILE
-        {
-            continue;
-        }
-        let Ok(data) = std::fs::read(entry.path()) else {
+        .filter(|entry| {
+            entry.file_type().is_file()
+                && entry.metadata().map_or(0, |m| m.len()) <= crate::shader::MAX_FILE
+        })
+        .map(walkdir::DirEntry::into_path)
+        .collect();
+    found.sort_by_key(|path| {
+        let first = path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("shaders.rpf"));
+        (!first, path.clone())
+    });
+    let mut files = 0;
+    for path in found {
+        let Ok(data) = std::fs::read(&path) else {
             continue;
         };
         files += 1;
         for source in crate::shader::sources(&data) {
-            if let Some(bytes) = source.bytes() {
-                in_game.insert(short_hash(&bytes));
+            if let Some(bytes) = source.bytes()
+                && !visit(&bytes)
+            {
+                return files;
             }
         }
     }
+    files
+}
+
+/// A new install: the published recipes, with the shaders they name taken from
+/// the user's own game files. What is not found is noted and looked for again.
+fn take_recipes(recipes: &Path, game: &Path, pipelines: &Path) -> Result<()> {
+    let mut wanted = precompile::recipe_shaders(recipes)
+        .with_context(|| format!("reading the recipes of {}", recipes.display()))?;
+    let named = wanted.len();
+    let stored = precompile::stored_shaders(pipelines)
+        .with_context(|| format!("reading the shaders of {}", pipelines.display()))?;
+    wanted.retain(|hash| !stored.contains(hash));
+    let mut containers = Vec::new();
+    if !wanted.is_empty() {
+        each_container(game, |bytes| {
+            if wanted.remove(&short_hash(bytes)) {
+                containers.push(bytes.to_vec());
+            }
+            !wanted.is_empty()
+        });
+    }
+    println!(
+        "precompile: {} of {named} shaders of the published recipes at hand, {} not found in the game files",
+        named - wanted.len(),
+        wanted.len()
+    );
+    if wanted.len() == named {
+        return Ok(());
+    }
+    let missing = pipelines.join(MISSING_FILE);
+    let failed = || format!("writing the recipes into {}", pipelines.display());
+    // Noted first: a run stopped half way through looks again.
+    if !wanted.is_empty() {
+        std::fs::create_dir_all(pipelines).with_context(failed)?;
+        let list: String = wanted.iter().map(|hash| format!("{hash}\n")).collect();
+        std::fs::write(&missing, list).with_context(failed)?;
+    }
+    if pipelines.join(CATALOG_FILE).is_file() {
+        precompile::add_containers(pipelines, &containers).with_context(failed)?;
+    } else {
+        let count = precompile::import_recipes(recipes, pipelines, &containers).with_context(failed)?;
+        println!("precompile: {count} published recipes taken");
+    }
+    if wanted.is_empty() && missing.is_file() {
+        std::fs::remove_file(&missing).with_context(failed)?;
+    }
+    Ok(())
+}
+
+fn check_sources(game: &Path) -> Result<()> {
+    let named = precompile::named_shaders();
+    let mut in_game = HashSet::new();
+    let files = each_container(game, |bytes| {
+        in_game.insert(short_hash(bytes));
+        true
+    });
     let report = coverage(&named, &in_game);
     println!(
         "precompile: {} files, {} shader containers in {}; the catalog names {} shaders, {} found ({:.1}%), {} missing",
@@ -1850,9 +1993,13 @@ mod tests {
         assert!(resolved_env.join(CATALOG_FILE).is_file());
 
         // 4. Worker argv forwards `--settings` and round-trips through clap Args.
-        let argv = worker_args(&base, Some(&ini), Path::new("m.bin"), "1-0", 4);
+        let exe = root.join("title.exe");
+        let argv = worker_args(&base, Some(&ini), Some(&exe), Path::new("m.bin"), "1-0", 4);
         let parsed = Wrapper::try_parse_from(&argv).unwrap().args;
         assert_eq!(parsed.settings.as_deref(), Some(ini.as_path()));
+        assert_eq!(parsed.title_exe.as_deref(), Some(exe.as_path()));
+        // The settings file is applied by the parent only: workers inherit its variables.
+        assert!(parsed.config.is_none());
         assert_eq!(
             resolve_pipelines_dir_from(&parsed.cache_dir, None, parsed.settings.as_deref()),
             settings_dir

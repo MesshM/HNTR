@@ -14,6 +14,7 @@ interface Inicio {
   rendimiento: boolean; restablecer: boolean; antivirus: string | null
   raiz: string; juego: string | null; listo: boolean; detalle: string; grafica: string | null; vramMib: number | null
   ramMib: number; monitores: [string, string][]; jugando: boolean; preparando: boolean; version: string; cierreGrafica: boolean
+  pipelinesPendientes: boolean
 }
 interface Ajuste {
   id: string; clave: string; grupo: string; apartado: string; reinicia: boolean; nota: string; bloqueado: boolean; efectivo: string; nombre: string; etiqueta: string; leyenda: string; coste: string; tipo: string; opciones: string[]
@@ -22,6 +23,7 @@ interface Ajuste {
 interface Copia { id: string; fecha: number; bytes: number }
 interface Mod { id: string; nombre: string; detalle: string; activo: boolean; fijo: boolean }
 interface Paso { etapa: string; hecho: number; total: number; bytes: number; bytesTotal: number }
+interface Espacio { texturas: number; geometria: number; shaders: number; libre: number | null; geometriaEntera: number }
 
 const paginas = [['Play', 'Inicio'], ['Settings', 'Ajustes'], ['Saves', 'Partidas'], ['Mods', 'Mods'], ['System', 'Sistema'], ['Bench', 'Rendimiento']] as const
 type Pagina = (typeof paginas)[number][0]
@@ -32,6 +34,7 @@ let ajustes: Ajuste[] = []
 let copias: Copia[] | undefined
 let mods: Mod[] | undefined
 let registro = ''
+let espacio: Espacio | undefined
 let pagina: Pagina = 'Play'
 let seccion = 'graficos'
 let buscar = ''
@@ -111,6 +114,7 @@ function montar(): void {
             <div role="status"><strong id="home-title"></strong><span id="home-detail"></span></div>
             <button type="button" class="btn primary btn-launch" id="home-launch" data-accion="principal"></button>
             <div class="cierre" id="home-cierre" hidden><span>La última partida se cerró por un fallo de la gráfica.</span>${boton('estable', 'Abrir en modo estable', 'sm')}</div>
+            <div class="cierre" id="home-pipelines" hidden><span>Faltan pipelines por compilar; si no, el juego lo hace al abrir.</span>${boton('preparar', 'Compilar ahora', 'sm')}</div>
             <div class="shader-progress" id="home-progress" hidden><div><span class="shader-pct" id="pct"></span><span id="pct-texto"></span></div>
               <div class="progress-track" id="pista" role="progressbar" aria-label="Progreso"><div class="progress-fill" id="relleno"></div></div></div>
           </div>
@@ -141,7 +145,7 @@ function preguntar(texto: string): Promise<boolean> {
 const etapas: Record<string, string> = {
   CheckingSource: 'Comprobando el juego', Converting: 'Convirtiendo el juego', VerifyingConversion: 'Verificando la conversión',
   VerifyingExistingTextures: 'Comprobando texturas ya hechas', BakingTextures: 'Preparando texturas', VerifyingTextures: 'Verificando texturas',
-  BakingShaders: 'Preparando shaders', VerifyingShaders: 'Verificando shaders', Complete: 'Terminado',
+  BakingShaders: 'Preparando shaders', VerifyingShaders: 'Verificando shaders', CompilingPipelines: 'Compilando pipelines', PreparingGeometry: 'Preparando geometría', Complete: 'Terminado',
 }
 
 function estado(): [string, string, string, boolean] {
@@ -176,13 +180,15 @@ function pintarEstado(): void {
   }
   // Solo si el motor conoce el modo estable.
   el('home-cierre').hidden = !(datos?.cierreGrafica && datos.listo && !ocupado() && valor('diag.safe_mode'))
+  el('home-pipelines').hidden = !(datos?.pipelinesPendientes && datos.listo && !ocupado())
   const barra = !!parar && !!paso
   el('home-progress').hidden = !barra
   if (barra && paso) {
     const parte = paso.bytesTotal ? paso.bytes / paso.bytesTotal : paso.total ? paso.hecho / paso.total : 0
     const pct = Math.min(100, Math.floor(parte * 100))
     el('pct').textContent = pct + ' %'
-    el('pct-texto').textContent = paso.bytesTotal ? `${peso(paso.bytes)} de ${peso(paso.bytesTotal)}` : paso.total ? `${paso.hecho} de ${paso.total}` : ''
+    el('pct-texto').textContent = paso.bytesTotal ? `${peso(paso.bytes)} de ${peso(paso.bytesTotal)}` :
+      paso.etapa === 'PreparingGeometry' ? `${peso(paso.bytes)} escritos` : paso.total ? `${paso.hecho} de ${paso.total}` : ''
     el('relleno').style.transform = `translateX(${pct - 100}%)`
     el('pista').setAttribute('aria-valuenow', String(pct))
   }
@@ -318,6 +324,12 @@ function pintarSistema(): void {
     ${dato('Equipo', [datos?.grafica, datos ? Math.round(datos.ramMib / 1024) + ' GB de RAM' : ''].filter(Boolean).join(' · '))}
     <div class="setting-row"><div class="setting-info"><span class="setting-label">Color del lanzador</span></div><div class="setting-control-cell"><div class="segmented" role="radiogroup" aria-label="Color del lanzador">
       ${temas.map(([id, t]) => `<button type="button" class="seg-btn" role="radio" data-tema="${id}" aria-checked="${id === actual}">${t}</button>`).join('')}</div></div></div></div>
+    <div class="adv-section"><h3 class="adv-section-title">Espacio</h3>${!espacio ? esqueleto(3) : `<div class="flat-rows">
+    ${dato('Texturas preparadas', peso(espacio.texturas))}
+    ${dato('Geometría preparada', `${espacio.geometria ? peso(espacio.geometria) : 'Sin preparar'}. Geometría, animaciones y rutas ya descomprimidas. ${valor('graphics.prepared_pieces')?.valor === 'off' ? 'Ahora el juego no la usa: enciende «Geometría preparada» en Ajustes.' : 'El juego la usa al jugar.'}`,
+      boton('geometria', 'Preparar', 'sm', bloqueo || (datos?.juego ? '' : 'disabled')) + (espacio.geometria ? boton('borrar-geometria', 'Borrar', 'sm ghost', bloqueo) : ''))}
+    ${dato('Shaders y pipelines', peso(espacio.shaders))}
+    ${espacio.libre == null ? '' : dato('Libre en este disco', peso(espacio.libre))}</div>`}</div>
     <div class="adv-section"><h3 class="adv-section-title">Último registro</h3><div class="runtime-actions">${boton('registro', 'Actualizar', 'sm')}${boton('carpeta', 'Abrir registros', 'sm', 'data-cual="registros"')}</div>
     <pre class="hntr-registro selectable" id="registro" tabindex="0">${esc(registro || 'Sin registros.')}</pre></div>`
   vestir(el('pane-System'))
@@ -423,7 +435,32 @@ async function ir(id: Pagina): Promise<void> {
   if (id === 'Bench') { externo = undefined; pintarPruebas(); await consultar(); if (!midiendo) await historial() }
   if (id === 'Saves') { copias = await pedir<Copia[]>('copias') ?? copias ?? []; pintarPartidas() }
   if (id === 'Mods') { mods = await pedir<Mod[]>('lista_mods') ?? mods ?? []; pintarMods() }
-  if (id === 'System') { registro = await pedir<string>('registro') ?? registro; pintarSistema(); const r = el('registro'); r.scrollTop = r.scrollHeight }
+  if (id === 'System') {
+    registro = await pedir<string>('registro') ?? registro
+    pintarSistema()
+    const r = el('registro'); r.scrollTop = r.scrollHeight
+    await medirEspacio()
+  }
+}
+
+/** Recorrer las carpetas tarda un momento: la página se ve antes y se repinta al saberlo. */
+async function medirEspacio(): Promise<void> {
+  espacio = await pedir<Espacio>('espacio') ?? espacio
+  pintarSistema()
+}
+
+async function prepararGeometria(): Promise<void> {
+  if (!datos) return
+  await medirEspacio()
+  const falta = espacio ? Math.max(0, espacio.geometriaEntera - espacio.geometria) : 0
+  const libre = espacio?.libre == null ? '' : ` Quedan ${peso(espacio.libre)} libres.`
+  if (!await preguntar(`La geometría preparada ocupa unos ${peso(espacio?.geometriaEntera ?? 127e9)}; faltan unos ${peso(falta)}.${libre} Siempre quedan 40 GB libres: si no cabe, se para. Se puede pausar y seguir. ¿Preparar ahora?`)) return
+  datos.preparando = true
+  paso = undefined
+  aviso()
+  try { await invoke('preparar_geometria') } catch (error) { await recargar(); aviso(String(error), true); return }
+  void ir('Play')
+  pintar()
 }
 
 async function guardar(id: string, nuevo: string): Promise<void> {
@@ -478,6 +515,13 @@ async function accion(boton: HTMLElement): Promise<void> {
     case 'estable': return principal(true)
     case 'elegir': return elegir()
     case 'preparar': return datos?.juego ? preparar(datos.juego) : undefined
+    case 'geometria': return prepararGeometria()
+    case 'borrar-geometria':
+      if (await preguntar('¿Borrar la geometría preparada? El juego volverá a descomprimirla mientras juegas. Texturas, shaders y partidas no se tocan.')) {
+        try { await ocupando(boton, invoke('borrar_geometria')); aviso('Geometría borrada.') } catch (error) { aviso(String(error), true) }
+        await medirEspacio()
+      }
+      return
     case 'si': case 'no': return cerrarDialogo(el<HTMLDialogElement>('dialogo'), boton.dataset.accion)
     case 'carpeta': return void pedir('abrir_carpeta', { cual: boton.dataset.cual })
     case 'registro': return ir('System')

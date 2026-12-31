@@ -1,9 +1,11 @@
 use super::*;
 
+mod geometry;
 mod journal;
 mod layout;
 mod names;
 mod pack_header;
+mod pipelines;
 mod publish;
 mod ready;
 mod relocate;
@@ -16,9 +18,11 @@ pub(crate) mod testing;
 #[cfg(test)]
 mod tests;
 
+pub use geometry::*;
 pub use journal::*;
 pub use layout::*;
 pub use names::*;
+pub use pipelines::*;
 pub use ready::*;
 pub use relocate::*;
 pub use runner::*;
@@ -47,6 +51,8 @@ pub enum SetupStage {
     VerifyingTextures,
     BakingShaders,
     VerifyingShaders,
+    CompilingPipelines,
+    PreparingGeometry,
     Complete,
 }
 

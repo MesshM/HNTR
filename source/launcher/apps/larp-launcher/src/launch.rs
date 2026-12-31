@@ -405,6 +405,118 @@ impl NativeLaunch {
     }
 }
 
+/// `lmb.toml` como lo verá el arranque: la primera vez lo crea, importando los ajustes antiguos.
+fn settings_for_start(
+    root: &Path,
+    lock: &fs::File,
+    hw: &discover::Hardware,
+    native: bool,
+) -> Result<(LmbConfig, migrate::MigrationReport)> {
+    let first_settings = native
+        && !root.join("lmb.toml").try_exists()?
+        && !root.join("options.ini").try_exists()?;
+    // Ensure lmb.toml exists (migrating from legacy v0.6 once if needed)
+    let (mut cfg, mig) = migrate::migrate_if_needed_locked_with_hardware(root, lock, Some(hw))?;
+    if first_settings && cfg.graphics.prewarm_tier == "full" {
+        cfg.graphics.prewarm_tier = "smart".into();
+        if let Some(edit) = store::preview_lmb(root, &cfg)? {
+            store::save_locked(root, &[edit])?;
+        }
+    }
+    Ok((cfg, mig))
+}
+
+/// Con qué arrancaría el juego ahora, para compilar antes sus pipelines.
+pub(crate) struct PipelinePlan {
+    pub vars: Vec<(String, String)>,
+    pub cache_dir: PathBuf,
+    pub settings_ini: PathBuf,
+    pub title_exe: PathBuf,
+    pub game_dir: PathBuf,
+}
+
+/// Las mismas variables y carpetas que [`prepare_run`] da a una instalación nativa, sin abrir
+/// nada. Los ajustes se resuelven como en el arranque: si aún no hay `lmb.toml`, se crea ya,
+/// porque los antiguos pueden mandar los pipelines a otra carpeta.
+pub(crate) fn pipeline_plan(root: &Path, hw: &discover::Hardware) -> Result<PipelinePlan> {
+    let cfg = {
+        let lock = lock(root, ".launcher-start.lock").context("Another launch or save is in progress")?;
+        if root.join("settings-backup/pending.json").try_exists()? {
+            store::recover_for_play(root)?;
+        }
+        let (mut cfg, _) = settings_for_start(root, &lock, hw, true)?;
+        migrate::normalize_missing_shader_replace(root, &mut cfg);
+        if let Some(edit) = store::preview_lmb(root, &cfg)? {
+            store::save_locked(root, &[edit])?;
+        }
+        cfg
+    };
+    let ready = native_setup::recorded_state(root)?;
+    let source = native_setup::launch_source(root, &ready)?;
+    let packs_sealed = native_setup::require_texture_bake(root, &source.dir)?.sealed;
+    let native = NativeLaunch {
+        ready,
+        source,
+        packs_sealed,
+    };
+    let local_app_data = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let inherited = frontier::inherited_env_cache_dir();
+    let mut host = frontier::Host::probe(hw.clone());
+    if let Some(dir) = &inherited {
+        host.inherited
+            .entry("LARP_CACHE_DIR".into())
+            .or_insert_with(|| dir.to_string_lossy().into_owned());
+    }
+    let (mut vars, mut warnings) = frontier::v07_env(root, &cfg, &host)?;
+    let cache_dir = frontier::resolved_cache_dir_with_inherited(
+        root,
+        &cfg,
+        local_app_data.as_deref(),
+        inherited.as_deref(),
+    );
+    native.apply(root, &cfg, &cache_dir, native.local_pack(&cfg), &mut vars, &mut warnings)?;
+    add_engine_defaults(root, &mut vars)?;
+    let text = |key: &str| vars.get(key).map(PathBuf::from).with_context(|| format!("Missing {key}"));
+    let cache_dir = text("LARP_CACHE_DIR")?;
+    let title_id = discover::title_id(root, Some(&native.source.exe));
+    let settings_ini = text("LARP_DATA_DIR")?.join(title_id).join("settings.ini");
+    Ok(PipelinePlan {
+        vars: vars.into_iter().collect(),
+        cache_dir,
+        settings_ini,
+        title_exe: native.source.exe.clone(),
+        game_dir: native.source.dir.clone(),
+    })
+}
+
+/// Lo que el motor nativo pone por su cuenta al arrancar, antes de leer `lmb.toml`
+/// (`apps/larp/src/direct.rs`, `initialize`): cambia los shaders que se compilan.
+fn add_engine_defaults(root: &Path, vars: &mut Map<String>) -> Result<()> {
+    let tune = root.join(native_setup::TUNE_TABLE);
+    if tune.is_file() {
+        vars.entry("LARP_SHADER_TUNE_JSON".into())
+            .or_insert(absolute_text(root, tune)?);
+    }
+    let manifest = root.join(native_setup::MANIFEST_FILE);
+    if manifest.is_file() {
+        let manifest: serde_json::Value = serde_json::from_slice(&fs::read(manifest)?)
+            .context("Cannot understand the installation manifest")?;
+        if let Some(switches) = manifest
+            .pointer("/flags/direct_shader_switches")
+            .and_then(|v| v.as_object())
+        {
+            for (key, value) in switches {
+                if let Some(value) = value.as_str() {
+                    vars.entry(key.clone()).or_insert_with(|| value.to_owned());
+                }
+            }
+        }
+    }
+    vars.entry("LARP_REBAR_UPLOADED".into())
+        .or_insert_with(|| "1".into());
+    Ok(())
+}
+
 /// How many crashed sessions' logs are kept.
 pub(crate) const CRASHED_SESSIONS: usize = 5;
 
@@ -812,18 +924,7 @@ fn prepare_run(
     let (mut cfg, mig) = if isolated {
         (store::load_lmb(root)?, migrate::MigrationReport::default())
     } else {
-        let first_settings = native.is_some()
-            && !root.join("lmb.toml").try_exists()?
-            && !root.join("options.ini").try_exists()?;
-        // Ensure lmb.toml exists (migrating from legacy v0.6 once if needed)
-        let (mut cfg, mut mig) =
-            migrate::migrate_if_needed_locked_with_hardware(root, &_lock, Some(&hw))?;
-        if first_settings && cfg.graphics.prewarm_tier == "full" {
-            cfg.graphics.prewarm_tier = "smart".into();
-            if let Some(edit) = store::preview_lmb(root, &cfg)? {
-                store::save_locked(root, &[edit])?;
-            }
-        }
+        let (mut cfg, mut mig) = settings_for_start(root, &_lock, &hw, native.is_some())?;
         if let Some(notice) = migrate::check_and_quarantine_shader_replace(root, &r.version)? {
             mig.warnings.push(format!(
                 "Quarantined stale shader-replace to {}: {}",

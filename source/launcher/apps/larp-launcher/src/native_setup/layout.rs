@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 pub const PACKS_DIR: &str = "packs";
 /// Geometry, animations and navigation unpacked before the game (`larp-baker rpf-bake`).
 pub const RPF_PACKS_DIR: &str = "packs-rpf";
+/// Recetas de pipelines sin shaders que puede traer el paquete, para instalaciones nuevas.
+pub const RECIPES_DIR: &str = "seed-pipelines";
 pub const TOOLS_DIR: &str = "tools";
 pub const RELEASE_MANIFEST: &str = "release-manifest.json";
 pub const SHADER_EPOCH_FIELD: &str = "shader_cache_epoch";

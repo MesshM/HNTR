@@ -10,6 +10,9 @@ pub const MANIFEST_SHA_FILE: &str = "larp-manifest.sha256";
 pub const CONVERTER: &str = "larp-convert.exe";
 pub const TEXTURE_BAKER: &str = "larp-baker.exe";
 pub const SHADER_BAKER: &str = "larp-shader-baker.exe";
+/// La orden `larp precompile` del motor. Va junto a HNTR.exe, y no en `tools`, porque D3D12 se busca
+/// en `D3D12\` al lado del programa; el nombre no empieza por «larp» para no contar como el juego.
+pub const PIPELINE_COMPILER: &str = "hntr-precompile.exe";
 pub const STARTUP_LOG: &str = "larp-startup.log";
 
 #[derive(Debug, PartialEq, Eq)]

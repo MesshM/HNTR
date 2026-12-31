@@ -311,6 +311,7 @@ registry! {
         RayRegeneration, "graphics", "ray_regeneration", "AMD FSR Ray Regeneration", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_RAY_REGENERATION");
         FogSmooth, "graphics", "fog_smooth", "Smooth fog", Restart, Quality, Kind::Bool, "off", Engine("LARP_FOG_SMOOTH");
         PreparedPieces, "graphics", "prepared_pieces", "Prepared geometry", Restart, UserPersonal, Kind::Bool, "on", Engine("LARP_PREPARED_PIECES");
+        ScriptFixes, "graphics", "script_fixes", "Mission script fixes", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_SCRIPT_FIXES");
         MenuFpsLimit, "display", "menu_fps_limit", "Pause menu and map FPS", Restart, UserPersonal, int(0, 240, 1, "fps"), "0", Engine("LARP_MENU_FPS");
         GpuCrashDetails, "diag", "gpu_crash_details", "Graphics crash details", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_D3D12_DRED");
         SafeMode, "diag", "safe_mode", "Stable mode", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_SAFE_MODE");

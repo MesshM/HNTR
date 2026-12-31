@@ -12,6 +12,8 @@
 | `larp.exe nv-profile --remove` | Removes the `"Larp (shader heap)"` NVIDIA profile (requires Administrator). |
 | `larp.exe zip-logs` | Bundles `logs/*.log`, `options.ini`, `controls.ini`, `crashes.log`, and `settings.ini` into `Larp\logs\larp-logs-<timestamp>.zip` with your Windows username stripped out. |
 | `larp.exe config` | Displays active `LARP_GAME_DIR`, `LARP_CACHE_DIR`, and `LARP_DATA_DIR` paths. |
+| `hntr-precompile.exe precompile --cache-dir <HNTR>\cache\baked --export-recipes <folder>` | Writes the publishable pipeline recipes of this PC (state and shader hashes, **no shaders**). A package built with `compilar-hntr.ps1 -Recetas <folder>` carries them as `seed-pipelines\`; on a new install «Preparar» takes the shaders from the user's own game files (needs `LARP_PREPARE_PIPELINES=1`). |
+| `hntr-precompile.exe precompile --cache-dir <HNTR>\cache\baked --check-sources <game folder>` | Says how many of the listed shaders the game files hold. |
 
 ---
 
@@ -165,6 +167,7 @@ The bundled launchers clear unknown inherited `LARP_*` variables and keep allowl
 | `LARP_RPF_PACKS` | `<folder>` | set by the launcher when `packs-rpf` exists | Folder of the archive pieces that `larp-baker rpf-bake` unpacked before the game (LZ4). Needs `LARP_PC_DSTORAGE=1`. A pack made from another copy of an archive is refused, and a missing or damaged piece is read from the archive. |
 | `LARP_PREPARED_PIECES` | `0`, `1` | `1` | `0` leaves `LARP_RPF_PACKS` unused (`[graphics] prepared_pieces = false`). |
 | `LARP_AUDITED_FIRE` | `1`, `check` | off | For measuring. Treats the shader that starts explosions (`e99d19aac5b0bcb4`) as audited, so its first use does not retire the fast pools of constants until the game closes. Its code does not prove that it never writes there: if it did, colours or positions would be wrong. `check` does the same and compares the pools on the card before and after each use (slow for a moment); a pool that changed is retired and logged. |
+| `LARP_PREPARE_PIPELINES` | `1` | unset (off) | Read by `HNTR.exe`: «Preparar» ends by compiling the saved pipeline list with `hntr-precompile.exe` (`larp precompile`), using the folders and settings a start uses, so the menu does not wait for them. Can be paused and resumed, is offered again after a new driver, engine or HDR choice, and is skipped without error when there is no list yet. A line in `logs\native-setup.log` says it ran. |
 | `LARP_PREWARM_SHOT` | `0`, `1` | `0` | Derive up to 64 missing single-target D16 mesh recipes from the saved pipeline catalog, including in essential prewarm. Existing quad-mask rules still apply. |
 | `LARP_RT_PAINT_BOUNDED` | `0`, `1` (also `off`/`false`/`no`/`none`) | `1` | Use bounded stride-64 paint views in ray tracing resolve compute passes. Out-of-bounds reads return zero. |
 | `LARP_LOCAL_SHADOW_ISOLATION` | `0`, `1` (also `off`/`false`/`no`/`none`) | `1` | Redirect sporadic auxiliary clears and depth-only draws on a recurring 1024×1024 D16 local shadow map to private depth storage. Repeated clears back off after four frames. |

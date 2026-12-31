@@ -88,6 +88,7 @@ fn script(dir: &Path, body: &str) -> ToolCommand {
         program,
         args: vec!["two words".into(), "it's".into()],
         working_dir: dir.to_path_buf(),
+        env: Vec::new(),
     }
 }
 

@@ -136,6 +136,7 @@ textos! {
     "graphics.movies" => "Vídeos al arrancar", "Arranque", "«No» te lleva antes al juego. Las escenas de la historia se ven igual.";
     "graphics.prewarm_tier" => "Preparación al abrir", "Sin tirones", "Más preparación: arranque más lento y menos parones jugando.";
     "graphics.prepared_pieces" => "Geometría preparada", "Procesador", "Usa la geometría, las animaciones y las rutas ya descomprimidas en la carpeta packs-rpf, si existe. Apagada, el juego las descomprime mientras juegas.";
+    "graphics.script_fixes" => "Arreglos de misiones", "Guiones", "Corrige fallos de los guiones del juego: diálogos que no sonaban, órdenes que iban a quien no era, opciones al azar que nunca salían y tiempos de misión. No cambia tus archivos ni tus partidas.";
     "graphics.compile_speed" => "Velocidad de preparación", "Procesador", "«Máximo» termina antes y deja menos procesador libre.";
 
     // Avanzado y experimental

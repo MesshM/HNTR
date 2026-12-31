@@ -26,6 +26,7 @@ pub static SECCIONES: &[(&str, &str, &[&str])] = &[
     ("controles", "Cámara", &["controls.first_person", "controls.first_person_fov", "controls.pad_first_person"]),
     ("controles", "DualSense", &["controls.ds_haptics", "controls.ds_haptics_gain", "controls.ds_triggers", "controls.ds_trigger_strength", "controls.ds_trigger_rumble", "controls.ds_speaker", "controls.ds_speaker_gain", "controls.ds_police_radio", "controls.ds_lightbar", "controls.ds_touchpad_map", "controls.ds_ps5_feel"]),
     ("contenido", "Arranque", &["graphics.movies", "graphics.prewarm_tier", "graphics.compile_speed", "graphics.prepared_pieces"]),
+    ("contenido", "Misiones", &["graphics.script_fixes"]),
     ("contenido", "Tu contenido", &["addons.ultimate_edition", "addons.vice_city_pack"]),
     ("avanzado", "Diagnóstico", &["diag.safe_mode", "diag.gpu_crash_details"]),
     ("avanzado", "Memoria", &["graphics.vram_limit", "graphics.card_budget", "graphics.stream_budget", "graphics.low_memory"]),

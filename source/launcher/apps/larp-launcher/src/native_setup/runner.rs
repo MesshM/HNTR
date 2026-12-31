@@ -18,6 +18,7 @@ pub enum Tool {
     Converter,
     TextureBaker,
     ShaderBaker,
+    PipelineCompiler,
 }
 
 impl Tool {
@@ -26,6 +27,7 @@ impl Tool {
             Self::Converter => names.converter,
             Self::TextureBaker => names.texture_baker,
             Self::ShaderBaker => names.shader_baker,
+            Self::PipelineCompiler => PIPELINE_COMPILER,
         }
     }
 }
@@ -36,6 +38,8 @@ pub struct ToolCommand {
     pub program: PathBuf,
     pub args: Vec<OsString>,
     pub working_dir: PathBuf,
+    /// Variables para este programa. Las `LARP_*` heredadas no le llegan.
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +120,7 @@ fn spawn(command: &ToolCommand) -> Result<Child> {
             process.env_remove(key);
         }
     }
+    process.envs(command.env.iter().map(|(key, value)| (key, value)));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

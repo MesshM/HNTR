@@ -2165,6 +2165,9 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     if doc.get_bool("graphics", "prepared_pieces") == Some(false) {
         push("LARP_PREPARED_PIECES", "0".to_owned());
     }
+    if doc.get_bool("graphics", "script_fixes").unwrap_or(false) {
+        push("LARP_SCRIPT_FIXES", "1".to_owned());
+    }
     if doc.get_bool("diag", "gpu_crash_details").unwrap_or(false) {
         push("LARP_D3D12_DRED", "1".to_owned());
     }
@@ -2758,6 +2761,16 @@ vignette = true
         }
         let plan = build_startup_plan(&LmbDocument::parse(""), false);
         assert!(plan.menu_vars.iter().all(|(k, _)| *k != "LARP_WATER_DISTURBER_ORDER"));
+    }
+
+    #[test]
+    fn startup_plan_fixes_the_mission_scripts_only_when_saved_on() {
+        let asked = |text: &str| {
+            let plan = build_startup_plan(&LmbDocument::from_file_text(text), false);
+            plan.menu_vars.iter().any(|(key, value)| *key == "LARP_SCRIPT_FIXES" && value == "1")
+        };
+        assert!(asked("[graphics]\nscript_fixes = true\n"));
+        assert!(!asked("") && !asked("[graphics]\nscript_fixes = false\n"));
     }
 
     #[test]
