@@ -411,6 +411,7 @@ pub(crate) struct PipelinePlan {
     pub cache_dir: PathBuf,
     pub settings_ini: PathBuf,
     pub title_exe: PathBuf,
+    pub game_dir: PathBuf,
 }
 
 /// Las mismas variables y carpetas que [`prepare_run`] da a una instalación nativa, sin abrir
@@ -451,6 +452,7 @@ pub(crate) fn pipeline_plan(root: &Path, hw: &discover::Hardware) -> Result<Pipe
         cache_dir,
         settings_ini,
         title_exe: native.source.exe.clone(),
+        game_dir: native.source.dir.clone(),
     })
 }
 

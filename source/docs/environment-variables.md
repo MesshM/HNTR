@@ -12,6 +12,8 @@
 | `larp.exe nv-profile --remove` | Removes the `"Larp (shader heap)"` NVIDIA profile (requires Administrator). |
 | `larp.exe zip-logs` | Bundles `logs/*.log`, `options.ini`, `controls.ini`, `crashes.log`, and `settings.ini` into `Larp\logs\larp-logs-<timestamp>.zip` with your Windows username stripped out. |
 | `larp.exe config` | Displays active `LARP_GAME_DIR`, `LARP_CACHE_DIR`, and `LARP_DATA_DIR` paths. |
+| `hntr-precompile.exe precompile --cache-dir <HNTR>\cache\baked --export-recipes <folder>` | Writes the publishable pipeline recipes of this PC (state and shader hashes, **no shaders**). A package built with `compilar-hntr.ps1 -Recetas <folder>` carries them as `seed-pipelines\`; on a new install «Preparar» takes the shaders from the user's own game files (needs `LARP_PREPARE_PIPELINES=1`). |
+| `hntr-precompile.exe precompile --cache-dir <HNTR>\cache\baked --check-sources <game folder>` | Says how many of the listed shaders the game files hold. |
 
 ---
 

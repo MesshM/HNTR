@@ -10,7 +10,7 @@ y no mete nada del juego (larp.exe es el juego convertido: lo hace cada usuario 
   pwsh -File scripts\compilar-hntr.ps1 -Destino C:\Games\HNTR -Paquete C:\Games\HNTR\build\paquete
 #>
 #Requires -Version 7.4
-param([Parameter(Mandatory)][string]$Destino, [string]$Juego, [string]$Cpu, [int]$Hilos = 12, [switch]$Conservar, [string]$Paquete, [string]$Fuente)
+param([Parameter(Mandatory)][string]$Destino, [string]$Juego, [string]$Cpu, [int]$Hilos = 12, [switch]$Conservar, [string]$Paquete, [string]$Fuente, [string]$Recetas)
 $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
 $fuente = if ($Fuente) { (Resolve-Path $Fuente).Path } else { Split-Path $PSScriptRoot }
 New-Item -ItemType Directory -Force $Destino | Out-Null
@@ -104,8 +104,10 @@ if ($Paquete) {
     Copy-Item "$Destino\D3D12\D3D12Core.dll", "$Destino\D3D12\LICENSE.txt" "$hoja\D3D12"
     Copy-Item "$Destino\bin\fsr\amd_fidelityfx_*_dx12.dll" "$hoja\bin\fsr"
     Copy-Item (Join-Path (Split-Path $PSScriptRoot) 'packaging\licencias') $hoja -Recurse
+    # Recetas de pipelines sin shaders (`hntr-precompile.exe precompile --export-recipes`), para instalaciones nuevas.
+    if ($Recetas) { Copy-Item -LiteralPath $Recetas "$hoja\seed-pipelines" -Recurse }
     # Ni el juego ni datos de este equipo.
-    $malo = Get-ChildItem $hoja -Recurse -File | Where-Object { $_.Name -in 'larp.exe', 'larp-game-dir.txt', 'lmb.toml' -or $_.Name -like '*scarlett_master*' -or $_.Length -eq (Get-Item -LiteralPath $titulo).Length }
+    $malo = Get-ChildItem $hoja -Recurse -File | Where-Object { $_.Name -in 'larp.exe', 'larp-game-dir.txt', 'lmb.toml', 'created-shaders.bin' -or $_.Name -like '*scarlett_master*' -or $_.Length -eq (Get-Item -LiteralPath $titulo).Length }
     if ($malo) { throw "El paquete lleva archivos que no se pueden publicar: $($malo.Name -join ', ')" }
     $nombre = [regex]::Escape((Split-Path $env:USERPROFILE -Leaf))
     foreach ($a in Get-ChildItem $hoja -Recurse -File) {

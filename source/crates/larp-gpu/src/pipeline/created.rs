@@ -641,6 +641,59 @@ pub fn read_shader_containers(path: &Path) -> io::Result<Vec<Vec<u8>>> {
     Ok(out)
 }
 
+// Recetas publicables, para quien instala de cero (`larp precompile --export-recipes` y
+// `--recipes`). La lista de creaciones guarda de cada shader solo su huella, más el estado
+// gráfico: los contenedores, que son del juego, van aparte en `SHADERS_FILE` y nunca se copian.
+// Cada usuario saca los suyos de sus archivos.
+
+/// Lo que acompaña a la lista: firmas raíz del programa y claves de pipelines dibujados.
+const RECIPE_COMPANIONS: [&str; 3] = [super::roots::FILE, QUADS_FILE, DRAWN_FILE];
+
+/// Las huellas de shader que nombran las recetas de `dir`.
+pub fn recipe_shaders(dir: &Path) -> io::Result<HashSet<String>> {
+    let bytes = std::fs::read(dir.join(FILE))?;
+    let mut named = HashSet::new();
+    visit_listed(&bytes, |record| named.extend(record.shaders.into_iter().map(|(_, hash)| hash)));
+    Ok(named)
+}
+
+/// Copia las recetas de `from` a `to`, sin ningún shader; de la lista, solo los registros
+/// enteros. Devuelve cuántas son.
+pub fn copy_recipes(from: &Path, to: &Path) -> io::Result<usize> {
+    let bytes = std::fs::read(from.join(FILE))?;
+    let mut count = 0;
+    let whole = visit_listed(&bytes, |_| count += 1) as usize;
+    if count == 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "the pipeline list holds no recipe"));
+    }
+    std::fs::create_dir_all(to)?;
+    for name in RECIPE_COMPANIONS {
+        if from.join(name).is_file() {
+            std::fs::copy(from.join(name), to.join(name))?;
+        }
+    }
+    // La lista, la última y de una vez: su presencia dice que todo lo demás está.
+    let part = to.join(FILE).with_extension("part");
+    std::fs::write(&part, &bytes[..whole])?;
+    std::fs::rename(&part, to.join(FILE))?;
+    Ok(count)
+}
+
+/// Deja en `dir` las recetas de `recipes` junto a `containers`, los shaders que el usuario tiene
+/// en sus archivos. Solo para una carpeta sin lista propia.
+pub fn import_recipes(recipes: &Path, dir: &Path, containers: &[Vec<u8>]) -> io::Result<usize> {
+    if dir.join(FILE).is_file() {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "the folder already has its own pipeline list"));
+    }
+    std::fs::create_dir_all(dir)?;
+    // Los contenedores primero: la lista nunca nombra un shader que no esté por escribir.
+    let part = dir.join(SHADERS_FILE).with_extension("part");
+    let _ = std::fs::remove_file(&part);
+    append(&part, 0, SHADERS_TAG, containers.iter().map(Vec::as_slice))?;
+    std::fs::rename(&part, dir.join(SHADERS_FILE))?;
+    copy_recipes(recipes, dir)
+}
+
 pub(super) fn container_catalog() -> Arc<Catalog> {
     // Keep the writer from truncating a torn file while it is being mapped
     // and checked. Afterwards only a clean, append-only view can stay live.
@@ -1108,6 +1161,34 @@ mod tests {
         drop(open_at(&path, good_end).unwrap());
         assert_eq!(std::fs::metadata(&path).unwrap().len(), good_end);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn recipes_travel_without_shaders_and_meet_them_again() {
+        let scratch = registration_tests::TestDir::new();
+        let (cache, published, fresh) =
+            (scratch.0.join("cache"), scratch.0.join("published"), scratch.0.join("fresh"));
+        std::fs::create_dir_all(&cache).unwrap();
+        let code: &[u8] = b"a game shader that must not be published";
+        let short = blake3::hash(code).to_hex()[..16].to_owned();
+        // Un registro: un shader de cómputo y sin estado gráfico.
+        let mut recipe = vec![1, 5];
+        recipe.extend_from_slice(&u64::from_str_radix(&short, 16).unwrap().to_le_bytes());
+        recipe.push(0);
+        append(&cache.join(FILE), 0, TAG, [recipe.as_slice()].into_iter()).unwrap();
+        append(&cache.join(SHADERS_FILE), 0, SHADERS_TAG, [code].into_iter()).unwrap();
+        std::fs::write(cache.join(QUADS_FILE), "key\n").unwrap();
+
+        assert_eq!(copy_recipes(&cache, &published).unwrap(), 1);
+        assert!(!published.join(SHADERS_FILE).exists());
+        assert!(published.join(QUADS_FILE).is_file());
+        let listed = std::fs::read(published.join(FILE)).unwrap();
+        assert!(!listed.windows(code.len()).any(|at| at == code));
+        assert_eq!(recipe_shaders(&published).unwrap(), HashSet::from([short]));
+
+        assert_eq!(import_recipes(&published, &fresh, &[code.to_vec()]).unwrap(), 1);
+        assert_eq!(read_shader_containers(&fresh.join(SHADERS_FILE)).unwrap(), [code.to_vec()]);
+        assert!(import_recipes(&published, &fresh, &[]).is_err(), "its own list stays");
     }
 
     #[test]

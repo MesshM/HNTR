@@ -73,6 +73,21 @@ pub(crate) struct Args {
     title_exe: Option<PathBuf>,
     #[arg(
         long,
+        value_name = "DIR",
+        requires = "game",
+        help = "Published recipes (no game shaders): used when the cache has no list of its own yet"
+    )]
+    recipes: Option<PathBuf>,
+    #[arg(long, value_name = "GAME_DIR", help = "Game files to take the shaders of --recipes from")]
+    game: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "DIR",
+        help = "Copy this cache's recipes there, without any shader, then stop"
+    )]
+    export_recipes: Option<PathBuf>,
+    #[arg(
+        long,
         help = "Exit cleanly without error when no created-pipelines.bin exists yet (first-boot skip)"
     )]
     skip_missing_catalog: bool,
@@ -154,6 +169,18 @@ pub(crate) fn run(args: &Args) -> Result<()> {
     let shaders = args.cache_dir.join(SHADERS_DIR);
     if let Some(manifest) = &args.worker_manifest {
         return worker(args, manifest, &pipelines);
+    }
+    if let Some(out) = &args.export_recipes {
+        let count = precompile::copy_recipes(&pipelines, out)
+            .with_context(|| format!("copying the recipes of {}", pipelines.display()))?;
+        println!("precompile: {count} recipes without shaders written to {}", out.display());
+        return Ok(());
+    }
+    if let (Some(recipes), Some(game)) = (&args.recipes, &args.game)
+        && !pipelines.join(CATALOG_FILE).is_file()
+        && recipes.join(CATALOG_FILE).is_file()
+    {
+        take_recipes(recipes, game, &pipelines)?;
     }
     if !pipelines.join(CATALOG_FILE).is_file() {
         if args.skip_missing_catalog {
@@ -1238,29 +1265,73 @@ pub(crate) fn short_hash(container: &[u8]) -> String {
     blake3::hash(container).to_hex()[..16].to_owned()
 }
 
-fn check_sources(game: &Path) -> Result<()> {
-    let named = precompile::named_shaders();
-    let mut in_game = HashSet::new();
-    let mut files = 0usize;
-    for entry in walkdir::WalkDir::new(game)
+/// Every shader container in the game's files, `shaders.rpf` first, until
+/// `visit` says it has enough. Returns the files read.
+pub(crate) fn each_container(game: &Path, mut visit: impl FnMut(&[u8]) -> bool) -> usize {
+    let mut found: Vec<PathBuf> = walkdir::WalkDir::new(game)
         .into_iter()
         .filter_map(std::result::Result::ok)
-    {
-        if !entry.file_type().is_file()
-            || entry.metadata().map_or(0, |m| m.len()) > crate::shader::MAX_FILE
-        {
-            continue;
-        }
-        let Ok(data) = std::fs::read(entry.path()) else {
+        .filter(|entry| {
+            entry.file_type().is_file()
+                && entry.metadata().map_or(0, |m| m.len()) <= crate::shader::MAX_FILE
+        })
+        .map(walkdir::DirEntry::into_path)
+        .collect();
+    found.sort_by_key(|path| {
+        let first = path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("shaders.rpf"));
+        (!first, path.clone())
+    });
+    let mut files = 0;
+    for path in found {
+        let Ok(data) = std::fs::read(&path) else {
             continue;
         };
         files += 1;
         for source in crate::shader::sources(&data) {
-            if let Some(bytes) = source.bytes() {
-                in_game.insert(short_hash(&bytes));
+            if let Some(bytes) = source.bytes()
+                && !visit(&bytes)
+            {
+                return files;
             }
         }
     }
+    files
+}
+
+/// A new install: the published recipes, with the shaders they name taken from
+/// the user's own game files.
+fn take_recipes(recipes: &Path, game: &Path, pipelines: &Path) -> Result<()> {
+    let mut wanted = precompile::recipe_shaders(recipes)
+        .with_context(|| format!("reading the recipes of {}", recipes.display()))?;
+    let named = wanted.len();
+    let mut containers = Vec::new();
+    if named > 0 {
+        each_container(game, |bytes| {
+            if wanted.remove(&short_hash(bytes)) {
+                containers.push(bytes.to_vec());
+            }
+            !wanted.is_empty()
+        });
+    }
+    println!(
+        "precompile: {} of {named} shaders of the published recipes found in the game files",
+        containers.len()
+    );
+    if !containers.is_empty() {
+        let count = precompile::import_recipes(recipes, pipelines, &containers)
+            .with_context(|| format!("writing the recipes into {}", pipelines.display()))?;
+        println!("precompile: {count} published recipes taken");
+    }
+    Ok(())
+}
+
+fn check_sources(game: &Path) -> Result<()> {
+    let named = precompile::named_shaders();
+    let mut in_game = HashSet::new();
+    let files = each_container(game, |bytes| {
+        in_game.insert(short_hash(bytes));
+        true
+    });
     let report = coverage(&named, &in_game);
     println!(
         "precompile: {} files, {} shader containers in {}; the catalog names {} shaders, {} found ({:.1}%), {} missing",

@@ -153,6 +153,14 @@ pub fn compile_pipelines(
         args.push(path.into());
     }
     args.push("--skip-missing-catalog".into());
+    // Una instalación nueva: las recetas del paquete, con los shaders del juego del usuario.
+    let recipes = root.join(RECIPES_DIR);
+    if recipes.join("created-pipelines.bin").is_file() {
+        args.push("--recipes".into());
+        args.push(recipes.into());
+        args.push("--game".into());
+        args.push(plan.game_dir.into());
+    }
     if let Some(log) = &mut log {
         let _ = writeln!(
             log,
@@ -302,6 +310,7 @@ mod tests {
         );
         assert_eq!(events, [(0, 0), (1, 4), (3, 4), (4, 4)]);
         let (args, env) = install.tools.precompiled();
+        assert!(!args.iter().any(|arg| arg == "--recipes"), "the package brought none");
         for flag in [
             "--cache-dir",
             "--settings",
