@@ -2168,6 +2168,13 @@ pub fn build_startup_plan(doc: &LmbDocument, bench: bool) -> LmbStartupPlan {
     if doc.get_bool("graphics", "script_fixes").unwrap_or(false) {
         push("LARP_SCRIPT_FIXES", "1".to_owned());
     }
+    if doc.get_bool("graphics", "fast_waits").unwrap_or(false) {
+        push("LARP_DIRECT_WAITS", "1".to_owned());
+        push("LARP_CARD_THREADS_FIRST", "1".to_owned());
+    }
+    if doc.get_bool("graphics", "load_ahead").unwrap_or(false) {
+        push("LARP_LOAD_AHEAD", "1".to_owned());
+    }
     if doc.get_bool("diag", "gpu_crash_details").unwrap_or(false) {
         push("LARP_D3D12_DRED", "1".to_owned());
     }
@@ -2761,6 +2768,18 @@ vignette = true
         }
         let plan = build_startup_plan(&LmbDocument::parse(""), false);
         assert!(plan.menu_vars.iter().all(|(k, _)| *k != "LARP_WATER_DISTURBER_ORDER"));
+    }
+
+    #[test]
+    fn startup_plan_turns_on_wingvins_waits_and_reads_only_when_saved_on() {
+        let on = |text: &str| -> Vec<String> {
+            let plan = build_startup_plan(&LmbDocument::from_file_text(text), false);
+            let ours = ["LARP_DIRECT_WAITS", "LARP_CARD_THREADS_FIRST", "LARP_LOAD_AHEAD"];
+            plan.menu_vars.iter().filter(|(key, value)| ours.contains(&&**key) && value == "1").map(|(key, _)| key.to_string()).collect()
+        };
+        assert!(on("").is_empty() && on("[graphics]\nfast_waits = false\nload_ahead = false\n").is_empty());
+        assert_eq!(on("[graphics]\nfast_waits = true\n"), ["LARP_DIRECT_WAITS", "LARP_CARD_THREADS_FIRST"]);
+        assert_eq!(on("[graphics]\nload_ahead = true\n"), ["LARP_LOAD_AHEAD"]);
     }
 
     #[test]

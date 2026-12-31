@@ -14,7 +14,7 @@ interface Inicio {
   rendimiento: boolean; restablecer: boolean; antivirus: string | null
   raiz: string; juego: string | null; listo: boolean; detalle: string; grafica: string | null; vramMib: number | null
   ramMib: number; monitores: [string, string][]; jugando: boolean; preparando: boolean; version: string; cierreGrafica: boolean
-  pipelinesPendientes: boolean
+  pipelinesPendientes: boolean; vulkan: { instalado: boolean; listo: boolean; detalle: string } | null
 }
 interface Ajuste {
   id: string; clave: string; grupo: string; apartado: string; reinicia: boolean; nota: string; bloqueado: boolean; efectivo: string; nombre: string; etiqueta: string; leyenda: string; coste: string; tipo: string; opciones: string[]
@@ -23,7 +23,7 @@ interface Ajuste {
 interface Copia { id: string; fecha: number; bytes: number }
 interface Mod { id: string; nombre: string; detalle: string; activo: boolean; fijo: boolean }
 interface Paso { etapa: string; hecho: number; total: number; bytes: number; bytesTotal: number }
-interface Espacio { texturas: number; geometria: number; shaders: number; libre: number | null; geometriaEntera: number }
+interface Espacio { texturas: number; geometria: number; shaders: number; libre: number | null; geometriaEntera: number; vulkan: number }
 
 const paginas = [['Play', 'Inicio'], ['Settings', 'Ajustes'], ['Saves', 'Partidas'], ['Mods', 'Mods'], ['System', 'Sistema'], ['Bench', 'Rendimiento']] as const
 type Pagina = (typeof paginas)[number][0]
@@ -120,7 +120,7 @@ function montar(): void {
           </div>
         </div>
         <dl class="home-facts" id="home-facts"></dl>
-        <div class="home-foot"><span id="home-version"></span><span>En el juego: F9 contador · F10 ajustes</span></div></div>
+        <div class="home-foot"><span id="home-version"></span><span id="home-teclas"></span></div></div>
       </section>
       <div class="after-play">
         <section class="page" id="page-Settings" role="tabpanel" aria-labelledby="tab-Settings"><div class="ajustes" id="pane-Settings"></div></section>
@@ -146,6 +146,7 @@ const etapas: Record<string, string> = {
   CheckingSource: 'Comprobando el juego', Converting: 'Convirtiendo el juego', VerifyingConversion: 'Verificando la conversión',
   VerifyingExistingTextures: 'Comprobando texturas ya hechas', BakingTextures: 'Preparando texturas', VerifyingTextures: 'Verificando texturas',
   BakingShaders: 'Preparando shaders', VerifyingShaders: 'Verificando shaders', CompilingPipelines: 'Compilando pipelines', PreparingGeometry: 'Preparando geometría', Complete: 'Terminado',
+  VulkanFsr: 'Descargando FSR de AMD', VulkanPartidas: 'Copiando tus partidas', VulkanShaders: 'Preparando los shaders de Vulkan',
 }
 
 function estado(): [string, string, string, boolean] {
@@ -155,6 +156,11 @@ function estado(): [string, string, string, boolean] {
     return ['Jugando', carga || `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`, 'Jugando', false]
   }
   if (datos.preparando) return [etapas[paso?.etapa ?? ''] ?? 'Preparando…', 'Puedes pausar y seguir más tarde.', 'Pausar', true]
+  if (datos.vulkan && datos.juego) {
+    if (!datos.vulkan.instalado) return ['Falta el motor Vulkan', datos.vulkan.detalle + ' Elige DirectX 12 en Ajustes → Avanzado.', 'Jugar', false]
+    if (!datos.vulkan.listo) return ['Falta preparar Vulkan', 'Se hace una vez. No toca lo preparado para DirectX 12.', 'Preparar Vulkan', true]
+    return ['Listo para jugar', [datos.grafica, 'Vulkan'].filter(Boolean).join(' · '), 'Jugar', true]
+  }
   if (!datos.listo) return ['Solo falta un paso', datos.detalle || 'Preparamos el juego una vez. Ocupa unos 65 GB.', datos.juego ? 'Preparar juego' : 'Elegir carpeta del juego', true]
   return ['Listo para jugar', [datos.grafica, datos.vramMib ? Math.round(datos.vramMib / 1024) + ' GB' : ''].filter(Boolean).join(' · '), 'Jugar', true]
 }
@@ -180,7 +186,7 @@ function pintarEstado(): void {
   }
   // Solo si el motor conoce el modo estable.
   el('home-cierre').hidden = !(datos?.cierreGrafica && datos.listo && !ocupado() && valor('diag.safe_mode'))
-  el('home-pipelines').hidden = !(datos?.pipelinesPendientes && datos.listo && !ocupado())
+  el('home-pipelines').hidden = !(datos?.pipelinesPendientes && datos.listo && !datos.vulkan && !ocupado())
   const barra = !!parar && !!paso
   el('home-progress').hidden = !barra
   if (barra && paso) {
@@ -193,6 +199,7 @@ function pintarEstado(): void {
     el('pista').setAttribute('aria-valuenow', String(pct))
   }
   el('home-version').textContent = datos ? 'HNTR ' + datos.version : ''
+  el('home-teclas').textContent = datos?.vulkan ? 'En el juego: F3 contador · los ajustes, en el menú de pausa' : 'En el juego: F9 contador · F10 ajustes'
   const preajuste = preajustes.find(([v]) => v === valor('meta.profile')?.valor)?.[1] ?? 'Personalizado'
   const escalado = valor('graphics.upscaler')?.valor === 'off' ? 'No' : `${ver('graphics.upscaler')} ${ver('graphics.upscaler_mode')}`
   el('home-facts').innerHTML = [
@@ -299,6 +306,8 @@ function pintarPartidas(): void {
   const bloqueo = ocupado() ? 'disabled' : ''
   el('pane-Saves').innerHTML = `<section class="card save-current"><p class="runtime-detail">Tus partidas están en la carpeta de HNTR, dentro de «data».</p>
     <div class="runtime-actions">${boton('copia', 'Crear copia', 'primary', bloqueo)}${boton('carpeta', 'Abrir carpeta', '', 'data-cual="partidas"')}</div></section>
+    ${datos?.vulkan?.instalado ? `<section class="card save-current"><p class="runtime-detail">Vulkan guarda sus partidas aparte, en «vulkan\\saves». Lo que avances ahí no pasa a DirectX 12.</p>
+    <div class="runtime-actions">${boton('partidas-vulkan', 'Copiar mis partidas a Vulkan', '', bloqueo)}</div></section>` : ''}
     <div class="adv-section"><h3 class="adv-section-title">Copias de seguridad</h3>${!copias ? esqueleto(3) : copias.map(c => `<article class="runtime-row"><div class="runtime-info">
       <h3 class="runtime-title">${esc(new Date(c.fecha * 1000).toLocaleString('es'))}</h3><p class="runtime-detail">${peso(c.bytes)}</p></div>
       <div class="runtime-actions">${boton('restaurar', 'Restaurar', 'ghost', `data-id="${esc(c.id)}" ${bloqueo}`)}</div></article>`).join('') || vacio(icons.copy, 'Todavía no hay copias.')}</div>`
@@ -329,6 +338,8 @@ function pintarSistema(): void {
     ${dato('Geometría preparada', `${espacio.geometria ? peso(espacio.geometria) : 'Sin preparar'}. Geometría, animaciones y rutas ya descomprimidas. ${valor('graphics.prepared_pieces')?.valor === 'off' ? 'Ahora el juego no la usa: enciende «Geometría preparada» en Ajustes.' : 'El juego la usa al jugar.'}`,
       boton('geometria', 'Preparar', 'sm', bloqueo || (datos?.juego ? '' : 'disabled')) + (espacio.geometria ? boton('borrar-geometria', 'Borrar', 'sm ghost', bloqueo) : ''))}
     ${dato('Shaders y pipelines', peso(espacio.shaders))}
+    ${datos?.vulkan || espacio.vulkan ? dato('Caché de Vulkan', `${peso(espacio.vulkan)}. Solo la usa el motor Vulkan.`,
+      boton('carpeta', 'Abrir', 'sm', 'data-cual="vulkan"') + (espacio.vulkan ? boton('borrar-vulkan', 'Borrar', 'sm ghost', bloqueo) : '')) : ''}
     ${espacio.libre == null ? '' : dato('Libre en este disco', peso(espacio.libre))}</div>`}</div>
     <div class="adv-section"><h3 class="adv-section-title">Último registro</h3><div class="runtime-actions">${boton('registro', 'Actualizar', 'sm')}${boton('carpeta', 'Abrir registros', 'sm', 'data-cual="registros"')}</div>
     <pre class="hntr-registro selectable" id="registro" tabindex="0">${esc(registro || 'Sin registros.')}</pre></div>`
@@ -467,6 +478,8 @@ async function guardar(id: string, nuevo: string): Promise<void> {
   const lista = await pedir<Ajuste[]>('cambiar_ajuste', { id, valor: nuevo })
   if (lista) ajustes = lista
   repintarFilas(id === 'meta.profile' ? 'pre-' + nuevo : 'aj-' + id)
+  // El otro motor puede faltar o estar sin preparar.
+  if (id === 'graphics.renderer') { datos = await pedir<Inicio>('inicio') ?? datos; pintarPartidas() }
   pintarEstado()
 }
 
@@ -481,6 +494,18 @@ async function preparar(origen: string): Promise<void> {
   pintar()
 }
 
+async function prepararVulkan(): Promise<void> {
+  if (!datos) return
+  const fsr = valor('graphics.upscaler')?.valor === 'fsr' ? ' Descarga FSR de los servidores de AMD.' : ''
+  if (!await preguntar(`Se van a preparar los shaders de Vulkan en su propia carpeta. Puede tardar y se puede pausar.${fsr} La primera vez copia tus partidas. ¿Seguir?`)) return
+  datos.preparando = true
+  paso = undefined
+  aviso()
+  try { await invoke('preparar_vulkan') } catch (error) { await recargar(); aviso(String(error), true); return }
+  void ir('Play')
+  pintar()
+}
+
 async function elegir(): Promise<void> {
   const dir = await open({ directory: true, title: 'Elige la carpeta de tu juego' })
   if (typeof dir === 'string') await preparar(dir)
@@ -489,7 +514,9 @@ async function elegir(): Promise<void> {
 async function principal(estable = false): Promise<void> {
   if (!datos) return
   if (datos.preparando) return void pedir('cancelar_preparacion')
-  if (!datos.listo) return datos.juego ? preparar(datos.juego) : elegir()
+  if (datos.vulkan && datos.juego && !estable) {
+    if (!datos.vulkan.listo) return prepararVulkan()
+  } else if (!datos.listo) return datos.juego ? preparar(datos.juego) : elegir()
   datos.jugando = true
   desde = Date.now()
   carga = 'Abriendo el juego…'
@@ -520,6 +547,18 @@ async function accion(boton: HTMLElement): Promise<void> {
       if (await preguntar('¿Borrar la geometría preparada? El juego volverá a descomprimirla mientras juegas. Texturas, shaders y partidas no se tocan.')) {
         try { await ocupando(boton, invoke('borrar_geometria')); aviso('Geometría borrada.') } catch (error) { aviso(String(error), true) }
         await medirEspacio()
+      }
+      return
+    case 'borrar-vulkan':
+      if (await preguntar('¿Borrar la caché de Vulkan? Habrá que preparar otra vez sus shaders. Sus partidas y todo lo de DirectX 12 se quedan.')) {
+        try { await ocupando(boton, invoke('borrar_cache_vulkan')); aviso('Caché de Vulkan borrada.') } catch (error) { aviso(String(error), true) }
+        await recargar()
+        await medirEspacio()
+      }
+      return
+    case 'partidas-vulkan':
+      if (await preguntar('¿Copiar tus partidas de DirectX 12 a Vulkan? Las originales no se tocan. Las de Vulkan que se sustituyan quedan guardadas en «saves-before-import».')) {
+        try { await ocupando(boton, invoke('copiar_partidas_vulkan')); aviso('Partidas copiadas a Vulkan.') } catch (error) { aviso(String(error), true) }
       }
       return
     case 'si': case 'no': return cerrarDialogo(el<HTMLDialogElement>('dialogo'), boton.dataset.accion)

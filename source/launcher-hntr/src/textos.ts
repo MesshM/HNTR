@@ -11,6 +11,7 @@ const palabras: Record<string, string> = {
   square_dpad_down: 'Cuadrado + abajo', stick_clicks: 'L3 + R3', steam_grip: 'Agarre de Steam', 'top-left': 'Arriba izquierda',
   'top-center': 'Arriba centro', 'top-right': 'Arriba derecha', 'bottom-left': 'Abajo izquierda', 'bottom-right': 'Abajo derecha',
   all: 'Sí', full: 'Completa', smart: 'Inteligente', essential: 'Esencial', fast: 'Rápida', max: 'Máximo', frame_warp: 'Frame Warp', original: 'Original',
+  dx12: 'DirectX 12', vulkan: 'Vulkan',
 }
 
 export function opcion(clave: string, valor: string): string {

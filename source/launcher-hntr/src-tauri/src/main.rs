@@ -7,6 +7,7 @@ mod preparar;
 mod rendimiento;
 mod secciones;
 mod textos;
+mod vulkan;
 
 use anyhow::{Context, Result, ensure};
 use larp_launcher::{discover, frontier::effective_pipeline, launch, mods, native_setup, saves, store};
@@ -126,6 +127,8 @@ struct Inicio {
     restablecer: bool,
     antivirus: Option<String>,
     pipelines_pendientes: bool,
+    /// Solo con Vulkan elegido.
+    vulkan: Option<vulkan::Situacion>,
 }
 
 /// Códigos de Windows con los que el juego sale cuando falla la gráfica (colgada, retirada o reiniciada).
@@ -183,6 +186,7 @@ fn inicio(app: State<'_, App>) -> Inicio {
         preparando: app.preparando.load(Ordering::SeqCst),
         version: env!("CARGO_PKG_VERSION"),
         cierre_grafica: cierre_de_grafica(&app.root),
+        vulkan: vulkan::situacion(&app.root),
         raiz: app.root.clone(),
     }
 }
@@ -232,7 +236,10 @@ fn jugar(handle: AppHandle, app: State<'_, App>, estable: bool) -> Salida<()> {
         let inicio = Instant::now();
         // El modo estable se pide solo para esta partida; no se guarda nada.
         let extra: &[(&str, &str)] = if estable { &[("LARP_SAFE_MODE", "1")] } else { &[] };
-        let fin = std::panic::catch_unwind(|| launch::play_with_vars(&app.root, Some(&hechos), extra))
+        // El modo estable es de DirectX 12: pedirlo abre ese motor.
+        let es_vulkan = !estable && vulkan::elegido(&app.root);
+        let abrir = || if es_vulkan { vulkan::jugar(&app.root) } else { launch::play_with_vars(&app.root, Some(&hechos), extra) };
+        let fin = std::panic::catch_unwind(std::panic::AssertUnwindSafe(abrir))
             .unwrap_or_else(|_| Err(anyhow::anyhow!("El lanzador falló al abrir el juego.")));
         if let Err(error) = &fin {
             let _ = launch::log_failure(&app.root, &format!("{error:#}"));
@@ -382,6 +389,7 @@ fn abrir_carpeta(app: State<'_, App>, cual: String) -> Salida<()> {
         "partidas" => app.root.join("data").join(app.title_id()),
         "mods" => mods::ensure_mods_dirs(&app.root).map_err(texto)?,
         "registros" => app.root.join("logs"),
+        "vulkan" => vulkan::carpeta(&app.root),
         _ => return Err("Carpeta desconocida".into()),
     };
     if !dir.is_dir() {
@@ -461,7 +469,8 @@ fn main() -> Result<()> {
             inicio, leer_ajustes, cambiar_ajuste, jugar, progreso, copias, crear_copia, restaurar_copia,
             lista_mods, alternar_mod, instalar_mods, abrir_carpeta, registro,
             preparar::preparar, preparar::cancelar_preparacion,
-            preparar::espacio, preparar::preparar_geometria, preparar::borrar_geometria
+            preparar::espacio, preparar::preparar_geometria, preparar::borrar_geometria,
+            vulkan::preparar_vulkan, vulkan::copiar_partidas_vulkan, vulkan::borrar_cache_vulkan
         ])
         .on_window_event(|ventana, evento| {
             let tauri::WindowEvent::CloseRequested { api, .. } = evento else { return };

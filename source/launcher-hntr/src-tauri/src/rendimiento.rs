@@ -285,6 +285,7 @@ pub fn empezar_prueba(handle: AppHandle, app: State<'_, App>) -> Salida<String> 
     (|| {
         habilitada()?;
         let _guard = app.guardar.lock().unwrap();
+        ensure!(!crate::vulkan::elegido(&app.root), "La prueba mide el motor de DirectX 12. Elígelo en Ajustes → Avanzado → API gráfica.");
         let _lock = app.reservar()?;
         ensure!(
             matches!(

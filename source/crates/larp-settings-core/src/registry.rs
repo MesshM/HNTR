@@ -314,6 +314,9 @@ registry! {
         FogSmooth, "graphics", "fog_smooth", "Smooth fog", Restart, Quality, Kind::Bool, "off", Engine("LARP_FOG_SMOOTH");
         PreparedPieces, "graphics", "prepared_pieces", "Prepared geometry", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_PREPARED_PIECES");
         ScriptFixes, "graphics", "script_fixes", "Mission script fixes", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_SCRIPT_FIXES");
+        Renderer, "graphics", "renderer", "Graphics API", Restart, UserPersonal, choices!("dx12", "vulkan"), "dx12", Backend::LauncherOnly;
+        FastWaits, "graphics", "fast_waits", "Fast waits and threads", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_DIRECT_WAITS");
+        LoadAhead, "graphics", "load_ahead", "Read ahead of a load", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_LOAD_AHEAD");
         MenuFpsLimit, "display", "menu_fps_limit", "Pause menu and map FPS", Restart, UserPersonal, int(0, 240, 1, "fps"), "0", Engine("LARP_MENU_FPS");
         GpuCrashDetails, "diag", "gpu_crash_details", "Graphics crash details", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_D3D12_DRED");
         SafeMode, "diag", "safe_mode", "Stable mode", Restart, UserPersonal, Kind::Bool, "off", Engine("LARP_SAFE_MODE");

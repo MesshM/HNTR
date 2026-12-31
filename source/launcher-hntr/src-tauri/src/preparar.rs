@@ -81,6 +81,8 @@ pub struct Espacio {
     libre: Option<u64>,
     /// Lo que ocupa la geometría entera, aproximado.
     geometria_entera: u64,
+    /// La caché del motor Vulkan.
+    vulkan: u64,
 }
 
 #[tauri::command(async)]
@@ -92,6 +94,7 @@ pub fn espacio(app: State<'_, App>) -> Espacio {
         shaders: uso.shaders,
         libre: uso.free,
         geometria_entera: GEOMETRY_BYTES,
+        vulkan: crate::vulkan::ocupa(&app.root),
     }
 }
 

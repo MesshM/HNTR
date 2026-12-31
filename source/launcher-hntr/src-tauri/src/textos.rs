@@ -140,6 +140,9 @@ textos! {
     "graphics.compile_speed" => "Velocidad de preparación", "Procesador", "«Máximo» termina antes y deja menos procesador libre.";
 
     // Avanzado y experimental
+    "graphics.renderer" => "API gráfica", "Experimental", "DirectX 12 es el motor de HNTR. Vulkan es otro motor, el de WingVIn, con su propio controlador para AMD. Va en una carpeta aparte: hay que preparar sus shaders la primera vez y no toca los de DirectX 12. Usa tu resolución, HDR, escalado y generación; lo demás se cambia en su menú de pausa.", "Sin medir en una RX 9060 XT.";
+    "graphics.fast_waits" => "Esperas e hilos rápidos", "Procesador", "Los hilos despiertan antes y los que alimentan a la gráfica van primero. Solo con DirectX 12.", "Sin medir.";
+    "graphics.load_ahead" => "Lectura adelantada", "Carga", "Mientras estás en el menú, lee lo que pidió la última carga. Empieza a contar desde la segunda vez que cargas y usa hasta 4 GB de RAM. Solo con DirectX 12.", "Sin medir. No da FPS.";
     "graphics.vram_limit" => "Tope de memoria de vídeo (%)", "Memoria", "Déjalo en «No»; limita solo si hay cierres por falta de memoria.";
     "graphics.card_budget" => "Memoria de vídeo del juego (MB)", "Memoria", "0 es automático. Cámbialo solo si hay cierres por memoria.";
     "graphics.stream_budget" => "Memoria para cargar texturas (MB)", "Memoria", "0 es automático. Memoria reservada para cargar el mundo mientras te mueves.";

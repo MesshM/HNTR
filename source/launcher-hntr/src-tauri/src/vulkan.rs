@@ -1,0 +1,392 @@
+//! El segundo motor: WingVIn sobre Vulkan, con su propio controlador gráfico para AMD.
+//!
+//! Vive entero en `vulkan`, dentro de la instalación: programa, controlador, shaders, registros y partidas. Es portátil
+//! y guarda todo junto a su ejecutable, así que nunca escribe en lo que usa DirectX 12 (`cache`, `packs`, `data`).
+//! Lee el juego original, no el convertido, y descomprime las texturas mientras se juega.
+
+use crate::{App, Salida, texto};
+use anyhow::{Context, Result, ensure};
+use larp_launcher::{
+    launch, mods,
+    native_setup::{ProcessRunner, SetupCancelled, Tool, ToolCommand, ToolRunner, ToolStream, recorded_source},
+    store,
+};
+use larp_settings::lmb_config::LmbConfig;
+use larp_settings_core::{
+    registry::REGISTRY,
+    toml::{LmbValue, parse_tolerant_bool},
+};
+use serde::Serialize;
+use std::{
+    ffi::OsString,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+const CARPETA: &str = "vulkan";
+const MOTOR: &str = "hntr-vulkan.exe";
+const CONTROLADOR: &str = r"deps\mesa-inst\share\vulkan\icd.d\radeon_icd.x86_64.json";
+/// La deja «Preparar» al terminar, con la huella del motor y del controlador que la hicieron.
+const PREPARADO: &str = r"cache\hntr-preparado.txt";
+
+pub fn carpeta(root: &Path) -> PathBuf {
+    root.join(CARPETA)
+}
+
+fn valor(cfg: &LmbConfig, seccion: &str, clave: &str) -> String {
+    cfg.document()
+        .get(seccion, clave)
+        .and_then(LmbValue::scalar_text)
+        .or_else(|| REGISTRY.iter().find(|d| d.section == seccion && d.key == clave).map(|d| d.default.into()))
+        .unwrap_or_default()
+}
+
+fn encendido(cfg: &LmbConfig, seccion: &str, clave: &str) -> bool {
+    parse_tolerant_bool(&valor(cfg, seccion, clave)).unwrap_or(false)
+}
+
+pub fn elegido(root: &Path) -> bool {
+    store::load_lmb(root).is_ok_and(|cfg| valor(&cfg, "graphics", "renderer") == "vulkan")
+}
+
+fn instalado(root: &Path) -> Result<()> {
+    let dir = carpeta(root);
+    ensure!(dir.join(MOTOR).is_file(), "Falta el motor de Vulkan ({CARPETA}\\{MOTOR}).");
+    ensure!(dir.join(CONTROLADOR).is_file(), "Falta el controlador gráfico de Vulkan ({CARPETA}\\{CONTROLADOR}).");
+    Ok(())
+}
+
+/// Cambia con el motor y con el controlador: los shaders de uno no valen para otro.
+fn huella(root: &Path) -> Result<String> {
+    let dir = carpeta(root);
+    [MOTOR, r"deps\mesa-inst\bin\vulkan_radeon.dll"]
+        .iter()
+        .map(|nombre| {
+            let datos = dir.join(nombre).metadata().with_context(|| format!("Falta {CARPETA}\\{nombre}"))?;
+            let fecha = datos.modified()?.duration_since(std::time::UNIX_EPOCH)?.as_secs();
+            Ok(format!("{nombre} {} {fecha}\n", datos.len()))
+        })
+        .collect()
+}
+
+fn preparado(root: &Path) -> bool {
+    huella(root).is_ok_and(|actual| fs::read_to_string(carpeta(root).join(PREPARADO)).is_ok_and(|hecha| hecha == actual))
+}
+
+/// Lo que la ventana sabe de Vulkan cuando está elegido.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Situacion {
+    instalado: bool,
+    listo: bool,
+    detalle: String,
+}
+
+pub fn situacion(root: &Path) -> Option<Situacion> {
+    elegido(root).then(|| {
+        let falta = instalado(root).err().map(|e| e.to_string());
+        Situacion {
+            instalado: falta.is_none(),
+            listo: falta.is_none() && preparado(root),
+            detalle: falta.unwrap_or_default(),
+        }
+    })
+}
+
+/// Los ajustes de HNTR que tienen igual en el otro motor, como `clave=valor` de su configuración.
+/// El resto se cambia en su menú de pausa y se guarda en `vulkan\config.toml`.
+fn ajustes(cfg: &LmbConfig) -> Vec<String> {
+    let mut pares = vec![
+        format!("display.fullscreen={}", valor(cfg, "display", "window_mode") != "windowed"),
+        format!("display.hdr={}", encendido(cfg, "display", "hdr")),
+        format!("display.vsync={}", encendido(cfg, "display", "vsync")),
+    ];
+    let resolucion = valor(cfg, "display", "resolution");
+    let es_tamano = resolucion.split_once('x').is_some_and(|(an, al)| an.parse::<u32>().is_ok() && al.parse::<u32>().is_ok());
+    if es_tamano {
+        pares.push(format!("display.output={resolucion}"));
+    }
+    let fsr = usa_fsr(cfg);
+    pares.push(format!("display.upscaler={}", match valor(cfg, "graphics", "upscaler").as_str() {
+        "fsr" => "fsr4",
+        "off" => "off",
+        _ => "title",
+    }));
+    if fsr {
+        let calidad = match valor(cfg, "graphics", "upscaler_mode").as_str() {
+            "native" => "native",
+            "ultra-quality" => "ultra_quality",
+            "balanced" => "balanced",
+            "perf" => "performance",
+            "ultra-perf" => "ultra_performance",
+            _ => "quality",
+        };
+        pares.push(format!("display.upscaler_quality={calidad}"));
+    }
+    let genera = fsr && valor(cfg, "graphics", "fg_backend") != "off" && valor(cfg, "graphics", "fg_multiplier") != "off";
+    pares.push(format!("display.frame_generation={}", if genera { "fsr" } else { "off" }));
+    pares
+}
+
+fn usa_fsr(cfg: &LmbConfig) -> bool {
+    valor(cfg, "graphics", "upscaler") == "fsr"
+}
+
+fn orden(root: &Path, args: impl IntoIterator<Item = OsString>) -> ToolCommand {
+    let dir = carpeta(root);
+    ToolCommand {
+        // Solo es una etiqueta: el programa va aparte.
+        tool: Tool::PipelineCompiler,
+        program: dir.join(MOTOR),
+        args: args.into_iter().collect(),
+        working_dir: dir,
+        env: Vec::new(),
+    }
+}
+
+/// `orden --game … --set …`: lo común a todas las órdenes del motor que miran la configuración.
+fn con_ajustes(primeros: &[&str], juego: &Path, cfg: &LmbConfig) -> Vec<OsString> {
+    let mut args: Vec<OsString> = primeros.iter().map(OsString::from).collect();
+    args.extend(["--game".into(), juego.into()]);
+    for par in ajustes(cfg) {
+        args.extend(["--set".into(), par.into()]);
+    }
+    args
+}
+
+/// Una línea de `--json`: el progreso de los shaders, un rechazo o el final.
+#[derive(Debug, PartialEq)]
+enum Aviso {
+    Shaders { hecho: u64, total: u64 },
+    Titulo,
+    Rechazo(String),
+}
+
+fn leer(linea: &str) -> Option<Aviso> {
+    let v: serde_json::Value = serde_json::from_str(linea).ok()?;
+    match v["event"].as_str()? {
+        "shaders" => Some(Aviso::Shaders { hecho: v["done"].as_u64()?, total: v["total"].as_u64()? }),
+        "phase" if v["phase"] == "title" && v["state"] == "started" => Some(Aviso::Titulo),
+        "refused" => Some(Aviso::Rechazo(v["message"].as_str().unwrap_or("El motor no quiso empezar.").to_owned())),
+        _ => None,
+    }
+}
+
+/// Ejecuta el motor, guarda todo lo que dice en `logs\vulkan.log` y da el código con el que sale.
+fn ejecutar(root: &Path, args: Vec<OsString>, cancelar: &AtomicBool, ver: &mut dyn FnMut(Aviso)) -> Result<i32> {
+    let logs = root.join("logs");
+    fs::create_dir_all(&logs)?;
+    let mut registro = fs::OpenOptions::new().create(true).append(true).open(logs.join("vulkan.log"))?;
+    let mut rechazo = None;
+    let mut ultima = String::new();
+    let fin = ProcessRunner.run(&orden(root, args), cancelar, &mut |salida, linea| {
+        let _ = writeln!(registro, "{linea}");
+        if salida == ToolStream::Stderr && !linea.trim().is_empty() {
+            ultima = linea.to_owned();
+        }
+        match leer(linea) {
+            Some(Aviso::Rechazo(motivo)) => rechazo = Some(motivo),
+            Some(aviso) => ver(aviso),
+            None => {}
+        }
+    })?;
+    let codigo = fin.code.unwrap_or(-1);
+    if let Some(motivo) = rechazo {
+        anyhow::bail!("{motivo}");
+    }
+    // 2 a 40 son del motor antes de abrir el juego (configuración, controlador, archivos, descargas).
+    ensure!(!matches!(codigo, 2 | 10..=14 | 20 | 30 | 40), "Vulkan no pudo empezar ({codigo}). {ultima}");
+    Ok(codigo)
+}
+
+fn nuevo_registro(root: &Path) {
+    let logs = root.join("logs");
+    let _ = fs::rename(logs.join("vulkan.log"), logs.join("vulkan-anterior.log"));
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Paso {
+    etapa: &'static str,
+    hecho: u64,
+    total: u64,
+    bytes: u64,
+    bytes_total: u64,
+}
+
+impl Paso {
+    fn de(etapa: &'static str, hecho: u64, total: u64) -> Self {
+        Self { etapa, hecho, total, bytes: 0, bytes_total: 0 }
+    }
+}
+
+fn preparar(root: &Path, cancelar: &AtomicBool, avisar: &dyn Fn(Paso)) -> Result<()> {
+    instalado(root)?;
+    let juego = recorded_source(root).context("Elige antes la carpeta del juego.")?;
+    let cfg = store::load_lmb(root)?;
+    nuevo_registro(root);
+    let actual = huella(root)?;
+    if usa_fsr(&cfg) {
+        avisar(Paso::de("VulkanFsr", 0, 0));
+        let args = ["setup", "fsr4"].map(OsString::from).to_vec();
+        let codigo = ejecutar(root, args, cancelar, &mut |_| {})?;
+        ensure!(codigo == 0, "No se pudo descargar FSR de AMD ({codigo}).");
+    }
+    // Solo la primera vez: después cada motor sigue con las suyas.
+    if !carpeta(root).join("saves").exists() && root.join("data").is_dir() {
+        avisar(Paso::de("VulkanPartidas", 0, 0));
+        importar(root, &juego, &cfg, cancelar)?;
+    }
+    avisar(Paso::de("VulkanShaders", 0, 0));
+    let mut args = con_ajustes(&["shaders", "--json"], &juego, &cfg);
+    args.push("compile".into());
+    let codigo = ejecutar(root, args, cancelar, &mut |aviso| {
+        if let Aviso::Shaders { hecho, total } = aviso {
+            avisar(Paso::de("VulkanShaders", hecho, total));
+        }
+    })?;
+    ensure!(codigo == 0, "No se compilaron todos los shaders de Vulkan ({codigo}).");
+    let marca = carpeta(root).join(PREPARADO);
+    fs::create_dir_all(marca.parent().context("carpeta de caché")?)?;
+    fs::write(marca, actual)?;
+    Ok(())
+}
+
+/// Copia las partidas de DirectX 12. El motor solo lee esa carpeta; lo que sustituya en la suya queda guardado aparte.
+fn importar(root: &Path, juego: &Path, cfg: &LmbConfig, cancelar: &AtomicBool) -> Result<()> {
+    let mut args = con_ajustes(&["import-saves"], juego, cfg);
+    args.extend(["--from".into(), root.join("data").into()]);
+    let codigo = ejecutar(root, args, cancelar, &mut |_| {})?;
+    ensure!(codigo == 0, "No se pudieron copiar todas las partidas ({codigo}).");
+    Ok(())
+}
+
+/// Abre el juego y espera a que se cierre.
+pub fn jugar(root: &Path) -> Result<i32> {
+    launch::ensure_idle(root)?;
+    let _cerrojo = larp_launcher::lock(root, ".launcher-start.lock")
+        .context("HNTR está abriendo el juego o guardando otra cosa. Prueba otra vez.")?;
+    instalado(root)?;
+    let juego = recorded_source(root).context("Elige antes la carpeta del juego.")?;
+    let cfg = store::load_lmb(root)?;
+    nuevo_registro(root);
+    // Lo mismo que deja DirectX 12, para que Inicio enseñe la carga sin saber qué motor es.
+    let avance = root.join("logs/prewarm-progress.json");
+    let _ = fs::remove_file(&avance);
+    let args = con_ajustes(&["run", "--json"], &juego, &cfg);
+    ejecutar(root, args, &AtomicBool::new(false), &mut |aviso| {
+        let datos = match aviso {
+            Aviso::Shaders { hecho, total } => serde_json::json!({ "phase": "prewarm", "done": hecho, "total": total }),
+            _ => serde_json::json!({ "phase": "done", "done": 1, "total": 1 }),
+        };
+        let _ = fs::write(&avance, datos.to_string());
+    })
+}
+
+/// Como «Preparar», con su barra y su pausa: avisa con `preparar` y acaba con `preparado`.
+#[tauri::command(async)]
+pub fn preparar_vulkan(handle: AppHandle, app: State<'_, App>) -> Salida<()> {
+    let _guard = app.guardar.lock().unwrap();
+    if app.jugando.load(Ordering::SeqCst) {
+        return Err("Cierra el juego antes de preparar los archivos.".into());
+    }
+    if app.preparando.swap(true, Ordering::SeqCst) {
+        return Err("La preparación ya está en marcha.".into());
+    }
+    app.cancelar.store(false, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let app = handle.state::<App>();
+        let avisar = |paso: Paso| {
+            let _ = handle.emit("preparar", paso);
+        };
+        launch::launcher_log(&app.root, "Preparando Vulkan");
+        let fin = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| preparar(&app.root, &app.cancelar, &avisar)))
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("La preparación falló de forma inesperada.")));
+        app.preparando.store(false, Ordering::SeqCst);
+        let error = fin.err().map(|e| {
+            if e.is::<SetupCancelled>() {
+                return "Preparación en pausa. Al seguir, continúa donde quedó.".to_owned();
+            }
+            launch::launcher_log(&app.root, &format!("Vulkan: {e:#}"));
+            texto(e)
+        });
+        let _ = handle.emit("preparado", error);
+    });
+    Ok(())
+}
+
+/// Trae otra vez las partidas de DirectX 12.
+#[tauri::command(async)]
+pub fn copiar_partidas_vulkan(app: State<'_, App>) -> Salida<()> {
+    let _guard = app.guardar.lock().unwrap();
+    (|| {
+        let _cerrojo = app.reservar()?;
+        instalado(&app.root)?;
+        let juego = recorded_source(&app.root).context("Elige antes la carpeta del juego.")?;
+        importar(&app.root, &juego, &store::load_lmb(&app.root)?, &AtomicBool::new(false))
+    })()
+    .map_err(texto)
+}
+
+/// Solo su caché: ni el motor, ni sus partidas, ni nada de DirectX 12.
+#[tauri::command(async)]
+pub fn borrar_cache_vulkan(app: State<'_, App>) -> Salida<()> {
+    let _guard = app.guardar.lock().unwrap();
+    (|| {
+        let _cerrojo = app.reservar()?;
+        let cache = carpeta(&app.root).join("cache");
+        let Ok(datos) = fs::symlink_metadata(&cache) else { return Ok(()) };
+        ensure!(datos.is_dir() && !datos.is_symlink(), "La carpeta {} no es de HNTR.", cache.display());
+        fs::remove_dir_all(&cache).with_context(|| format!("No se pudo borrar {}", cache.display()))
+    })()
+    .map_err(texto)
+}
+
+pub fn ocupa(root: &Path) -> u64 {
+    mods::measure_path(&carpeta(root).join("cache")).0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn con(texto: &str) -> Vec<String> {
+        ajustes(&LmbConfig::parse(texto).unwrap())
+    }
+
+    #[test]
+    fn pasa_los_ajustes_con_los_nombres_del_otro_motor() {
+        let pares = con("[display]\nresolution = \"2560x1440\"\nhdr = true\nwindow_mode = \"fullscreen\"\n\n[graphics]\nupscaler = \"fsr\"\nupscaler_mode = \"perf\"\nfg_backend = \"auto\"\nfg_multiplier = \"2x\"\n");
+        for par in ["display.output=2560x1440", "display.hdr=true", "display.fullscreen=true", "display.upscaler=fsr4", "display.upscaler_quality=performance", "display.frame_generation=fsr"] {
+            assert!(pares.iter().any(|p| p == par), "{par} en {pares:?}");
+        }
+    }
+
+    #[test]
+    fn sin_fsr_no_genera_cuadros_ni_fija_calidad() {
+        let pares = con("[display]\nresolution = \"match_monitor\"\nwindow_mode = \"windowed\"\n\n[graphics]\nupscaler = \"off\"\nfg_multiplier = \"2x\"\n");
+        assert!(pares.contains(&"display.frame_generation=off".into()) && pares.contains(&"display.fullscreen=false".into()));
+        assert!(!pares.iter().any(|p| p.starts_with("display.output") || p.starts_with("display.upscaler_quality")));
+    }
+
+    #[test]
+    fn entiende_los_avisos_del_motor_y_deja_pasar_el_resto() {
+        assert_eq!(leer(r#"{"event":"shaders","done":3,"total":9,"failed":0}"#), Some(Aviso::Shaders { hecho: 3, total: 9 }));
+        assert_eq!(leer(r#"{"event":"phase","phase":"title","state":"started","code":null}"#), Some(Aviso::Titulo));
+        assert_eq!(leer(r#"{"event":"refused","kind":"driver","code":11,"message":"no"}"#), Some(Aviso::Rechazo("no".into())));
+        assert_eq!(leer("una línea cualquiera"), None);
+        assert_eq!(leer(r#"{"event":"note","text":"hola"}"#), None);
+    }
+
+    #[test]
+    fn sin_motor_no_esta_listo() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(situacion(dir.path()).is_none(), "DirectX 12 es lo de fábrica");
+        fs::write(dir.path().join("lmb.toml"), "[graphics]\nrenderer = \"vulkan\"\n").unwrap();
+        let s = situacion(dir.path()).unwrap();
+        assert!(!s.instalado && !s.listo && s.detalle.contains(MOTOR));
+    }
+}
