@@ -10,6 +10,9 @@
 //! From EngineHook 3.3.0 (`enginehook-adapter/src/batch_list_fill` and `sites/batch-list-fill.toml`), Copyright (C) 2026
 //! the EngineHook project, GPL-3.0-or-later. In HNTR it is off unless `LARP_BATCH_FILL_PLAIN=1`.
 
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+use crate::cpu_timing::{self, Tally};
 use crate::guards::title_code::{self, Site, Unset};
 
 /// What the title does before the loop: the registers the new loop takes over.
@@ -44,7 +47,6 @@ const LOOP_END: Site = Site {
 };
 const WRITTEN: usize = LOOP.bytes.len();
 /// From the loop's start to the code after it.
-#[cfg(test)]
 const TO_AFTER: usize = WRITTEN + LOOP_END.bytes.len();
 /// `int3`: what is left of the written bytes, never executed.
 const FILL: u8 = 0xCC;
@@ -80,27 +82,98 @@ const fn plain_loop() -> [u8; WRITTEN] {
     new
 }
 
-/// # Safety
-/// `base` is the mapped image of the build, before any title thread runs.
-unsafe fn place(base: usize) -> Result<(), String> {
-    // SAFETY: by the contract.
-    unsafe { title_code::compare(base, &[&SET_UP, &LOOP, &LOOP_END]) }?;
-    // SAFETY: whole instructions compared above, entered only at their first; no title thread runs yet.
-    unsafe { larp_loader::patch(base + LOOP.at, LOOP.bytes, &plain_loop()) }
-        .map_err(|e| e.to_string())
+/// The loop, the title's or ours, as a routine of its own that counts how long it takes (`LARP_RT_GATHER_TIME`). It leaves
+/// what the loop leaves; r8 to r11 are free there: the title calls a function right before the set-up and gives them new
+/// values after the loop.
+fn timed_loop(plain: bool, tally: &'static Tally) -> Vec<u8> {
+    const NOW: [u8; 12] = [
+        0x0F, 0xAE, 0xE8, // lfence
+        0x0F, 0x31, // rdtsc
+        0x48, 0xC1, 0xE2, 0x20, // shl rdx, 32
+        0x48, 0x09, 0xD0, // or rax, rdx
+    ];
+    let mut code = vec![0x49, 0x89, 0xD2]; // mov r10, rdx
+    code.extend(NOW);
+    code.extend([0x49, 0x89, 0xC3]); // mov r11, rax
+    code.extend([0x4C, 0x89, 0xD2]); // mov rdx, r10
+    code.extend([0x31, 0xC0]); // xor eax, eax
+    let body = code.len();
+    if plain {
+        code.extend(plain_loop());
+    } else {
+        code.extend(LOOP.bytes);
+    }
+    code.extend(LOOP_END.bytes);
+    // Both ways out of either loop lead here; rcx, which the code after the loop reads, is as it was.
+    debug_assert_eq!(code.len(), body + TO_AFTER);
+    code.extend(NOW);
+    code.extend([0x4C, 0x29, 0xD8]); // sub rax, r11
+    code.extend([0x49, 0xBB]); // mov r11, tally
+    code.extend((std::ptr::from_ref(tally) as u64).to_le_bytes());
+    code.extend([0xF0, 0x49, 0x01, 0x03]); // lock add [r11], rax
+    code.extend([0xF0, 0x49, 0x01, 0x4B, 0x08]); // lock add [r11+8], rcx
+    code.extend([0xF0, 0x49, 0xFF, 0x43, 0x10]); // lock inc qword [r11+16]
+    code.push(0xC3); // ret
+    code
 }
 
-/// Puts the loop in the image at `base`, if it is the build it was written for. Call once, before the title runs.
+/// Written over the start of the title's loop: a call of `routine`, then on to the code after the loop.
+fn call_and_go_on(routine: usize, from: usize) -> Result<[u8; WRITTEN], String> {
+    let distance = i32::try_from(routine as i64 - (from as i64 + 5))
+        .map_err(|_| "the routine is too far".to_owned())?;
+    let mut new = [FILL; WRITTEN];
+    new[0] = 0xE8;
+    new[1..5].copy_from_slice(&distance.to_le_bytes());
+    new[5..7].copy_from_slice(&[0xEB, (TO_AFTER - 7) as u8]);
+    Ok(new)
+}
+
+/// # Safety
+/// `base` is the mapped image of the build, before any title thread runs.
+unsafe fn place(base: usize, plain: bool, tally: Option<&'static Tally>) -> Result<(), String> {
+    // SAFETY: by the contract.
+    unsafe { title_code::compare(base, &[&SET_UP, &LOOP, &LOOP_END]) }?;
+    let at = base + LOOP.at;
+    let new = match tally {
+        Some(tally) => {
+            let routine = larp_loader::callhook::near_code(at, &timed_loop(plain, tally))
+                .map_err(|e| e.to_string())?;
+            call_and_go_on(routine, at)?
+        }
+        None => plain_loop(),
+    };
+    // SAFETY: whole instructions compared above, entered only at their first; no title thread runs yet.
+    unsafe { larp_loader::patch(at, LOOP.bytes, &new) }.map_err(|e| e.to_string())
+}
+
+/// Puts the loop in the image at `base`, if it is the build it was written for. Call once, before the title runs and after
+/// [`cpu_timing::start`].
 pub fn install(blake3_hex: &str, base: usize) {
+    static PLAIN_PLACED: AtomicBool = AtomicBool::new(false);
+    let tally = cpu_timing::on().then_some(&cpu_timing::BATCHES);
     title_code::guard(
         blake3_hex,
         "LARP_BATCH_FILL_PLAIN",
         Unset::Off,
         "plain stores in the batch lists",
         "the title fills them with its own masked stores",
-        // SAFETY: the mapped image of the build, before any title thread runs.
-        || unsafe { place(base) },
+        || {
+            // SAFETY: the mapped image of the build, before any title thread runs.
+            unsafe { place(base, true, tally) }?;
+            PLAIN_PLACED.store(true, Relaxed);
+            Ok(())
+        },
     );
+    if tally.is_some()
+        && !PLAIN_PLACED.load(Relaxed)
+        && blake3_hex.eq_ignore_ascii_case(title_code::BUILD)
+    {
+        // SAFETY: as above; nothing was written yet.
+        match unsafe { place(base, false, tally) } {
+            Ok(()) => tracing::info!("batch lists: the title's own loop is timed"),
+            Err(why) => tracing::warn!("batch lists: the title's own loop is not timed: {why}"),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -221,14 +294,75 @@ mod tests {
         fn only_the_start_of_the_loop_changes_and_other_code_is_left_alone() {
             let image = Image::new(&SITES);
             // SAFETY: the test's own image.
-            unsafe { place(image.base) }.unwrap();
+            unsafe { place_plain(image.base) }.unwrap();
             assert_eq!(image.read(SET_UP.at, SET_UP.bytes.len()), SET_UP.bytes);
             assert_eq!(image.read(LOOP.at, WRITTEN), plain_loop());
             assert_eq!(
                 image.read(LOOP_END.at, LOOP_END.bytes.len()),
                 LOOP_END.bytes
             );
-            Image::new(&SITES).refuses_other_code(&SITES, place);
+            Image::new(&SITES).refuses_other_code(&SITES, place_plain);
+        }
+
+        /// # Safety
+        /// As [`place`].
+        unsafe fn place_plain(base: usize) -> Result<(), String> {
+            // SAFETY: by the contract.
+            unsafe { place(base, true, None) }
+        }
+
+        #[test]
+        fn a_timed_loop_writes_the_same_counts_itself_and_goes_on_where_the_title_does() {
+            if !std::arch::is_x86_feature_detected!("avx2") {
+                return;
+            }
+            for plain in [false, true] {
+                let tally: &'static Tally = Box::leak(Box::new(Tally::new()));
+                let image = Image::new(&SITES);
+                // SAFETY: the test's own image.
+                unsafe { place(image.base, plain, Some(tally)) }.unwrap();
+                image.write(LOOP.at + TO_AFTER, &[0xC3]);
+                assert_eq!(
+                    image.read(LOOP_END.at, LOOP_END.bytes.len()),
+                    LOOP_END.bytes
+                );
+                let (mut fills, mut values) = (0, 0);
+                for n in (1..=40u32).chain([1000, 4097]) {
+                    let mut words = vec![7u32; n as usize + 8];
+                    let to = words.as_mut_ptr() as usize;
+                    assert_eq!(
+                        fill_timed(image.base + LOOP.at, to, n, 0xC0DE),
+                        (u64::from(n), to, MARK),
+                        "{plain} {n}"
+                    );
+                    assert!(
+                        words[..n as usize].iter().all(|&word| word == 0xC0DE),
+                        "{plain} {n}"
+                    );
+                    assert!(
+                        words[n as usize..].iter().all(|&word| word == 7),
+                        "{plain} {n}"
+                    );
+                    (fills, values) = (fills + 1, values + u64::from(n));
+                }
+                assert_eq!(
+                    (tally.fills.load(Relaxed), tally.values.load(Relaxed)),
+                    (fills, values)
+                );
+                assert!(tally.ticks.load(Relaxed) > 0);
+            }
+        }
+
+        /// [`fill`], for code that also changes r10 and r11.
+        #[inline(never)]
+        fn fill_timed(code: usize, to: usize, n: u32, value: u32) -> (u64, usize, u64) {
+            // push r10; push r11; sub rsp, 8; mov r10, code; call r10; add rsp, 8; pop r11; pop r10; ret
+            let mut keeps = vec![0x41, 0x52, 0x41, 0x53, 0x48, 0x83, 0xEC, 0x08, 0x49, 0xBA];
+            keeps.extend(code.to_le_bytes());
+            keeps.extend([
+                0x41, 0xFF, 0xD2, 0x48, 0x83, 0xC4, 0x08, 0x41, 0x5B, 0x41, 0x5A,
+            ]);
+            fill(self::code(&keeps), to, n, value)
         }
     }
 }

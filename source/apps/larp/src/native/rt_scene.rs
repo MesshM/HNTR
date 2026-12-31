@@ -439,7 +439,8 @@ unsafe fn note_filled_scene(scene: usize, plants: PlantSettings) {
 
 unsafe extern "system" fn insert(scene: usize) {
     unsafe {
-        let original: unsafe extern "system" fn(usize) = std::mem::transmute(base() + INSERT);
+        let title: unsafe extern "system" fn(usize) = std::mem::transmute(base() + INSERT);
+        let original = |scene| crate::cpu_timing::walk(|| title(scene));
         if scene == 0 || scene != read::<usize>(base() + MAIN_SCENE) {
             original(scene);
             return;
