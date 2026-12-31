@@ -19,31 +19,13 @@
 //! The idea is EngineHook's (`crates/enginehook-shader-tuning/src/one_texel.rs`,
 //! GPL-3.0-or-later), written here anew for the title's own code.
 
-use super::word_edits::{Edit, Patch, applying, asked};
+use super::word_edits::{Edit, Patch, applying};
 use crate::dxbc::Container;
-use std::cell::Cell;
-use std::sync::OnceLock;
-
-const VAR: &str = "LARP_GI_ONE_TEXEL";
-
-thread_local! {
-    static OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
-}
-
-fn on() -> bool {
-    static ENV: OnceLock<bool> = OnceLock::new();
-    OVERRIDE
-        .get()
-        .unwrap_or_else(|| *ENV.get_or_init(|| asked(VAR)))
-}
+use larp_shader_abi::emit::tweaks::Tweak;
 
 /// The patch of the program in `c`, whose hash is `hash`, where it is asked for and fits.
 pub(in crate::emit) fn patch(c: &Container, hash: u64) -> Option<&'static Patch> {
-    if !on() {
-        None
-    } else {
-        applying(&PATCHES, VAR, c, hash)
-    }
+    applying(&PATCHES, Tweak::OneTexel, c, hash)
 }
 
 // At the first read: `s_waitcnt vmcnt(0)` where a nop was, and the depth to v100 where that wait
@@ -128,6 +110,7 @@ const PATCHES: [Patch; 2] = [
 mod tests {
     use super::super::word_edits::testing;
     use super::*;
+    use larp_shader_abi::emit::tweaks::with_tweak;
 
     fn block(p: &Patch) -> Vec<String> {
         let last = p.edits.last().unwrap();
@@ -189,7 +172,7 @@ mod tests {
                 return;
             };
             testing::translates(p, &bytes, |on| {
-                crate::with_translation_setting(&OVERRIDE, Some(on), || {
+                with_tweak(on.then_some(Tweak::OneTexel), || {
                     (
                         crate::emit::translate(&bytes).unwrap().dxil,
                         crate::emit::rules_for(&bytes),

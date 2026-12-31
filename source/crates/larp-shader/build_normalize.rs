@@ -369,7 +369,7 @@ pub fn normalized_without_tracing(text: &str) -> Vec<u8> {
     encode_tokens(without_tracing(code_tokens(text)))
 }
 
-const HOOK_SCOPES: [(&str, &str); 8] = [
+const HOOK_SCOPES: [(&str, &str); 9] = [
     ("reflection ray noise", "emit/by_hash/rr_raw.rs"),
     ("window shader", "emit/window_rooms.rs"),
     ("probe light", "emit/by_hash/gi_probes.rs"),
@@ -378,6 +378,7 @@ const HOOK_SCOPES: [(&str, &str); 8] = [
     ("one texel", "emit/by_hash/one_texel.rs"),
     ("late lines", "emit/by_hash/late_lines.rs"),
     ("early reads", "emit/by_hash/early_reads.rs"),
+    ("shader tweaks", "abi/emit/tweaks.rs"),
 ];
 
 fn split_hooks(text: &str) -> (String, [String; HOOK_SCOPES.len()]) {

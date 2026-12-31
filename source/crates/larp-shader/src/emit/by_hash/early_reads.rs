@@ -27,31 +27,13 @@
 //! (`crates/enginehook-shader-tuning/src/early_reads.rs`, GPL-3.0-or-later), written here anew for
 //! the title's own code. `LARP_GI_STEADY` replaces the whole program, and then this does nothing.
 
-use super::word_edits::{Edit, Patch, applying, asked};
+use super::word_edits::{Edit, Patch, applying};
 use crate::dxbc::Container;
-use std::cell::Cell;
-use std::sync::OnceLock;
-
-const VAR: &str = "LARP_GI_EARLY_READS";
-
-thread_local! {
-    static OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
-}
-
-fn on() -> bool {
-    static ENV: OnceLock<bool> = OnceLock::new();
-    OVERRIDE
-        .get()
-        .unwrap_or_else(|| *ENV.get_or_init(|| asked(VAR)))
-}
+use larp_shader_abi::emit::tweaks::Tweak;
 
 /// The patch of the program in `c`, whose hash is `hash`, where it is asked for and fits.
 pub(in crate::emit) fn patch(c: &Container, hash: u64) -> Option<&'static Patch> {
-    if !on() {
-        None
-    } else {
-        applying(&PATCHES, VAR, c, hash)
-    }
+    applying(&PATCHES, Tweak::EarlyReads, c, hash)
 }
 
 const PATCHES: [Patch; 1] = [Patch {
@@ -158,6 +140,7 @@ const THROUGH_USED: &[u32] = &[
 mod tests {
     use super::super::word_edits::testing;
     use super::*;
+    use larp_shader_abi::emit::tweaks::with_tweak;
 
     /// Each piece of the tail with the place it stands at.
     fn pieces() -> Vec<(usize, &'static [u32])> {
@@ -282,7 +265,7 @@ mod tests {
             return;
         };
         testing::translates(&PATCHES[0], &bytes, |on| {
-            crate::with_translation_setting(&OVERRIDE, Some(on), || {
+            with_tweak(on.then_some(Tweak::EarlyReads), || {
                 (
                     crate::emit::translate(&bytes).unwrap().dxil,
                     crate::emit::rules_for(&bytes),

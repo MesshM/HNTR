@@ -19,57 +19,29 @@
 //! The idea and the three programs are EngineHook's
 //! (`crates/enginehook-shader-tuning/src/late_lines.rs`, GPL-3.0-or-later).
 
-use super::word_edits::{asked, note};
-use std::cell::Cell;
-use std::sync::OnceLock;
+use larp_shader_abi::emit::tweaks::Tweak;
 
-const VAR: &str = "LARP_LIGHT_LATE_LINES";
-
-/// The lights of a tile on the picture (`TL_PS_*`).
-const PROGRAMS: [u64; 3] = [
-    0x1cd9_bc63_4417_a981,
-    0x48e7_4d16_cbfa_45e3,
-    0x6118_bc6c_af96_212f,
-];
-
-thread_local! {
-    static OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
-}
-
-fn asked_for() -> bool {
-    static ENV: OnceLock<bool> = OnceLock::new();
-    OVERRIDE
-        .get()
-        .unwrap_or_else(|| *ENV.get_or_init(|| asked(VAR)))
-}
-
-/// Whether the program with this hash has its lines moved.
+/// Whether the program with this hash has its lines moved: one of the lights of a tile on the
+/// picture (`TL_PS_*`).
 pub(in crate::emit) fn on(hash: u64) -> bool {
-    PROGRAMS.contains(&hash) && asked_for()
-}
-
-/// [`on`], for the key of a kept translation: says in the log that the rule is on.
-pub(in crate::emit) fn keyed(hash: u64) -> bool {
-    let on = on(hash);
-    if on {
-        note(VAR, hash, "applied");
-    }
-    on
-}
-
-#[cfg(test)]
-pub(in crate::emit) fn with_late_lines<R>(on: bool, f: impl FnOnce() -> R) -> R {
-    crate::with_translation_setting(&OVERRIDE, Some(on), f)
+    Tweak::LateLines.changes(hash)
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::word_edits::testing;
     use super::*;
+    use larp_shader_abi::emit::tweaks::with_tweak;
+
+    const PROGRAMS: &[u64] = Tweak::LateLines.programs();
+
+    fn with_late_lines<R>(on: bool, f: impl FnOnce() -> R) -> R {
+        with_tweak(on.then_some(Tweak::LateLines), f)
+    }
 
     #[test]
     fn only_the_three_lights_and_only_when_asked_for() {
-        for hash in PROGRAMS {
+        for &hash in PROGRAMS {
             assert!(with_late_lines(true, || on(hash)));
             assert!(!with_late_lines(false, || on(hash)));
             assert!(!with_late_lines(true, || on(hash ^ 1)));
@@ -79,7 +51,7 @@ mod tests {
 
     #[test]
     fn the_titles_programs_are_translated_and_keyed_apart() {
-        for hash in PROGRAMS {
+        for &hash in PROGRAMS {
             let Some(bytes) = testing::container(hash) else {
                 return;
             };

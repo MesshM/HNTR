@@ -397,6 +397,7 @@ fn hooks_rekey_only_the_scope_they_are_marked_for() {
         ("one texel", "emit/by_hash/one_texel.rs"),
         ("late lines", "emit/by_hash/late_lines.rs"),
         ("early reads", "emit/by_hash/early_reads.rs"),
+        ("shader tweaks", "abi/emit/tweaks.rs"),
     ];
     let keys = |source: &str, module: &str, body: &str| {
         let core = [("emit/lower.rs", source)];

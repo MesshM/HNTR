@@ -8,6 +8,9 @@ pub mod sampler;
 pub mod settings;
 pub mod sites;
 pub mod store_provenance;
+// BEGIN shader tweaks scope
+pub mod tweaks;
+// END shader tweaks scope
 
 use crate::native::{HwStage, RootType};
 

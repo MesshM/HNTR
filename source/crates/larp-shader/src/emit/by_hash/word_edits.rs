@@ -6,8 +6,7 @@
 
 use crate::dxbc::{Container, FourCC};
 use crate::native::native_programs;
-use std::collections::BTreeSet;
-use std::sync::{Mutex, PoisonError};
+use larp_shader_abi::emit::tweaks::{self, Tweak};
 
 pub(in crate::emit) struct Edit {
     /// The bytes replaced, `from..to`: `words`, then `s_nop` up to `to`.
@@ -65,61 +64,33 @@ impl Patch {
     }
 }
 
-/// The patch among `patches` of the program in `c`, whose hash is `hash`, if its code fits.
-/// Says so in the log, once for each program and `var`.
+/// The patch among `patches` of the program in `c`, whose hash is `hash`, if `tweak` is on for it
+/// and its code fits. One that does not fit is said in the log.
 pub(in crate::emit) fn applying(
     patches: &'static [Patch],
-    var: &'static str,
+    tweak: Tweak,
     c: &Container,
     hash: u64,
 ) -> Option<&'static Patch> {
+    if !tweak.changes(hash) {
+        return None;
+    }
     let patch = patches.iter().find(|p| p.hash == hash)?;
     let programs = c
         .part(FourCC::DXIL)
         .and_then(|part| native_programs(part.data).ok())
         .unwrap_or_default();
     let fits = programs.iter().any(|p| patch.fits(&p.code));
-    note(
-        var,
-        hash,
-        if fits {
-            "applied"
-        } else {
-            "NOT applied, the program has another code"
-        },
-    );
-    fits.then_some(patch)
-}
-
-/// Whether the variable `name` turns a rule on.
-pub(in crate::emit) fn asked(name: &str) -> bool {
-    turns_on(std::env::var(name).ok().as_deref())
-}
-
-fn turns_on(value: Option<&str>) -> bool {
-    value.is_some_and(|v| {
-        matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "1" | "on" | "true" | "yes"
-        )
-    })
-}
-
-/// A line in the log, once for each program and `var`.
-pub(in crate::emit) fn note(var: &'static str, hash: u64, what: &str) {
-    static SAID: Mutex<BTreeSet<(&str, u64)>> = Mutex::new(BTreeSet::new());
-    if SAID
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert((var, hash))
-    {
-        eprintln!("larp-shader: {var}: {what} to {hash:016x}");
+    if !fits {
+        tweaks::note(tweak, hash, "NOT applied, other code in");
     }
+    fits.then_some(patch)
 }
 
 #[cfg(test)]
 pub(in crate::emit) mod testing {
     use super::*;
+    use std::collections::BTreeSet;
 
     /// The first instruction of `words`, decoded without those behind it: the decoder follows
     /// branches, and theirs lead out of the piece.
@@ -245,16 +216,6 @@ pub(in crate::emit) mod testing {
         let ((off, off_key), (on, on_key)) = (with(false), with(true));
         assert_ne!(off, on);
         assert_ne!(off_key, on_key);
-    }
-
-    #[test]
-    fn a_rule_is_on_only_where_its_variable_says_so() {
-        for on in ["1", "on", "TRUE", " yes "] {
-            assert!(turns_on(Some(on)), "{on:?}");
-        }
-        for off in [None, Some(""), Some("0"), Some("off"), Some("2")] {
-            assert!(!turns_on(off), "{off:?}");
-        }
     }
 
     #[test]
