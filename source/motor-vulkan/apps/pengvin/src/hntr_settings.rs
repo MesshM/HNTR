@@ -267,8 +267,8 @@ fn row(entry: &Entry, own: bool, blocked: Option<String>, picks: Option<Vec<grap
         help = if help.is_empty() { note } else { format!("{help} {note}") };
     }
     let control = if let Some(picks) = picks {
-        // Unset, the preset decides: its label says what that comes to.
-        if !own {
+        // Unset, the preset decides: its label says what that comes to. The preset's own row has no such pick.
+        if !own && picks.iter().any(|pick| pick.value.is_none()) {
             value = None;
         }
         let options: Vec<_> = picks

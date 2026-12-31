@@ -359,12 +359,13 @@ fn used(settings: &Settings, driver: &Driver) -> Vec<Step> {
     Step::ALL
         .into_iter()
         .filter(|s| {
-            s.wanted(settings)
-                || match s {
-                    Step::Mesa => ours,
-                    Step::Fsr4 => driver.family == Family::Radv,
-                    _ => false,
-                }
+            s.offered()
+                && (s.wanted(settings)
+                    || match s {
+                        Step::Mesa => ours,
+                        Step::Fsr4 => driver.family == Family::Radv,
+                        _ => false,
+                    })
         })
         .collect()
 }
