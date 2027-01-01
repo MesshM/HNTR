@@ -115,6 +115,8 @@ try {
     if ($Paquete) {
         $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { "$env:USERPROFILE\.cargo" }
         $f += "--remap-path-prefix=$env:USERPROFILE=~", "--remap-path-prefix=$Build=build", "--remap-path-prefix=$motor=motor-vulkan", "--remap-path-prefix=$cargoHome=cargo", '-Clink-arg=/PDBALTPATH:%_PDB%'
+        # Sin ella, el programa lleva escrita la carpeta donde se compiló.
+        $env:PENGVIN_RELEASE_SOURCE = 'motor-vulkan\apps\pengvin'
     }
     # Separador propio de cargo: las rutas pueden llevar espacios.
     $env:RUSTFLAGS = $null; $env:CARGO_ENCODED_RUSTFLAGS = $f -join [char]0x1f
